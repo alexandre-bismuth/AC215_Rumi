@@ -1,0 +1,43 @@
+"""Data shapes the API sends to the frontend.
+
+These describe what the screens show (digest cards, the detail page), not the
+pipeline's records. Once the API reads real data, Item will be filled from
+rumi_common's Item (title, authors, abstract, ...) plus the ranking's results.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+
+class Figure(BaseModel):
+    """One figure from a paper, shown on the detail page."""
+
+    url: str
+    caption: str
+
+
+class Item(BaseModel):
+    """One paper as the app shows it (a digest card or a detail page)."""
+
+    id: str  # source-prefixed, e.g. "arxiv:2506.05176"
+    section: Literal["must_see", "relevant"]  # which digest section it belongs to
+    category: str  # arXiv category, e.g. "cs.CL"
+    title: str
+    authors: list[str]
+    summary: str  # 1–2 lines on the digest card
+    description: str  # "About this work" on the detail page
+    abstract: str  # verbatim arXiv abstract, collapsed on the detail page
+    submitted_date: str | None = None  # ISO date, e.g. "2025-06-05"
+    figures: list[Figure] = []  # 0 to 3 figures
+    # "Why this is for you" (card) and "How this relates to your work" (detail).
+    # Only "relevant" items have them.
+    reason_short: str | None = None
+    reason_long: str | None = None
+
+
+class User(BaseModel):
+    """The signed-in user. MS2 has a single development user."""
+
+    id: str
+    email: str
