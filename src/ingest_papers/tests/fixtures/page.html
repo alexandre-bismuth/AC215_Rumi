@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- A trimmed arXiv HTML page (LaTeXML), with one figure of each kind we handle. -->
+<html>
+<body>
+<header class="arxiv-html-header">
+  <a href="https://info.arxiv.org/help/license/index.html#licenses-available" id="license-tr">
+    License: CC BY 4.0
+  </a>
+  <img src="https://static.arxiv.org/logo.svg" alt="arXiv logo">
+</header>
+<article class="ltx_document">
+  <h1 class="ltx_title">A Test Paper</h1>
+  <figure class="ltx_figure" id="S1.F1">
+    <img src="2610.00001v1/x1.png" alt="Refer to caption">
+    <figcaption>Figure 1: A raster figure.</figcaption>
+  </figure>
+  <figure class="ltx_figure" id="S1.F2">
+    <object data="2610.00001v1/plots/x2.svg" type="image/svg+xml"></object>
+    <figcaption>Figure 2: An SVG figure.</figcaption>
+  </figure>
+  <figure class="ltx_figure" id="S1.F3">
+    <figure class="ltx_figure ltx_figure_panel" id="S1.F3.sf1">
+      <img src="2610.00001v1/x1.png" alt="the same file again">
+    </figure>
+    <svg width="10" height="10"><rect width="10" height="10"/></svg>
+    <figcaption>Figure 3: A TikZ figure, drawn inline.</figcaption>
+  </figure>
+  <figure class="ltx_figure" id="S1.F4">
+    <img src="https://example.com/tracker.png">
+    <img src="2610.00001v1/../../secret.png">
+    <figcaption>Figure 4: Files outside the paper's folder.</figcaption>
+  </figure>
+</article>
+</body>
+</html>

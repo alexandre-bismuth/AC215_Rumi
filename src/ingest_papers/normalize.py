@@ -1,0 +1,100 @@
+"""Parse arXiv's raw responses into normalized Items (one shared record type for all sources).
+
+Pure functions on bytes already on disk: no network, so they are unit-tested
+on saved files (tests/) and can be re-run without re-downloading.
+"""
+
+import xml.etree.ElementTree as ET
+
+from bs4 import BeautifulSoup
+
+SCHEMA_VERSION = "0"  # placeholder until rumi_common.schemas defines Item
+
+# XML namespaces of the arXiv API's Atom feed.
+NS = {
+    "atom": "http://www.w3.org/2005/Atom",
+    "arxiv": "http://arxiv.org/schemas/atom",
+    "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
+}
+
+
+def required(element: ET.Element | None, what: str) -> ET.Element:
+    """Fail with a clear message if a tag we rely on is missing."""
+    if element is None:
+        raise ValueError(f"arXiv entry is missing {what}")
+    return element
+
+
+def parse_listing(xml_bytes: bytes) -> tuple[int, list[dict]]:
+    """Return (total results for the query, papers on this page)."""
+    root = ET.fromstring(xml_bytes)
+    total = int(required(root.find("opensearch:totalResults", NS), "<opensearch:totalResults>").text or 0)
+    return total, [parse_entry(e) for e in root.findall("atom:entry", NS)]
+
+
+def parse_entry(entry: ET.Element) -> dict:
+    """Turn one Atom <entry> into a plain dict."""
+
+    def text(tag: str) -> str:
+        return required(entry.find(tag, NS), f"<{tag}>").text or ""
+
+    def clean(s: str) -> str:
+        # Titles and abstracts contain line breaks and repeated spaces.
+        return " ".join(s.split())
+
+    # <id> looks like http://arxiv.org/abs/2410.01234v2 -> "2410.01234" and version 2.
+    id_with_version = text("atom:id").split("/abs/")[1]
+    arxiv_id, version = id_with_version.rsplit("v", 1)
+
+    return {
+        "id": arxiv_id,
+        "version": int(version),
+        "title": clean(text("atom:title")),
+        "abstract": clean(text("atom:summary")),
+        "authors": [a.findtext("atom:name", "", NS) for a in entry.findall("atom:author", NS)],
+        "primary_category": required(entry.find("arxiv:primary_category", NS), "<arxiv:primary_category>").get("term"),
+        # The primary category comes first, then cross-lists.
+        "categories": [c.get("term") for c in entry.findall("atom:category", NS)],
+        # <published> is the date of version 1; <updated> is the date of this version.
+        "published": text("atom:published"),
+        "updated": text("atom:updated"),
+    }
+
+
+def license_of(html: bytes) -> str | None:
+    """The license arXiv shows in the HTML page header, e.g. 'CC BY 4.0'.
+
+    The API returns no license, but every arXiv HTML page links to it with
+    id="license-tr" (18/18 pages in our first sample).
+    """
+    link = BeautifulSoup(html, "lxml").find(id="license-tr")
+    if link is None:
+        return None
+    return link.get_text(strip=True).removeprefix("License:").strip()
+
+
+def to_item(paper: dict, fulltext_format: str, license_: str | None, run_id: str, ingested_at: str) -> dict:
+    """Build one Item as a dict (rumi_common.schemas.Item will replace it)."""
+    return {
+        "item_id": f"arxiv:{paper['id']}",  # source prefix, no version: never changes
+        "kind": "paper",
+        "source": "arxiv",
+        "title": paper["title"],
+        "text": paper["abstract"],  # the full text goes to chunks (process_papers)
+        "url": f"https://arxiv.org/abs/{paper['id']}",
+        "published_at": paper["published"],
+        "ingested_at": ingested_at,
+        "engagement": None,  # arXiv has no likes or points
+        "engagement_observed_at": None,
+        "run_id": run_id,
+        "schema_version": SCHEMA_VERSION,
+        "details": {
+            "authors": paper["authors"],
+            "categories": paper["categories"],
+            "primary_category": paper["primary_category"],
+            "version": paper["version"],
+            "updated_at": paper["updated"],
+            "fulltext_format": fulltext_format,  # html | pdf | none
+            "license": license_,  # None for PDF-only papers until we query OAI-PMH
+        },
+    }

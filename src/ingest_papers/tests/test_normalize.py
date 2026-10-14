@@ -1,0 +1,48 @@
+"""normalize.py on saved files: no network."""
+
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from normalize import license_of, parse_entry, parse_listing, to_item
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_parse_listing_reads_total_and_entries():
+    total, papers = parse_listing((FIXTURES / "listing.xml").read_bytes())
+    assert total == 2
+    assert [p["id"] for p in papers] == ["2610.13912", "2610.13910"]
+
+
+def test_parse_entry_splits_id_and_version():
+    _, papers = parse_listing((FIXTURES / "listing.xml").read_bytes())
+    p = papers[0]
+    assert p["id"] == "2610.13912" and p["version"] == 1
+    assert p["title"].startswith("RSI-Anything")
+    assert "\n" not in p["abstract"]  # whitespace collapsed
+    assert p["authors"][0] == "Taoyong Cui"
+    assert p["primary_category"] == "cs.CL" and p["categories"][0] == "cs.CL"
+    assert p["published"] == "2026-10-09T17:50:30Z"
+
+
+def test_parse_entry_fails_clearly_on_missing_tag():
+    entry = ET.fromstring('<entry xmlns="http://www.w3.org/2005/Atom"><id>http://arxiv.org/abs/1v1</id></entry>')
+    with pytest.raises(ValueError, match="missing <atom:title>"):
+        parse_entry(entry)
+
+
+def test_license_of_reads_page_header():
+    assert license_of((FIXTURES / "page.html").read_bytes()) == "CC BY 4.0"
+    assert license_of(b"<html><body>no header</body></html>") is None
+
+
+def test_to_item_follows_adr_0001():
+    _, papers = parse_listing((FIXTURES / "listing.xml").read_bytes())
+    item = to_item(papers[0], "html", "CC BY 4.0", "ingest_papers-test", "2026-10-14T00:00:00+00:00")
+    assert item["item_id"] == "arxiv:2610.13912"  # source prefix, no version
+    assert item["kind"] == "paper" and item["source"] == "arxiv"
+    assert item["url"] == "https://arxiv.org/abs/2610.13912"
+    assert item["details"]["version"] == 1
+    assert item["details"]["license"] == "CC BY 4.0"

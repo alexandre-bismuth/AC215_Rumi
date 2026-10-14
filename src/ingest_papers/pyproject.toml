@@ -1,0 +1,17 @@
+[project]
+name = "rumi-ingest-papers"
+version = "0.1.0"
+description = "Rumi step 1: fetch arXiv papers (listing, HTML/PDF, figure files) and write normalized Items"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "httpx>=0.28",
+    "lxml>=5.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+# Modules sit at the service root (no package), so let tests import them directly.
+pythonpath = ["."]
