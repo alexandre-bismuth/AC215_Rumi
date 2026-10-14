@@ -1,0 +1,17 @@
+[project]
+name = "rumi-common"
+version = "0.1.0"
+description = "Schemas, data paths and run manifests shared by every Rumi service"
+requires-python = "==3.12.*"
+dependencies = ["pydantic>=2.14,<3"]
+
+[dependency-groups]
+dev = ["pytest>=9.1"]
+
+# Makes rumi_common installable, so services can depend on it.
+[build-system]
+requires = ["uv_build>=0.12,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""  # the package is ./rumi_common, not ./src/rumi_common

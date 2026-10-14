@@ -1,0 +1,41 @@
+# common (`rumi_common`)
+
+Code every service shares, so services agree on what their files contain and where they live. It is a Python package, not a container.
+
+| Module | What it holds |
+|---|---|
+| `schemas.py` | The records steps exchange: `Item`, `Chunk`, `Figure` |
+| `paths.py` | Where every file lives in the data folder |
+| `jsonl.py` | `write_jsonl` / `read_jsonl`: one record per line |
+| `manifest.py` | `Run`: a manifest per step run, recording the files it read and wrote and the code version |
+
+A model is added here only when a second service needs it; until then it stays in the one service that uses it.
+
+## Using it
+
+A service's `pyproject.toml` depends on it (already set in `templates/python-service/`):
+
+```toml
+dependencies = ["rumi-common"]
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+```
+
+A step then looks like this:
+
+```python
+run = Run("process_papers", params={"day": day.isoformat()})
+run.add_input(paths.items_file("arxiv", day))
+items = read_jsonl(paths.items_file("arxiv", day), Item)
+chunks = [Chunk(..., run_id=run.run_id) for item in items]
+write_jsonl(paths.chunks_file(day), chunks)
+run.add_output(paths.chunks_file(day))
+run.save()
+```
+
+## Changing it
+
+Every service depends on it, so change it in its own pull request, reviewed by someone else. Bump `SCHEMA_VERSION` if existing data files would no longer load.
+
+Tests: `cd src/common && uv run pytest`.

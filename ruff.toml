@@ -1,0 +1,2 @@
+# Python style for the whole repo (make lint): ruff's default rules, longer lines.
+line-length = 100

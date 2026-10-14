@@ -1,0 +1,18 @@
+[project]
+name = "my-step"
+version = "0.1.0"
+description = "One line on what this step does"
+requires-python = "==3.12.*"
+dependencies = ["rumi-common"]
+
+[dependency-groups]
+dev = ["pytest>=9.1"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import main.py

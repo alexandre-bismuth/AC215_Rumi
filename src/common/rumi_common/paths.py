@@ -1,0 +1,45 @@
+"""Where every file lives in the data folder. Only this module builds data paths.
+
+Dates are the papers' submission day, never the day of the run, so re-running a day
+rewrites the same files.
+"""
+
+import os
+from datetime import date
+from pathlib import Path
+
+
+def data_dir() -> Path:
+    # /data inside containers; set RUMI_DATA_DIR to use another folder (tests, local runs).
+    return Path(os.environ.get("RUMI_DATA_DIR", "/data"))
+
+
+def relative(path: Path) -> str:
+    """The path as stored in records and manifests: relative to the data folder."""
+    return path.relative_to(data_dir()).as_posix()
+
+
+def raw_dir(source: str, day: date) -> Path:
+    return data_dir() / "raw" / source / day.isoformat()
+
+
+def items_file(source: str, day: date) -> Path:
+    return data_dir() / "normalized" / "items" / source / f"{day.isoformat()}.jsonl"
+
+
+def chunks_file(day: date) -> Path:
+    return data_dir() / "derived" / "chunks" / f"{day.isoformat()}.jsonl"
+
+
+def figures_file(day: date) -> Path:
+    return data_dir() / "derived" / "figures" / f"{day.isoformat()}.jsonl"
+
+
+def figures_dir(item_id: str) -> Path:
+    """One item's image files, e.g. derived/figures/arxiv/2610.13672/ (no ":" in folder names)."""
+    source, local_id = item_id.split(":", 1)
+    return data_dir() / "derived" / "figures" / source / local_id
+
+
+def manifest_file(step: str, run_id: str) -> Path:
+    return data_dir() / "manifests" / step / f"{run_id}.json"

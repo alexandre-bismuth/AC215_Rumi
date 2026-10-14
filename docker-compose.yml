@@ -1,0 +1,24 @@
+# The whole system: `make run`. Each service is added here by its owner, with its folder.
+# Pipeline steps run once, in order (depends_on ... service_completed_successfully),
+# and share data only through files in ./data, mounted at /data.
+name: rumi
+
+services:
+  # Postgres with pgvector, the search index. Same pgvector version as Cloud SQL.
+  db:
+    image: pgvector/pgvector:0.8.5-pg17
+    environment:
+      POSTGRES_USER: rumi
+      POSTGRES_PASSWORD: rumi # local only
+      POSTGRES_DB: rumi
+    ports:
+      - "127.0.0.1:5432:5432" # reachable from this laptop only (psql, code run outside Docker)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck: # lets other services wait until the database accepts connections
+      test: ["CMD", "pg_isready", "-U", "rumi"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  pgdata:

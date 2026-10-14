@@ -1,0 +1,16 @@
+# The git commit the images are built from, recorded in every run manifest.
+# "-dirty" means git status shows changes, including new files not committed yet.
+export GIT_COMMIT := $(shell git rev-parse --short HEAD)$(if $(shell git status --porcelain),-dirty)
+
+# Build every image, run the pipeline, then keep the app running.
+run:
+	mkdir -p data ../secrets
+	docker compose up --build
+
+# Each service's tests. Add a line for every new service.
+test:
+	cd src/common && uv run pytest
+
+lint:
+	uvx ruff@0.17.0 check src templates
+	uvx ruff@0.17.0 format --check src templates

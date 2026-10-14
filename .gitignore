@@ -1,0 +1,19 @@
+# Team notes (a separate private repo, cloned here)
+internal-docs/
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Secrets live in ../secrets/, never in the repo
+secrets/
+.env
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Pipeline data
+/data/
+
+.DS_Store

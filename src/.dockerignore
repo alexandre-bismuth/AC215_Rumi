@@ -1,0 +1,4 @@
+# Keep local virtual environments and caches out of the images.
+**/.venv
+**/__pycache__
+frontend
