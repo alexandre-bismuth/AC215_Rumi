@@ -37,7 +37,7 @@ flowchart LR
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               shortcuts (run `make` to list them)
+Makefile               make run, make test, make lint
 .env.example           pipeline settings, copied to .env
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
@@ -60,8 +60,9 @@ You need Docker Desktop (with Compose v2), git and make. [uv](https://docs.astra
 ```bash
 git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
 cd AC215-RUMI
-mkdir -p ../secrets     # keys and service-account files, kept outside the repo
-cp .env.example .env    # then set ARXIV_CONTACT_EMAIL
+mkdir -p ../secrets                                    # secrets, kept outside the repo
+openssl rand -hex 16 > ../secrets/postgres_password   # the local database's password
+cp .env.example .env                                   # then set ARXIV_CONTACT_EMAIL
 ```
 
 ## Run
@@ -80,11 +81,11 @@ While it runs:
 |---|---|
 | Web app | http://localhost:3000 |
 | API | http://localhost:9000 (interactive docs at `/docs`) |
-| Postgres | `localhost:5432`, user, password and database all `rumi` |
+| Postgres | `localhost:5432`, user and database `rumi`, password in `../secrets/postgres_password` |
 
 ## Data and versions
 
-All pipeline data lives in `data/` (mounted at `/data` in every container). Dates are the papers' submission day, so re-running a day rewrites the same files.
+All pipeline data lives in `data/` (mounted at `/data` in every container). Each run processes every cs.CL paper submitted on `RUMI_DAY` (112 on 2026-10-09); `RUMI_MAX_PAPERS` caps it for quick tests. Dates are the papers' submission day, so re-running a day rewrites the same files.
 
 | Layer | Path | Contents |
 |---|---|---|
@@ -122,7 +123,19 @@ cp -R templates/python-service src/<name>
 cd src/<name> && uv lock
 ```
 
-Then add the service to `docker-compose.yml`.
+Then add it to `docker-compose.yml` and add a `make test` line for it:
+
+```yaml
+  <name>:
+    build:
+      context: ./src                                 # so the image can include common/
+      dockerfile: <name>/Dockerfile
+      args: { GIT_COMMIT: "${GIT_COMMIT:-unknown}" } # the code version in its manifests
+    env_file: .env
+    volumes: ["./data:/data", "../secrets:/secrets:ro"]
+    depends_on:                                      # start after the step before it succeeds
+      <previous_step>: { condition: service_completed_successfully }
+```
 
 **Rules every service follows:**
 - Python 3.12 with uv, one container per step, running as a non-root user.

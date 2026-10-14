@@ -9,12 +9,14 @@ services:
     image: pgvector/pgvector:0.8.5-pg17
     environment:
       POSTGRES_USER: rumi
-      POSTGRES_PASSWORD: rumi # local only
       POSTGRES_DB: rumi
+      # Read once, when the database is first created (README, Setup).
+      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
     ports:
       - "127.0.0.1:5432:5432" # reachable from this laptop only (psql, code run outside Docker)
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ../secrets:/secrets:ro # keys and passwords, kept outside the repo
     healthcheck: # lets other services wait until the database accepts connections
       test: ["CMD", "pg_isready", "-U", "rumi"]
       interval: 2s
