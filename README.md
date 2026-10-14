@@ -37,7 +37,7 @@ flowchart LR
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               shortcuts (run `make` to list them)
+Makefile               make run, make test, make lint
 .env.example           pipeline settings, copied to .env
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
@@ -122,7 +122,19 @@ cp -R templates/python-service src/<name>
 cd src/<name> && uv lock
 ```
 
-Then add the service to `docker-compose.yml`.
+Then add it to `docker-compose.yml` and add a `make test` line for it:
+
+```yaml
+  <name>:
+    build:
+      context: ./src                                 # so the image can include common/
+      dockerfile: <name>/Dockerfile
+      args: { GIT_COMMIT: "${GIT_COMMIT:-unknown}" } # the code version in its manifests
+    env_file: .env
+    volumes: ["./data:/data", "../secrets:/secrets:ro"]
+    depends_on:                                      # start after the step before it succeeds
+      <previous_step>: { condition: service_completed_successfully }
+```
 
 **Rules every service follows:**
 - Python 3.12 with uv, one container per step, running as a non-root user.
