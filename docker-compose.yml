@@ -9,7 +9,7 @@ services:
     image: pgvector/pgvector:0.8.5-pg17
     environment:
       POSTGRES_USER: rumi
-      POSTGRES_PASSWORD: rumi # local only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env} # never written in a committed file
       POSTGRES_DB: rumi
     ports:
       - "127.0.0.1:5432:5432" # reachable from this laptop only (psql, code run outside Docker)

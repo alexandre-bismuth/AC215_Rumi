@@ -61,7 +61,7 @@ You need Docker Desktop (with Compose v2), git and make. [uv](https://docs.astra
 git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
 cd AC215-RUMI
 mkdir -p ../secrets     # keys and service-account files, kept outside the repo
-cp .env.example .env    # then set ARXIV_CONTACT_EMAIL
+cp .env.example .env    # then set ARXIV_CONTACT_EMAIL and POSTGRES_PASSWORD
 ```
 
 ## Run
@@ -80,7 +80,7 @@ While it runs:
 |---|---|
 | Web app | http://localhost:3000 |
 | API | http://localhost:9000 (interactive docs at `/docs`) |
-| Postgres | `localhost:5432`, user, password and database all `rumi` |
+| Postgres | `localhost:5432`, user and database `rumi`, password from `.env` |
 
 ## Data and versions
 
