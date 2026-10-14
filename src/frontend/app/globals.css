@@ -1,0 +1,106 @@
+/* One stylesheet for the whole app. Colours and fonts follow the wireframes:
+   white background, navy accent, serif headings, sans-serif text. */
+
+:root {
+  --navy: #1f3a8a;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --tint: #eef2fb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #fff;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.6;
+}
+
+h1 {
+  font-family: Georgia, "Times New Roman", serif;
+  color: var(--navy);
+  font-size: 2.2rem;
+  margin: 0 0 0.5rem;
+}
+
+a { color: var(--navy); }
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 2rem;
+  border-bottom: 1px solid var(--line);
+}
+.topbar nav { display: flex; gap: 1.5rem; }
+.topbar nav a { text-decoration: none; color: var(--muted); }
+.logo {
+  font-family: Georgia, serif;
+  font-size: 1.4rem;
+  text-decoration: none;
+  color: var(--text);
+}
+
+/* Centered column, like the wireframes. */
+.page {
+  max-width: 720px;
+  margin: 3rem auto;
+  padding: 0 1rem;
+  min-height: 60vh;
+}
+
+.lead { color: var(--muted); font-size: 1.1rem; }
+
+.placeholder {
+  background: var(--tint);
+  padding: 1rem;
+  border-radius: 6px;
+}
+
+.button {
+  display: inline-block;
+  background: var(--navy);
+  color: #fff;
+  padding: 0.7rem 1.4rem;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.footer {
+  border-top: 1px solid var(--line);
+  padding: 1.5rem;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.status-ok { color: #15803d; }
+.status-down { color: #b91c1c; }
+
+/* Section headings inside a page (digest sections, detail sections). */
+h2 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: normal;
+  font-size: 1.3rem;
+  margin: 2rem 0 0.2rem;
+}
+h2.muted { color: var(--muted); }
+
+/* Small grey text under headings. */
+.note { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.8rem; }
+
+/* Sign-in page: a narrower column and full-width provider buttons. */
+.narrow { max-width: 420px; margin: 0 auto; }
+.provider {
+  display: block;
+  width: 100%;
+  margin: 0 0 0.6rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+.provider:disabled { color: var(--muted); cursor: not-allowed; }
