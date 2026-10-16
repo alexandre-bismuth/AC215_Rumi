@@ -11,6 +11,7 @@ run:
 test:
 	cd src/common && uv run pytest
 	cd src/ingest_papers && uv run pytest
+	cd src/process_papers && uv run pytest
 
 lint:
 	uvx ruff@0.17.0 check src templates

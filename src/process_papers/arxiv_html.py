@@ -1,0 +1,88 @@
+"""arXiv's HTML papers (made by LaTeXML): clean them for Docling and extract their figures.
+
+Converting the raw pages directly (20 cs.CL papers of 2026-10-09) showed three problems:
+- the page chrome (issue-report dialog, navbar, footer) ends up in the text;
+- each formula appears twice: its symbols spelled out one by one, then its LaTeX;
+- display equations are laid out as tables (119 of 269 "tables" were equations).
+clean_article() fixes all three. Docling also misses figures whose graphic is an SVG
+(68 of 114), so figures() reads them from the HTML instead.
+"""
+
+import re
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlparse
+
+from bs4 import BeautifulSoup, Tag
+
+# "Figure 3: …" or "Fig. 3 : …" at the start of a caption.
+FIGURE_LABEL = re.compile(r"^\s*(?:Figure|Fig\.)\s*(\d+)")
+
+
+def clean_article(html: bytes) -> Tag:
+    """The paper part of the page, with every formula replaced by its LaTeX source."""
+    soup = BeautifulSoup(html, "lxml")
+    # Everything LaTeXML generated from the paper is inside <article class="ltx_document">.
+    article = soup.find("article", class_="ltx_document")
+    if article is None:
+        raise ValueError("no <article class='ltx_document'>: not an arXiv LaTeXML page")
+
+    # Display equations: one paragraph "$$ <latex> $$ (number)" instead of a table.
+    for table in article.select("table.ltx_equation, table.ltx_equationgroup"):
+        latex = " ".join(m.get("alttext", "") for m in table.find_all("math"))
+        numbers = " ".join(td.get_text(strip=True) for td in table.select("td.ltx_eqn_eqno"))
+        p = soup.new_tag("p")
+        p.string = f"$${latex}$$ {numbers}".strip()
+        table.replace_with(p)
+
+    # Inline math: "$<latex>$", so each formula appears once.
+    for math in article.find_all("math"):
+        math.replace_with(f"${math.get('alttext', '')}$")
+    return article
+
+
+def to_html(article: Tag) -> str:
+    """A minimal page around the article, for Docling's HTML backend."""
+    return f"<html><body>{article}</body></html>"
+
+
+@dataclass
+class HtmlFigure:
+    number: int  # 3 for "Figure 3"
+    caption: str
+    file: str | None  # graphic file, relative to the paper's folder of figure files
+    svg: str | None  # or the figure itself, drawn inline (TikZ)
+
+
+def figures(article: Tag, vid: str) -> list[HtmlFigure]:
+    """Numbered figures, each with its caption and its first graphic.
+
+    `vid` is the arXiv id with version ("2610.13672v1"). File names follow how
+    ingest_papers saved the figure files: the URL path after /html/<vid>/.
+    """
+    page_url = f"https://arxiv.org/html/{vid}"
+    found, seen = [], set()
+    for figure in article.select("figure.ltx_figure"):
+        if "ltx_figure_panel" in figure.get("class", []):
+            continue  # a sub-figure (a), (b): part of its parent figure
+        # The caption of this figure, not of one of its sub-figures.
+        captions = [c for c in figure.find_all("figcaption") if c.find_parent("figure") is figure]
+        caption = captions[-1].get_text(" ", strip=True) if captions else ""
+        label = FIGURE_LABEL.match(caption)
+        if not label or int(label.group(1)) in seen:
+            continue  # unnumbered, or a repeat of a number we already have
+        number = int(label.group(1))
+        seen.add(number)
+
+        file = svg = None
+        graphic = figure.find(["img", "object"])  # the first one, for figures with panels
+        if graphic is not None:
+            ref = graphic.get("src") or graphic.get("data")
+            path = urlparse(urljoin(page_url, ref)).path
+            if path.startswith(f"/html/{vid}/") and ".." not in path:
+                file = path.removeprefix(f"/html/{vid}/")
+        elif figure.find("svg") is not None:
+            drawing = figure.find("svg")
+            drawing["xmlns"] = "http://www.w3.org/2000/svg"  # needed in a standalone .svg file
+            svg = str(drawing)
+        found.append(HtmlFigure(number, caption, file, svg))
+    return found
