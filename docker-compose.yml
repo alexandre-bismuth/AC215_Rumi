@@ -20,5 +20,17 @@ services:
       interval: 2s
       retries: 30
 
+  # Downloads the day's arXiv papers (RUMI_DAY in .env) and writes their Items
+  # (src/ingest_papers/README.md). The only step that uses the network.
+  ingest_papers:
+    build:
+      context: src
+      dockerfile: ingest_papers/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env # RUMI_DAY and ARXIV_CONTACT_EMAIL
+    volumes:
+      - ./data:/data
+
 volumes:
   pgdata:
