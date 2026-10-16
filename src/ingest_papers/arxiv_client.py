@@ -23,7 +23,9 @@ class ArxivClient:
         # The contact address comes from the environment so it isn't committed.
         email = os.environ.get("ARXIV_CONTACT_EMAIL")
         if not email:
-            raise SystemExit("Set ARXIV_CONTACT_EMAIL (arXiv asks for a contact address in the User-Agent).")
+            raise SystemExit(
+                "Set ARXIV_CONTACT_EMAIL (arXiv asks for a contact address in the User-Agent)."
+            )
         self._http = httpx.Client(
             headers={"User-Agent": f"Rumi (AC215 course project; {email})"},
             timeout=60,

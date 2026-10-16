@@ -1,4 +1,4 @@
-"""Download raw files from arXiv into /data/raw/arxiv/<date>/.
+"""Download raw files from arXiv into /data/raw/arxiv/<day>/.
 
     listing/<category>_<start>.xml   API responses, saved unchanged
     html/<id>.html                   the paper's HTML version, if it has one
@@ -10,12 +10,12 @@ a failure doesn't ask arXiv again.
 """
 
 import logging
+from datetime import date
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-from bs4 import BeautifulSoup
-
 from arxiv_client import ArxivClient
+from bs4 import BeautifulSoup
 from normalize import parse_listing
 
 log = logging.getLogger(__name__)
@@ -24,14 +24,16 @@ API_URL = "https://export.arxiv.org/api/query"
 PAGE_SIZE = 200  # papers per API request; a busy category has ~150-300 per day
 
 
-def download_listing(client: ArxivClient, category: str, date: str, out_dir: Path, refresh: bool) -> list[dict]:
-    """All papers in `category` submitted on `date` (UTC), one API page at a time.
+def download_listing(
+    client: ArxivClient, category: str, day: date, out_dir: Path, refresh: bool
+) -> list[dict]:
+    """All papers in `category` submitted on `day` (UTC), one API page at a time.
 
     The API only contains announced papers, so a day is complete 1-3 days later
     (after the weekend for Friday). `refresh` re-fetches pages saved too early.
     """
-    day = date.replace("-", "")
-    query = f"cat:{category} AND submittedDate:[{day}0000 TO {day}2359]"
+    ymd = day.strftime("%Y%m%d")
+    query = f"cat:{category} AND submittedDate:[{ymd}0000 TO {ymd}2359]"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     papers, start, total = [], 0, None
@@ -40,8 +42,13 @@ def download_listing(client: ArxivClient, category: str, date: str, out_dir: Pat
         if page.exists() and not refresh:
             xml_bytes = page.read_bytes()
         else:
-            params = {"search_query": query, "start": start, "max_results": PAGE_SIZE,
-                      "sortBy": "submittedDate", "sortOrder": "descending"}
+            params = {
+                "search_query": query,
+                "start": start,
+                "max_results": PAGE_SIZE,
+                "sortBy": "submittedDate",
+                "sortOrder": "descending",
+            }
             xml_bytes = client.get(API_URL, params).content
             page.write_bytes(xml_bytes)  # raw layer: exactly what arXiv sent
         total, entries = parse_listing(xml_bytes)
@@ -49,7 +56,7 @@ def download_listing(client: ArxivClient, category: str, date: str, out_dir: Pat
         if not entries:  # the API occasionally returns an empty page early; stop rather than loop
             break
         start += PAGE_SIZE
-    log.info("%s on %s: %d papers (API total %d)", category, date, len(papers), total)
+    log.info("%s on %s: %d papers (API total %d)", category, day, len(papers), total)
     return papers
 
 
@@ -61,8 +68,8 @@ def is_arxiv_html(body: bytes) -> bool:
     return b"ltx_document" in body
 
 
-def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str:
-    """HTML first, PDF only if there is no HTML. Returns 'html', 'pdf' or 'none'."""
+def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str | None:
+    """HTML first, PDF only if there is no HTML. Returns 'html', 'pdf', or None if neither."""
     # Pin the version so a re-run gets the same document even if v2 appears.
     vid = f"{paper['id']}v{paper['version']}"
     html_path = raw / "html" / f"{paper['id']}.html"
@@ -85,7 +92,7 @@ def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str:
         return "pdf"
 
     log.warning("%s: no HTML and no PDF (last status %d)", vid, r.status_code)
-    return "none"
+    return None
 
 
 def figure_files(html: bytes, vid: str) -> list[tuple[str, str]]:
@@ -109,7 +116,11 @@ def figure_files(html: bytes, vid: str) -> list[tuple[str, str]]:
             parsed = urlparse(url)
             prefix = f"/html/{vid}/"
             # Only files of this paper on arxiv.org; the save path can't escape its folder.
-            if parsed.netloc != "arxiv.org" or not parsed.path.startswith(prefix) or ".." in parsed.path:
+            if (
+                parsed.netloc != "arxiv.org"
+                or not parsed.path.startswith(prefix)
+                or ".." in parsed.path
+            ):
                 log.warning("%s: skipping figure file outside the paper: %s", vid, url)
                 continue
             files.append((url, parsed.path.removeprefix(prefix)))

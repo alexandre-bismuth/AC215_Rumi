@@ -10,6 +10,7 @@ run:
 # Each service's tests. Add a line for every new service.
 test:
 	cd src/common && uv run pytest
+	cd src/ingest_papers && uv run pytest
 
 lint:
 	uvx ruff@0.17.0 check src templates

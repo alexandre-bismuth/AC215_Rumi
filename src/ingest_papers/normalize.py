@@ -5,10 +5,10 @@ on saved files (tests/) and can be re-run without re-downloading.
 """
 
 import xml.etree.ElementTree as ET
+from datetime import datetime
 
 from bs4 import BeautifulSoup
-
-SCHEMA_VERSION = "0"  # placeholder until rumi_common.schemas defines Item
+from rumi_common.schemas import Item, PaperDetails
 
 # XML namespaces of the arXiv API's Atom feed.
 NS = {
@@ -28,7 +28,9 @@ def required(element: ET.Element | None, what: str) -> ET.Element:
 def parse_listing(xml_bytes: bytes) -> tuple[int, list[dict]]:
     """Return (total results for the query, papers on this page)."""
     root = ET.fromstring(xml_bytes)
-    total = int(required(root.find("opensearch:totalResults", NS), "<opensearch:totalResults>").text or 0)
+    total = int(
+        required(root.find("opensearch:totalResults", NS), "<opensearch:totalResults>").text or 0
+    )
     return total, [parse_entry(e) for e in root.findall("atom:entry", NS)]
 
 
@@ -52,7 +54,9 @@ def parse_entry(entry: ET.Element) -> dict:
         "title": clean(text("atom:title")),
         "abstract": clean(text("atom:summary")),
         "authors": [a.findtext("atom:name", "", NS) for a in entry.findall("atom:author", NS)],
-        "primary_category": required(entry.find("arxiv:primary_category", NS), "<arxiv:primary_category>").get("term"),
+        "primary_category": required(
+            entry.find("arxiv:primary_category", NS), "<arxiv:primary_category>"
+        ).get("term"),
         # The primary category comes first, then cross-lists.
         "categories": [c.get("term") for c in entry.findall("atom:category", NS)],
         # <published> is the date of version 1; <updated> is the date of this version.
@@ -73,28 +77,31 @@ def license_of(html: bytes) -> str | None:
     return link.get_text(strip=True).removeprefix("License:").strip()
 
 
-def to_item(paper: dict, fulltext_format: str, license_: str | None, run_id: str, ingested_at: str) -> dict:
-    """Build one Item as a dict (rumi_common.schemas.Item will replace it)."""
-    return {
-        "item_id": f"arxiv:{paper['id']}",  # source prefix, no version: never changes
-        "kind": "paper",
-        "source": "arxiv",
-        "title": paper["title"],
-        "text": paper["abstract"],  # the full text goes to chunks (process_papers)
-        "url": f"https://arxiv.org/abs/{paper['id']}",
-        "published_at": paper["published"],
-        "ingested_at": ingested_at,
-        "engagement": None,  # arXiv has no likes or points
-        "engagement_observed_at": None,
-        "run_id": run_id,
-        "schema_version": SCHEMA_VERSION,
-        "details": {
-            "authors": paper["authors"],
-            "categories": paper["categories"],
-            "primary_category": paper["primary_category"],
-            "version": paper["version"],
-            "updated_at": paper["updated"],
-            "fulltext_format": fulltext_format,  # html | pdf | none
-            "license": license_,  # None for PDF-only papers until we query OAI-PMH
-        },
-    }
+def to_item(
+    paper: dict,
+    fulltext_format: str | None,
+    license_: str | None,
+    run_id: str,
+    ingested_at: datetime,
+) -> Item:
+    """Build one Item. The shared schema checks every field, so a mistake fails here."""
+    return Item(
+        item_id=f"arxiv:{paper['id']}",  # source prefix, no version: never changes
+        kind="paper",
+        source="arxiv",
+        title=paper["title"],
+        text=paper["abstract"],  # the full text goes to chunks (process_papers)
+        url=f"https://arxiv.org/abs/{paper['id']}",
+        published_at=paper["published"],  # ISO text; the schema parses it into a datetime
+        ingested_at=ingested_at,
+        run_id=run_id,
+        details=PaperDetails(
+            authors=paper["authors"],
+            categories=paper["categories"],
+            primary_category=paper["primary_category"],
+            version=paper["version"],
+            updated_at=paper["updated"],
+            fulltext_format=fulltext_format,  # "html", "pdf", or None when neither was found
+            license=license_,  # None for PDF-only papers until we query OAI-PMH
+        ),
+    )

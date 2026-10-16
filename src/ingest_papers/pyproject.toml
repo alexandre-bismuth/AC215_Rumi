@@ -1,17 +1,23 @@
 [project]
-name = "rumi-ingest-papers"
+name = "ingest-papers"
 version = "0.1.0"
-description = "Rumi step 1: fetch arXiv papers (listing, HTML/PDF, figure files) and write normalized Items"
-requires-python = ">=3.12"
+description = "Fetch one day of arXiv papers (listing, HTML/PDF, figure files) and write normalized Items"
+requires-python = "==3.12.*"
 dependencies = [
     "beautifulsoup4>=4.12",
     "httpx>=0.28",
     "lxml>=5.0",
+    "rumi-common",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=9.1"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
 
 [tool.pytest.ini_options]
-# Modules sit at the service root (no package), so let tests import them directly.
-pythonpath = ["."]
+pythonpath = ["."]  # lets tests import the modules next to main.py
