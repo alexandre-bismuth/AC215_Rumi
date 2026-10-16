@@ -1,0 +1,31 @@
+[project]
+name = "index"
+version = "0.1.0"
+description = "Embed a day's chunks and load them into Postgres + pgvector"
+requires-python = "==3.12.*"
+dependencies = [
+    "rumi-common",
+    "sentence-transformers>=6.1",
+    "torch>=2.9",
+    "psycopg[binary]>=3.3",
+    "pgvector>=0.5",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+# On Linux (Docker, CI), the default torch wheel bundles CUDA (~2 GB). We embed on CPU only.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true  # used only for torch, never for other packages
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import main.py

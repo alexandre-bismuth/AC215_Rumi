@@ -20,5 +20,23 @@ services:
       interval: 2s
       retries: 30
 
+  # Embeds the day's chunks and loads them, with their papers, into db (src/index/README.md).
+  index:
+    build:
+      context: src
+      dockerfile: index/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://rumi:rumi@db:5432/rumi
+    volumes:
+      - ./data:/data
+      - models:/models # the embedding model, downloaded on the first run only
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  models:
