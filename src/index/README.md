@@ -35,11 +35,11 @@ The first run downloads the model (~1.2 GB) into the `models` volume; later runs
 
 ## Design choices
 
-- **Qwen3-Embedding-0.6B, pinned revision, on CPU** (ADR 0006): open and small enough to run on a laptop, as privacy mode needs; 1024 dimensions fit pgvector's HNSW limit (2,000).
-- **float32 on CPU**, not the bfloat16 the model is saved in: CPUs without bfloat16 support (Apple M1, many x86) fall back to a path that was ~500x slower in our tests (0.6 vs 341 tokens/s on an M1).
+- **Qwen3-Embedding-0.6B, pinned revision, on CPU**: an open model small enough to run on a laptop CPU, so the same model can later run on users' machines and be fine-tuned by us; its 1024 dimensions fit pgvector's HNSW limit (2,000).
+- **float32 on CPU**, not the bfloat16 the model is saved in: CPUs without bfloat16 support (Apple M1, many x86) fall back to a path that was ~500x slower in our tests (0.6 vs ~350 tokens/s on an M1).
 - **Vectors are normalized**, so cosine distance is the search metric (`vector_cosine_ops`).
 - **Documents are embedded without an instruction**; Qwen3 adds its instruction to queries only.
-- **Postgres + pgvector, not Chroma** (ADR 0005): one database for papers, chunks and later users, with vector and keyword search in one SQL query.
+- **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.
   - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text_for_embedding`, so the title and section path are searchable too.
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.

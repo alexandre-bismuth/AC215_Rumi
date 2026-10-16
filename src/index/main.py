@@ -21,7 +21,7 @@ from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("index")
 
-# The embedding model, pinned to one revision so every run embeds the same way (ADR 0006).
+# The embedding model, pinned to one revision so every run embeds the same way.
 MODEL = "Qwen/Qwen3-Embedding-0.6B"
 MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 DIMENSIONS = 1024
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS items (
     run_id       text NOT NULL
 );
 
--- One row per chunk: the unit we search (ADR 0005).
+-- One row per chunk: the unit we search.
 CREATE TABLE IF NOT EXISTS chunks (
     chunk_id           text PRIMARY KEY,   -- "arxiv:2610.13672#c0007"
     item_id            text NOT NULL REFERENCES items ON DELETE CASCADE,
