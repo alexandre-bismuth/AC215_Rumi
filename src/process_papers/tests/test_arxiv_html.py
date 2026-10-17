@@ -32,9 +32,10 @@ def test_clean_article_rejects_other_pages():
 def test_figures_numbered_with_their_first_graphic():
     found = {f.number: f for f in figures(clean_article(PAGE), "2610.00001v1")}
     assert sorted(found) == [1, 2, 3]  # the unnumbered figure is skipped
-    assert found[1].file == "x1.png"
-    assert found[2].file == "plots/x2.svg"  # SVG <object>, first of the two panels
-    assert found[3].file is None and 'xmlns="http://www.w3.org/2000/svg"' in found[3].svg
+    assert found[1].url == "https://arxiv.org/html/2610.00001v1/x1.png"
+    # Fig. 2 is an SVG <object> with two panels: the first panel's graphic is kept.
+    assert found[2].url == "https://arxiv.org/html/2610.00001v1/plots/x2.svg"
+    assert found[3].url is None and 'xmlns="http://www.w3.org/2000/svg"' in found[3].svg
 
 
 def test_figure_captions_are_the_figures_own():

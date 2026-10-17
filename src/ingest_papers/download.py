@@ -2,8 +2,10 @@
 
     listing/<category>_<start>.xml   API responses, saved unchanged
     html/<id>.html                   the paper's HTML version, if it has one
-    html/<id>/<file>                 figure files the HTML refers to
     pdf/<id>.pdf                     only when there is no HTML
+
+Figure files are not downloaded: process_papers records each figure's arXiv URL, and
+only the few figures shown to users are fetched later.
 
 Every function skips files that already exist (idempotent), so a re-run after
 a failure doesn't ask arXiv again.
@@ -12,15 +14,14 @@ a failure doesn't ask arXiv again.
 import logging
 from datetime import date
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
 
 from arxiv_client import ArxivClient
-from bs4 import BeautifulSoup
 from normalize import parse_listing
 
 log = logging.getLogger(__name__)
 
-API_URL = "https://export.arxiv.org/api/query"
+EXPORT = "https://export.arxiv.org"  # arXiv's copy of the site for programs (arxiv_client.py)
+API_URL = f"{EXPORT}/api/query"
 PAGE_SIZE = 200  # papers per API request; a busy category has ~150-300 per day
 
 
@@ -79,13 +80,19 @@ def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str | None
     if pdf_path.exists():
         return "pdf"
 
-    r = client.get(f"https://arxiv.org/html/{vid}")
-    if r.status_code == 200 and is_arxiv_html(r.content):
-        html_path.parent.mkdir(parents=True, exist_ok=True)
-        html_path.write_bytes(r.content)
-        return "html"
+    try:
+        r = client.get(f"{EXPORT}/html/{vid}")
+        if r.status_code == 200 and is_arxiv_html(r.content):
+            html_path.parent.mkdir(parents=True, exist_ok=True)
+            html_path.write_bytes(r.content)
+            return "html"
+    except RuntimeError:
+        # For some papers without an HTML version, export.arxiv.org answers 429 (too many
+        # requests) instead of 404, even at 3 s between requests (4 papers of 2026-10-09,
+        # in 3 runs). The PDF is still there.
+        log.warning("%s: HTML kept failing, trying the PDF", vid)
 
-    r = client.get(f"https://arxiv.org/pdf/{vid}")
+    r = client.get(f"{EXPORT}/pdf/{vid}")
     if r.status_code == 200 and r.content.startswith(b"%PDF"):
         pdf_path.parent.mkdir(parents=True, exist_ok=True)
         pdf_path.write_bytes(r.content)
@@ -93,53 +100,3 @@ def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str | None
 
     log.warning("%s: no HTML and no PDF (last status %d)", vid, r.status_code)
     return None
-
-
-def figure_files(html: bytes, vid: str) -> list[tuple[str, str]]:
-    """Figure files an arXiv HTML page refers to, as (url, relative save path).
-
-    Figures are <figure class="ltx_figure"> inside the paper. Their graphic is an
-    <img> or an <object> (SVG); 57 of 114 figures in our sample were <object>
-    SVGs, which Docling misses, hence this function. Inline <svg> figures are
-    already inside the HTML file, so they need no download.
-    """
-    page_url = f"https://arxiv.org/html/{vid}"
-    article = BeautifulSoup(html, "lxml").find("article", class_="ltx_document")
-    if article is None:
-        return []
-    files = []
-    for figure in article.select("figure.ltx_figure"):
-        refs = [img.get("src") for img in figure.find_all("img")]
-        refs += [obj.get("data") for obj in figure.find_all("object")]
-        for ref in filter(None, refs):
-            url = urljoin(page_url, ref)
-            parsed = urlparse(url)
-            prefix = f"/html/{vid}/"
-            # Only files of this paper on arxiv.org; the save path can't escape its folder.
-            if (
-                parsed.netloc != "arxiv.org"
-                or not parsed.path.startswith(prefix)
-                or ".." in parsed.path
-            ):
-                log.warning("%s: skipping figure file outside the paper: %s", vid, url)
-                continue
-            files.append((url, parsed.path.removeprefix(prefix)))
-    return list(dict.fromkeys(files))  # drop duplicates, keep order
-
-
-def download_figures(client: ArxivClient, paper: dict, raw: Path) -> int:
-    """Save the figure files of a paper's HTML into html/<id>/. Returns how many files exist."""
-    vid = f"{paper['id']}v{paper['version']}"
-    html_path = raw / "html" / f"{paper['id']}.html"
-    count = 0
-    for url, relative in figure_files(html_path.read_bytes(), vid):
-        path = raw / "html" / paper["id"] / relative
-        if not path.exists():
-            r = client.get(url)
-            if r.status_code != 200:
-                log.warning("%s: figure file %s returned %d", vid, url, r.status_code)
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(r.content)
-        count += 1
-    return count

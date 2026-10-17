@@ -1,21 +1,22 @@
 """process_papers: one day of downloaded papers -> Chunks and Figures.
 
-Reads:  normalized/items/arxiv/<day>.jsonl and raw/arxiv/<day>/ (HTML or PDF, figure files)
+Reads:  normalized/items/arxiv/<day>.jsonl and raw/arxiv/<day>/ (HTML or PDF)
 Writes: derived/chunks/<day>.jsonl, derived/figures/<day>.jsonl,
-        derived/figures/arxiv/<id>/fig<N>.<ext> (image files), plus a run manifest
+        derived/figures/arxiv/<id>/fig<N>.<ext> (figures with no URL), plus a run manifest
 
 For each paper:
 1. convert its full text with Docling (HTML is cleaned first, see arxiv_html.py)
-2. save its numbered figures: from the HTML (Docling misses SVG figures) or from the PDF
+2. list its numbered figures: from the HTML (Docling misses SVG figures), each with its
+   arXiv URL, or from the PDF, cropped by Docling
 3. cut it into chunks (chunking.py), each listing the figures it mentions
 
-No network: ingest_papers downloaded everything, and the tokenizer and Docling's PDF
-models come with the image.
+No network: ingest_papers downloaded the papers, figures stay on arXiv (only the few
+shown to users are fetched, later), and the tokenizer and Docling's PDF models come
+with the image.
 """
 
 import logging
 import os
-import shutil
 import time
 from datetime import date
 from importlib.metadata import version
@@ -32,27 +33,21 @@ from rumi_common.schemas import Figure, Item
 log = logging.getLogger("process_papers")
 
 
-def html_figures(item: Item, article, raw, run_id: str) -> list[Figure]:
-    """Copy (or write) each numbered HTML figure to derived/figures/arxiv/<id>/fig<N>.<ext>."""
+def html_figures(item: Item, article, run_id: str) -> list[Figure]:
+    """One Figure per numbered HTML figure: its arXiv URL, or, for a figure drawn inside
+    the page (inline SVG), the .svg file written from the saved HTML."""
     local_id = item.item_id.split(":", 1)[1]
     vid = f"{local_id}v{item.details.version}"
-    out_dir = paths.figures_dir(item.item_id)
     records = []
     for fig in arxiv_html.figures(article, vid):
-        if fig.file:
-            source = raw / "html" / local_id / fig.file
-            if not source.exists():  # e.g. ingest ran with --skip-figures
-                continue
-            target = out_dir / f"fig{fig.number}{source.suffix.lower()}"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+        if fig.url:
+            records.append(figure_record(item, fig.number, fig.caption, run_id, url=fig.url))
         elif fig.svg:
-            target = out_dir / f"fig{fig.number}.svg"
+            target = paths.figures_dir(item.item_id) / f"fig{fig.number}.svg"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(fig.svg, encoding="utf-8")
-        else:
-            continue  # a numbered figure with no graphic: nothing to show
-        records.append(figure_record(item, fig.number, fig.caption, target, run_id))
+            records.append(figure_record(item, fig.number, fig.caption, run_id, path=target))
+        # else: a numbered figure with no graphic, nothing to show
     return records
 
 
@@ -64,16 +59,20 @@ def pdf_figures(item: Item, doc, run_id: str) -> list[Figure]:
         target = out_dir / f"fig{fig.number}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         fig.image.save(target)
-        records.append(figure_record(item, fig.number, fig.caption, target, run_id))
+        records.append(figure_record(item, fig.number, fig.caption, run_id, path=target))
     return records
 
 
-def figure_record(item: Item, number: int, caption: str, path, run_id: str) -> Figure:
+def figure_record(
+    item: Item, number: int, caption: str, run_id: str, url: str | None = None, path=None
+) -> Figure:
+    """A Figure with its arXiv `url`, or the `path` of our file when it has no URL."""
     return Figure(
         figure_id=f"{item.item_id}#fig{number}",
         item_id=item.item_id,
         caption=caption or None,
-        path=paths.relative(path),
+        url=url,
+        path=paths.relative(path) if path else None,
         run_id=run_id,
     )
 
@@ -107,7 +106,7 @@ def run_day(day: date) -> None:
             if fmt == "html":
                 article = arxiv_html.clean_article((raw / "html" / f"{local_id}.html").read_bytes())
                 doc = convert.convert_html(converter, article, f"{local_id}.html")
-                paper_figures = html_figures(item, article, raw, run.run_id)
+                paper_figures = html_figures(item, article, run.run_id)
             elif fmt == "pdf":
                 doc = convert.convert_pdf(converter, raw / "pdf" / f"{local_id}.pdf")
                 paper_figures = pdf_figures(item, doc, run.run_id)

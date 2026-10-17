@@ -2,26 +2,49 @@
 
 from pathlib import Path
 
-from download import figure_files, is_arxiv_html
+import httpx
+from download import download_fulltext, is_arxiv_html
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def test_figure_files_finds_img_and_svg_object_once():
-    files = figure_files((FIXTURES / "page.html").read_bytes(), "2610.00001v1")
-    assert files == [
-        (
-            "https://arxiv.org/html/2610.00001v1/x1.png",
-            "x1.png",
-        ),  # also used by the panel: kept once
-        ("https://arxiv.org/html/2610.00001v1/plots/x2.svg", "plots/x2.svg"),
+class NoHtmlArxiv:
+    """Answers like arXiv for a paper without an HTML version; records the URLs asked."""
+
+    def __init__(self) -> None:
+        self.urls = []
+
+    def get(self, url, params=None):
+        self.urls.append(url)
+        if "/html/" in url:
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"%PDF-1.7 a paper")
+
+
+def test_full_text_comes_from_export_arxiv_org_html_first_then_pdf(tmp_path):
+    client = NoHtmlArxiv()
+    assert download_fulltext(client, {"id": "2610.00001", "version": 2}, tmp_path) == "pdf"
+    assert client.urls == [
+        "https://export.arxiv.org/html/2610.00001v2",  # the version the listing reported
+        "https://export.arxiv.org/pdf/2610.00001v2",
     ]
+    assert (tmp_path / "pdf" / "2610.00001.pdf").read_bytes().startswith(b"%PDF")
 
 
-def test_figure_files_ignores_page_chrome_and_outside_files():
-    urls = [url for url, _ in figure_files((FIXTURES / "page.html").read_bytes(), "2610.00001v1")]
-    assert not any("static.arxiv.org" in u for u in urls)  # header logo is outside <article>
-    assert not any("example.com" in u or "secret" in u for u in urls)
+class HtmlAlways429(NoHtmlArxiv):
+    """Like export.arxiv.org for some papers without HTML: 429 until the client gives up."""
+
+    def get(self, url, params=None):
+        if "/html/" in url:
+            self.urls.append(url)
+            raise RuntimeError(f"Giving up on {url} after 3 attempts")
+        return super().get(url, params)
+
+
+def test_html_that_keeps_failing_falls_back_to_the_pdf(tmp_path):
+    client = HtmlAlways429()
+    assert download_fulltext(client, {"id": "2610.00001", "version": 1}, tmp_path) == "pdf"
+    assert client.urls[-1] == "https://export.arxiv.org/pdf/2610.00001v1"
 
 
 def test_is_arxiv_html():
