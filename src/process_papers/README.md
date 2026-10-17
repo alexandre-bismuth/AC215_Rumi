@@ -1,6 +1,6 @@
 # process_papers
 
-Second step of the Rumi pipeline. It takes the papers `ingest_papers` downloaded for one submission day, converts each one's full text with [Docling](https://github.com/docling-project/docling), saves its figures, and cuts the text into **chunks**: the passages that `index` embeds and searches. It runs offline: everything it reads is already on disk, and its models are inside the image.
+Second step of the Rumi pipeline. It takes the papers `ingest_papers` downloaded for one submission day, converts each one's full text with [Docling](https://github.com/docling-project/docling), lists its figures, and cuts the text into **chunks**: the passages that `index` embeds and searches. It runs offline: everything it reads is already on disk, and its models are inside the image.
 
 ## Run
 
@@ -20,10 +20,10 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 uv run python main.py
 | | Path (under `data/`) | Content |
 |---|---|---|
 | Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records (which papers, HTML or PDF) |
-| Reads | `raw/arxiv/<day>/` | HTML or PDF of each paper, and the HTML's figure files |
+| Reads | `raw/arxiv/<day>/` | HTML or PDF of each paper |
 | Writes | `derived/chunks/<day>.jsonl` | `Chunk` records |
-| Writes | `derived/figures/<day>.jsonl` | `Figure` records: id, caption, image path |
-| Writes | `derived/figures/arxiv/<id>/fig<N>.<ext>` | Figure images (SVG or PNG) |
+| Writes | `derived/figures/<day>.jsonl` | `Figure` records: id, caption, and the image's arXiv `url`, or a `path` when it has none |
+| Writes | `derived/figures/arxiv/<id>/fig<N>.<ext>` | Only figures with no URL: drawn inside the HTML (SVG) or cropped from a PDF (PNG) |
 | Writes | `manifests/process_papers/<run_id>.json` | Inputs and outputs with checksums, parameters, code version |
 
 A chunk (abridged):
@@ -37,13 +37,13 @@ A chunk (abridged):
  "run_id": "process_papers-20261016T192843Z", "schema_version": "1"}
 ```
 
-On the 20 newest cs.CL papers of 2026-10-09: 1,963 chunks (median 302 tokens, 95th percentile 447, max 464), 154 figures (94 SVG, 60 PNG), 319 links from chunks to figures, 0.1 to 1.5 s per paper.
+On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 2.5 minutes: 10,197 chunks (median 292 tokens, 95th percentile 438, max 475; 2.8M tokens in all), 735 figures (641 with an arXiv URL; 47 inline SVGs and 47 PDF crops written as files), 1,446 links from chunks to figures. A paper takes 0.4 s as HTML (median; up to 2.2 s) and 10 s as PDF (up to 34 s).
 
 ## Code
 
 | File | What it does |
 |---|---|
-| `main.py` | `run_day()`: for each paper, convert → save figures → chunk; then write records and the manifest |
+| `main.py` | `run_day()`: for each paper, convert → list figures → chunk; then write records and the manifest |
 | `arxiv_html.py` | Cleans arXiv's HTML before Docling, and reads its figures (number, caption, graphic) |
 | `convert.py` | Docling conversion of HTML and PDF; heading levels and figures for PDFs |
 | `chunking.py` | Docling's `HybridChunker` with the embedding model's tokenizer; text clean-up; figure links |
@@ -53,9 +53,9 @@ On the 20 newest cs.CL papers of 2026-10-09: 1,963 chunks (median 302 tokens, 95
 ## Design choices
 
 - **Docling** converts both HTML and PDF into one structured document (headings, paragraphs, tables, figures with captions), runs on CPU, and is MIT-licensed. We compared it with PyMuPDF4LLM (AGPL, mixes figures with cropped equations), Marker (model weights with use restrictions) and GROBID (no figure images).
-- **HTML first.** 18 of our first 20 papers had an HTML version. Docling reads it in about 0.1 s, against 6 to 30 s for a PDF, and the section levels come out right.
+- **HTML first.** 105 of the 112 papers of 2026-10-09 had an HTML version. Docling reads it in about 0.1 s, against 6 to 30 s for a PDF, and the section levels come out right.
 - **arXiv HTML is cleaned before Docling.** We keep only the paper (`<article class="ltx_document">`), dropping the site's menus and footer, and replace every formula with its LaTeX source. Without this, each formula appeared twice (symbols one by one, then LaTeX) and display equations were read as tables (119 of 269 "tables" in our first sample).
-- **Figures come from the HTML, not from Docling.** More than half of arXiv's HTML figures are SVG (68 of 114), which Docling doesn't detect. We read each `<figure>`'s number, caption and graphic directly. For PDFs we use the figures Docling crops.
+- **Figures come from the HTML, not from Docling.** More than half of arXiv's HTML figures are SVG (68 of 114), which Docling doesn't detect. We read each `<figure>`'s number, caption and graphic directly, and keep the graphic's **arXiv address** (pinned to the paper's version) rather than a copy: the app shows at most 3 figures per paper and loads them from there, and only those will be downloaded, later. A figure drawn inside the page (inline SVG) has no address, so we write it out as a `.svg` file. For PDFs we use the figures Docling crops, saved as PNG.
 - **PDF heading levels are rebuilt** from section numbers (`3.1.2` sits under `3.1`), since Docling gives every PDF heading the same level. Chunks then carry a full path such as `3. Method > 3.1. Data`.
 - **Chunks follow the document structure** (Docling's `HybridChunker`): split at sections and paragraphs, merged when short, at most **512 tokens counted with the embedding model's own tokenizer** (Qwen3-Embedding-0.6B, pinned to one revision), so the count is exactly what the model sees.
 - **A context prefix** is embedded with each chunk: `<paper title> > <section path>`. A passage alone ("we use 3 seeds…") often doesn't say what it is about. 48 tokens are kept free for the path, because the chunker doesn't count it for tables: without that room, 200 of 1,303 chunks went over 512.
@@ -69,5 +69,5 @@ On the 20 newest cs.CL papers of 2026-10-09: 1,963 chunks (median 302 tokens, 95
 - Each paper's first chunk has no section (20 of 20 in our sample); the ones we read are the author list and affiliations.
 - A figure with several panels keeps only its first panel's image.
 - PDFs: the paper title is sometimes read as a section heading (it then appears twice in the prefix), the reading order can be off (a section before the abstract), and papers that don't number their sections keep flat headings.
-- The manifest checksums the chunk and figure files, not each figure image; the `Figure` records list the image paths.
+- The manifest checksums the chunk and figure record files, not the few image files we write; the `Figure` records list their paths.
 - The image is about 1.1 GB compressed, mostly PyTorch (CPU build) and Docling's PDF models.

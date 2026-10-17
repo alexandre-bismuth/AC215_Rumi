@@ -49,15 +49,16 @@ def to_html(article: Tag) -> str:
 class HtmlFigure:
     number: int  # 3 for "Figure 3"
     caption: str
-    file: str | None  # graphic file, relative to the paper's folder of figure files
-    svg: str | None  # or the figure itself, drawn inline (TikZ)
+    url: str | None  # the graphic on arXiv: https://arxiv.org/html/<vid>/<file>
+    svg: str | None  # or the figure itself, drawn inline (TikZ): no file, no URL
 
 
 def figures(article: Tag, vid: str) -> list[HtmlFigure]:
     """Numbered figures, each with its caption and its first graphic.
 
-    `vid` is the arXiv id with version ("2610.13672v1"). File names follow how
-    ingest_papers saved the figure files: the URL path after /html/<vid>/.
+    `vid` is the arXiv id with version ("2610.13672v1"), so URLs point to the version we
+    converted. They are on arxiv.org, where users' browsers load them; the pipeline itself
+    downloads no image here.
     """
     page_url = f"https://arxiv.org/html/{vid}"
     found, seen = [], set()
@@ -73,16 +74,18 @@ def figures(article: Tag, vid: str) -> list[HtmlFigure]:
         number = int(label.group(1))
         seen.add(number)
 
-        file = svg = None
+        url = svg = None
         graphic = figure.find(["img", "object"])  # the first one, for figures with panels
         if graphic is not None:
             ref = graphic.get("src") or graphic.get("data")
-            path = urlparse(urljoin(page_url, ref)).path
-            if path.startswith(f"/html/{vid}/") and ".." not in path:
-                file = path.removeprefix(f"/html/{vid}/")
+            absolute = urljoin(page_url, ref)  # "2610.13672v1/x1.png" -> full address
+            parsed = urlparse(absolute)
+            # Only this paper's own files on arXiv, never another site.
+            if parsed.netloc == "arxiv.org" and parsed.path.startswith(f"/html/{vid}/"):
+                url = absolute
         elif figure.find("svg") is not None:
             drawing = figure.find("svg")
             drawing["xmlns"] = "http://www.w3.org/2000/svg"  # needed in a standalone .svg file
             svg = str(drawing)
-        found.append(HtmlFigure(number, caption, file, svg))
+        found.append(HtmlFigure(number, caption, url, svg))
     return found

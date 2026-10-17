@@ -1,21 +1,43 @@
 """The only place that talks to arXiv: one polite HTTP client.
 
-arXiv's terms for automated access: at most one request every 3 seconds, and a
-User-Agent that says who we are and how to reach us. Every request in this
-step (API listing, HTML, PDF, figure files) goes through `ArxivClient.get`,
-so the limit holds across all of them.
+arXiv's rules for programs:
+- the API (`export.arxiv.org/api/query`, our listing): at most one request every 3 seconds;
+- full text (HTML, PDF) from `export.arxiv.org`, the copy of the site arXiv sets aside for
+  programs. We never fetch from `arxiv.org` itself, which asks crawlers for 15 s between
+  requests (Crawl-delay in its robots.txt);
+- a User-Agent that says who we are and how to reach us.
+
+For full text, arXiv's bulk-data page suggests "bursts at 4 requests per second with a 1
+second sleep, per burst" (info.arxiv.org/help/bulk_data.html). We stay simpler and below
+it: one request, then 1 s of sleep, counted from the end of the previous request.
+
+Every request in this step goes through `ArxivClient.get`, one at a time, so the limits
+hold across all of them.
 """
 
 import logging
 import os
 import time
+from urllib.parse import urlparse
 
 import httpx
 
 log = logging.getLogger(__name__)
 
-MIN_INTERVAL_S = 3.0
+API_INTERVAL_S = 3.0  # API: 3 s between requests
+FULLTEXT_INTERVAL_S = 1.0  # full text: 1 s between requests
+RETRY_BACKOFF_S = 15.0  # without a Retry-After from arXiv: wait 15 s, then 30 s, and retry
 MAX_ATTEMPTS = 3
+
+
+def retry_wait(error: httpx.HTTPError, attempt: int) -> float:
+    """Seconds to wait before retrying: arXiv's Retry-After if it sent one (with a 429 or
+    503), else 15 s, then 30 s."""
+    response = getattr(error, "response", None)  # timeouts have no response
+    retry_after = response.headers.get("Retry-After", "") if response is not None else ""
+    if retry_after.isdigit():
+        return float(retry_after)
+    return RETRY_BACKOFF_S * 2 ** (attempt - 1)
 
 
 class ArxivClient:
@@ -31,30 +53,38 @@ class ArxivClient:
             timeout=60,
             follow_redirects=True,  # arXiv redirects between URL forms
         )
-        self._last_request_at = 0.0  # time.monotonic() of our previous request
+        self._last_request_done = 0.0  # time.monotonic() when our previous request ended
+
+    def _wait_for_turn(self, url: str) -> None:
+        """Sleep until arXiv's rule for `url` allows the next request."""
+        gap = API_INTERVAL_S if urlparse(url).path.startswith("/api/") else FULLTEXT_INTERVAL_S
+        wait = gap - (time.monotonic() - self._last_request_done)
+        if wait > 0:
+            time.sleep(wait)
 
     def get(self, url: str, params: dict | None = None) -> httpx.Response:
-        """GET with at least 3 s between requests and up to 3 attempts.
+        """GET at arXiv's rate, with up to 3 attempts.
 
         404 is returned, not retried: for us it is an answer ("this paper has
         no HTML version"), not a failure. Other errors (timeouts, 429, 5xx) are
-        retried with exponential backoff: 3, 6, 12 s.
+        retried after the wait `retry_wait` gives.
         """
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            wait = MIN_INTERVAL_S - (time.monotonic() - self._last_request_at)
-            if wait > 0:
-                time.sleep(wait)
-            self._last_request_at = time.monotonic()
+            self._wait_for_turn(url)
             try:
                 response = self._http.get(url, params=params)
-                if response.status_code == 404:
-                    return response
-                response.raise_for_status()
+                if response.status_code != 404:
+                    response.raise_for_status()
                 return response
             except httpx.HTTPError as err:
-                log.warning("GET %s failed (%s), attempt %d/%d", url, err, attempt, MAX_ATTEMPTS)
-                if attempt < MAX_ATTEMPTS:
-                    time.sleep(MIN_INTERVAL_S * 2 ** (attempt - 1))
+                error = err
+            finally:
+                self._last_request_done = time.monotonic()
+            log.warning("GET %s failed (%s), attempt %d/%d", url, error, attempt, MAX_ATTEMPTS)
+            if attempt < MAX_ATTEMPTS:
+                wait = retry_wait(error, attempt)
+                log.warning("retrying in %.0f s", wait)
+                time.sleep(wait)
         raise RuntimeError(f"Giving up on {url} after {MAX_ATTEMPTS} attempts")
 
     def close(self) -> None:

@@ -8,8 +8,8 @@ First step of the Rumi pipeline. For one **submission day** and a list of arXiv 
 docker compose run --rm --build ingest_papers   # in Docker (or `make run` for the whole pipeline)
 cd src/ingest_papers && uv run pytest           # tests, no network
 # Outside Docker:
-RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 ARXIV_CONTACT_EMAIL=you@example.edu \
-  uv run python main.py --max-papers 20
+RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 RUMI_MAX_PAPERS=20 ARXIV_CONTACT_EMAIL=you@example.edu \
+  uv run python main.py
 ```
 
 ## Configuration
@@ -17,24 +17,22 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 ARXIV_CONTACT_EMAIL=you@example.edu
 | Variable (in `.env`) | Meaning |
 |---|---|
 | `RUMI_DAY` | The UTC submission day to fetch (`YYYY-MM-DD`) |
+| `RUMI_MAX_PAPERS` | Keep only the N newest papers of the day, for quick tests; empty means the whole day |
 | `ARXIV_CONTACT_EMAIL` | Contact address sent in the User-Agent, as arXiv asks |
 
 | Option | Meaning |
 |---|---|
 | `--categories` | arXiv categories, e.g. `cs.CL cs.LG` (default `cs.CL`) |
-| `--max-papers N` | Keep only the N newest papers (quick tests) |
-| `--skip-figures` | Don't download figure files |
 | `--refresh-listing` | Query the API again even if the listing is already saved |
 
 ## Inputs and outputs
 
-Reads: the arXiv API (`export.arxiv.org/api/query`) and `arxiv.org/html|pdf/<id>v<n>`.
+Reads: the arXiv API (`export.arxiv.org/api/query`) and `export.arxiv.org/html|pdf/<id>v<n>`.
 
 | Layer | Path | Content |
 |---|---|---|
 | raw | `raw/arxiv/<day>/listing/<category>_<start>.xml` | API responses, saved unchanged |
 | raw | `raw/arxiv/<day>/html/<id>.html` | The paper's HTML version |
-| raw | `raw/arxiv/<day>/html/<id>/<file>` | Figure files (PNG, SVG, …) the HTML refers to |
 | raw | `raw/arxiv/<day>/pdf/<id>.pdf` | Only for papers without HTML |
 | normalized | `normalized/items/arxiv/<day>.jsonl` | One `Item` per paper |
 | manifest | `manifests/ingest_papers/<run_id>.json` | Parameters, output checksums, code version |
@@ -54,9 +52,9 @@ An `Item` looks like this (abridged):
 
 | File | What it does |
 |---|---|
-| `main.py` | `run_day()`: listing → full text → figures → Items → manifest |
+| `main.py` | `run_day()`: listing → full text → Items → manifest |
 | `arxiv_client.py` | The only code that calls arXiv: 3 s between requests, User-Agent, retries |
-| `download.py` | Saves listing pages, HTML or PDF, and figure files; skips files already on disk |
+| `download.py` | Saves listing pages and HTML or PDF; skips files already on disk |
 | `normalize.py` | Parses the Atom XML and the HTML license line into `Item`s (no network) |
 | `tests/` | Unit tests on a saved API response and a small arXiv-style HTML page, plus a whole run from saved files that fails on any request |
 
@@ -64,11 +62,11 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 
 ## Design choices
 
-- **arXiv's rules for automated access.** At most one request every 3 seconds, for every request type, and a User-Agent with a contact address. All requests go through one client, so the limit can't be bypassed. Errors are retried 3 times with backoff (3, 6, 12 s). A 404 is not retried: it means "no HTML for this paper".
-- **HTML first, PDF only as a fallback.** Most new papers have an HTML version (18/20 in our first sample). It converts about 15 times faster than a PDF and keeps the section structure.
+- **arXiv's rules for programs.** Everything comes from `export.arxiv.org`, the copy of arXiv set aside for programs; `arxiv.org` itself asks crawlers to wait 15 s between requests. We wait **3 s** between API requests (the API's rule) and **1 s** between full-text requests, below what arXiv suggests for programs (bursts of 4 requests per second, then 1 s of sleep), each counted from the end of the previous request, and send a User-Agent with a contact address. All requests go through one client, so the limits can't be bypassed. A failed request is retried after the wait arXiv asks for (`Retry-After`), or 15 s then 30 s. A 404 is not retried: it means "no HTML for this paper".
+- **HTML first, PDF only as a fallback.** Most new papers have an HTML version (105 of the 112 cs.CL papers of 2026-10-09). It converts about 15 times faster than a PDF and keeps the section structure. For some papers without HTML, `export.arxiv.org` answers "429 Too Many Requests" instead of 404, even at 3 s between requests (4 papers of that day, in 3 runs), so an HTML request that keeps failing falls back to the PDF.
 - **Pinned versions.** We download `<id>v<n>`, the version the listing reported, so a re-run gets the same document even if the authors post v2. The `item_id` has no version (`arxiv:2610.13672`), so it never changes.
 - **Idempotent.** Every file that already exists is skipped. A run that fails halfway can be restarted without asking arXiv again. `<day>` is the submission date we query, not the day we run, so re-runs land in the same folder.
-- **Figure files are downloaded here.** Half of the figures in arXiv HTML (57 of 114 in our first sample) are SVG files referenced with `<object>`, which the converter in `process_papers` (Docling) doesn't pick up. Downloading them here also keeps `process_papers` offline.
+- **No figure files.** A paper's figures are separate files, about 9 per paper (175 of the 196 requests for our first 20 papers), but the app shows at most 3 per paper. So `process_papers` records each figure's arXiv address from the HTML, the app loads the images from there, and only the figures we show will be downloaded, later.
 - **License.** The arXiv API doesn't return a paper's license, but each HTML page shows it, so we store it from there. It decides whether we may display a paper's figures. PDF-only papers get `null` for now.
 - **One paper failing doesn't stop the run.** Expected failures (network, disk, unparsable page) are logged and the paper is kept with `fulltext_format: null`. Any other error is a bug and stops the run, so no manifest is written for it.
 
@@ -76,4 +74,4 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 
 - arXiv announces papers 1 to 3 days after submission (longer over weekends), and the API only contains announced papers. Fetching a day too early gives an incomplete listing; re-run later with `--refresh-listing`.
 - The license of PDF-only papers needs arXiv's OAI-PMH interface (not done yet).
-- A busy day in several categories means hundreds of papers and figure files at 3 s each: our 20-paper test took 10 minutes (175 figure files), so about 2.5 hours for 300 papers. Runs are meant to be done once per day and cached.
+- A whole day of cs.CL (112 papers on 2026-10-09, ~120 requests) took about 8 minutes, 2 of them waiting out 429 answers on papers without HTML. Runs are meant to be done once per day and cached.
