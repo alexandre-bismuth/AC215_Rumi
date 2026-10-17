@@ -60,7 +60,10 @@ class Chunk(PipelineRecord):
 
 
 class Figure(PipelineRecord):
+    """A numbered figure of a paper. At least one of url and path is set."""
+
     figure_id: str  # "<item_id>#fig3"
     item_id: str
     caption: str | None
-    path: str  # the image file, relative to the data folder
+    url: str | None = None  # the image on arXiv; None for figures drawn inside the HTML or the PDF
+    path: str | None = None  # our copy of the image, relative to the data folder
