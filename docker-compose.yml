@@ -49,5 +49,26 @@ services:
       ingest_papers:
         condition: service_completed_successfully
 
+  # Embeds the day's chunks and loads them, with their papers, into db (src/index/README.md).
+  index:
+    build:
+      context: src
+      dockerfile: index/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://rumi@db:5432/rumi # password read from /secrets
+    volumes:
+      - ./data:/data
+      - ../secrets:/secrets:ro # postgres_password
+      - models:/models # the embedding model, downloaded on the first run only
+    depends_on:
+      db:
+        condition: service_healthy
+      process_papers:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  models:
