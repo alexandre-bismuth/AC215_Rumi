@@ -20,7 +20,8 @@ docker compose run --rm --build index   # in Docker (starts db if needed)
 cd src/index && uv run pytest           # tests
 # outside Docker, with db running (docker compose up -d db):
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 \
-  DATABASE_URL=postgresql://rumi:rumi@localhost:5432/rumi uv run python main.py
+  DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
+  POSTGRES_PASSWORD_FILE=../../../secrets/postgres_password uv run python main.py
 ```
 
 The first run downloads the model (~1.2 GB) into the `models` volume; later runs reuse it.
@@ -30,7 +31,8 @@ The first run downloads the model (~1.2 GB) into the `models` volume; later runs
 | Variable | Meaning |
 |---|---|
 | `RUMI_DAY` | The day to process (`YYYY-MM-DD`), set in `.env` |
-| `DATABASE_URL` | Postgres to load into; set in `docker-compose.yml` |
+| `DATABASE_URL` | Postgres to load into, without the password; set in `docker-compose.yml` |
+| `POSTGRES_PASSWORD_FILE` | File holding the database password (default `/secrets/postgres_password`, i.e. `../secrets/postgres_password` mounted read-only) |
 | `EMBED_BATCH_SIZE` | Chunks embedded at once (default 16); lower it if memory runs out |
 
 ## Design choices
@@ -40,6 +42,6 @@ The first run downloads the model (~1.2 GB) into the `models` volume; later runs
 - **Vectors are normalized**, so cosine distance is the search metric (`vector_cosine_ops`).
 - **Documents are embedded without an instruction**; Qwen3 adds its instruction to queries only.
 - **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.
-  - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text_for_embedding`, so the title and section path are searchable too.
+  - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words.
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.

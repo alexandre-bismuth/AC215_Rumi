@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from datetime import date
+from pathlib import Path
 
 import psycopg
 import torch
@@ -27,7 +28,9 @@ MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
-DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi:rumi@db:5432/rumi")
+DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
+# The password is a file in ../secrets, mounted at /secrets (Cloud Run mounts it there in MS3).
+PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
 
 SCHEMA = f"""
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -56,8 +59,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     text               text NOT NULL,
     text_for_embedding text NOT NULL,
     embedding          vector({DIMENSIONS}) NOT NULL,
-    -- Keyword search: the stemmed words of the embedded text, kept up to date by Postgres.
-    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text_for_embedding)) STORED,
+    -- Keyword search: the stemmed words of the chunk's own text, without the title > section
+    -- prefix, which only the vector side sees. Kept up to date by Postgres.
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
     run_id             text NOT NULL
 );
 
@@ -111,7 +115,8 @@ def run_day(day: date) -> None:
 
     vectors = embed(chunks)  # slow, so done before opening the database transaction
 
-    with psycopg.connect(DATABASE_URL) as conn:
+    password = Path(PASSWORD_FILE).read_text().strip()
+    with psycopg.connect(DATABASE_URL, password=password) as conn:
         conn.execute(SCHEMA)
         conn.commit()
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values

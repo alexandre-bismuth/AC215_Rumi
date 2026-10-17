@@ -9,16 +9,45 @@ services:
     image: pgvector/pgvector:0.8.5-pg17
     environment:
       POSTGRES_USER: rumi
-      POSTGRES_PASSWORD: rumi # local only
       POSTGRES_DB: rumi
+      # Read once, when the database is first created (README, Setup).
+      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
     ports:
       - "127.0.0.1:5432:5432" # reachable from this laptop only (psql, code run outside Docker)
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ../secrets:/secrets:ro # keys and passwords, kept outside the repo
     healthcheck: # lets other services wait until the database accepts connections
       test: ["CMD", "pg_isready", "-U", "rumi"]
       interval: 2s
       retries: 30
+
+  # Downloads the day's arXiv papers (RUMI_DAY in .env) and writes their Items
+  # (src/ingest_papers/README.md). The only step that uses the network.
+  ingest_papers:
+    build:
+      context: src
+      dockerfile: ingest_papers/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env # RUMI_DAY and ARXIV_CONTACT_EMAIL
+    volumes:
+      - ./data:/data
+
+  # Converts the day's papers with Docling into chunks and figures
+  # (src/process_papers/README.md). Offline: its models are in the image.
+  process_papers:
+    build:
+      context: src
+      dockerfile: process_papers/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env # RUMI_DAY
+    volumes:
+      - ./data:/data
+    depends_on:
+      ingest_papers:
+        condition: service_completed_successfully
 
   # Embeds the day's chunks and loads them, with their papers, into db (src/index/README.md).
   index:
@@ -29,13 +58,16 @@ services:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://rumi:rumi@db:5432/rumi
+      DATABASE_URL: postgresql://rumi@db:5432/rumi # password read from /secrets
     volumes:
       - ./data:/data
+      - ../secrets:/secrets:ro # postgres_password
       - models:/models # the embedding model, downloaded on the first run only
     depends_on:
       db:
         condition: service_healthy
+      process_papers:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

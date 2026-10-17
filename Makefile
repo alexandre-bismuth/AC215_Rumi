@@ -10,6 +10,8 @@ run:
 # Each service's tests. Add a line for every new service.
 test:
 	cd src/common && uv run pytest
+	cd src/ingest_papers && uv run pytest
+	cd src/process_papers && uv run pytest
 	cd src/index && uv run pytest
 
 lint:

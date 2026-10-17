@@ -1,0 +1,144 @@
+"""process_papers: one day of downloaded papers -> Chunks and Figures.
+
+Reads:  normalized/items/arxiv/<day>.jsonl and raw/arxiv/<day>/ (HTML or PDF, figure files)
+Writes: derived/chunks/<day>.jsonl, derived/figures/<day>.jsonl,
+        derived/figures/arxiv/<id>/fig<N>.<ext> (image files), plus a run manifest
+
+For each paper:
+1. convert its full text with Docling (HTML is cleaned first, see arxiv_html.py)
+2. save its numbered figures: from the HTML (Docling misses SVG figures) or from the PDF
+3. cut it into chunks (chunking.py), each listing the figures it mentions
+
+No network: ingest_papers downloaded everything, and the tokenizer and Docling's PDF
+models come with the image.
+"""
+
+import logging
+import os
+import shutil
+import time
+from datetime import date
+from importlib.metadata import version
+
+import arxiv_html
+import chunking
+import convert
+from docling.exceptions import BaseError as DoclingError
+from rumi_common import paths
+from rumi_common.jsonl import read_jsonl, write_jsonl
+from rumi_common.manifest import Run
+from rumi_common.schemas import Figure, Item
+
+log = logging.getLogger("process_papers")
+
+
+def html_figures(item: Item, article, raw, run_id: str) -> list[Figure]:
+    """Copy (or write) each numbered HTML figure to derived/figures/arxiv/<id>/fig<N>.<ext>."""
+    local_id = item.item_id.split(":", 1)[1]
+    vid = f"{local_id}v{item.details.version}"
+    out_dir = paths.figures_dir(item.item_id)
+    records = []
+    for fig in arxiv_html.figures(article, vid):
+        if fig.file:
+            source = raw / "html" / local_id / fig.file
+            if not source.exists():  # e.g. ingest ran with --skip-figures
+                continue
+            target = out_dir / f"fig{fig.number}{source.suffix.lower()}"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        elif fig.svg:
+            target = out_dir / f"fig{fig.number}.svg"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(fig.svg, encoding="utf-8")
+        else:
+            continue  # a numbered figure with no graphic: nothing to show
+        records.append(figure_record(item, fig.number, fig.caption, target, run_id))
+    return records
+
+
+def pdf_figures(item: Item, doc, run_id: str) -> list[Figure]:
+    """Save each numbered figure Docling cropped from the PDF as fig<N>.png."""
+    out_dir = paths.figures_dir(item.item_id)
+    records = []
+    for fig in convert.pdf_figures(doc):
+        target = out_dir / f"fig{fig.number}.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fig.image.save(target)
+        records.append(figure_record(item, fig.number, fig.caption, target, run_id))
+    return records
+
+
+def figure_record(item: Item, number: int, caption: str, path, run_id: str) -> Figure:
+    return Figure(
+        figure_id=f"{item.item_id}#fig{number}",
+        item_id=item.item_id,
+        caption=caption or None,
+        path=paths.relative(path),
+        run_id=run_id,
+    )
+
+
+def run_day(day: date) -> None:
+    run = Run(
+        "process_papers",
+        params={
+            "day": day.isoformat(),
+            "tokenizer": f"{chunking.EMBEDDING_MODEL}@{chunking.EMBEDDING_REVISION}",
+            "max_tokens": chunking.MAX_TOKENS,
+            "path_allowance": chunking.PATH_ALLOWANCE,
+            "drop_sections": list(chunking.DROP_SECTIONS),
+            "docling": version("docling"),
+        },
+    )
+    items_file = paths.items_file("arxiv", day)
+    raw = paths.raw_dir("arxiv", day)
+    items = read_jsonl(items_file, Item)
+    run.add_input(items_file)
+    run.add_input(raw)
+
+    converter = convert.make_converter()
+    tokenizer = chunking.load_tokenizer()
+    chunks, figures, failed = [], [], []
+    for i, item in enumerate(items, 1):
+        local_id = item.item_id.split(":", 1)[1]
+        fmt = item.details.fulltext_format if item.details else None
+        start = time.monotonic()
+        try:
+            if fmt == "html":
+                article = arxiv_html.clean_article((raw / "html" / f"{local_id}.html").read_bytes())
+                doc = convert.convert_html(converter, article, f"{local_id}.html")
+                paper_figures = html_figures(item, article, raw, run.run_id)
+            elif fmt == "pdf":
+                doc = convert.convert_pdf(converter, raw / "pdf" / f"{local_id}.pdf")
+                paper_figures = pdf_figures(item, doc, run.run_id)
+            else:
+                log.info("[%d/%d] %s: no full text, skipped", i, len(items), local_id)
+                continue
+            numbers = {int(f.figure_id.rsplit("#fig", 1)[1]) for f in paper_figures}
+            paper_chunks = chunking.chunk_document(doc, item, tokenizer, numbers, run.run_id)
+        # Expected failures only: Docling can't convert the file, the page isn't an arXiv
+        # LaTeXML page (ValueError), or a file is missing (OSError). A bug stops the run.
+        except (DoclingError, ValueError, OSError) as err:
+            log.error("[%d/%d] %s: failed (%s)", i, len(items), local_id, err)
+            failed.append(local_id)
+            continue
+        chunks += paper_chunks
+        figures += paper_figures
+        log.info(
+            "[%d/%d] %s %s: %d chunks, %d figures, %.1f s",
+            i, len(items), local_id, fmt, len(paper_chunks), len(paper_figures),
+            time.monotonic() - start,
+        )  # fmt: skip
+
+    write_jsonl(paths.chunks_file(day), chunks)
+    write_jsonl(paths.figures_file(day), figures)
+    run.add_output(paths.chunks_file(day))
+    run.add_output(paths.figures_file(day))
+    log.info("Chunks: %d. Figures: %d. Failed: %s", len(chunks), len(figures), failed or "none")
+    log.info("wrote %s", run.save())
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    logging.getLogger("docling").setLevel(logging.WARNING)  # several lines per paper otherwise
+    run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day to process, from .env
