@@ -47,16 +47,16 @@ flowchart LR
 
 Each step also writes a manifest of what it read and wrote (see [Data and versions](#data-and-versions)). Each container's README, linked above, details its inputs and outputs, settings, design choices and known limits.
 
-**Time.** A first timing test, run before the GPU service was ready, on an Apple M4 Pro laptop (Docker with 14 CPUs and 8 GB of memory) with the 2 newest papers of 2026-10-09 (`RUMI_MAX_PAPERS=2`):
+**Time.** A first timing test on an Apple M4 Pro laptop (Docker with 14 CPUs and 8 GB of memory) with the 2 newest papers of 2026-10-09 (`RUMI_MAX_PAPERS=2`). The `index` row was measured later, once the GPU service was ready, from an Apple M1 laptop:
 
 | Stage | Time | Result |
 |---|---|---|
 | Building the images (first run only) | 7 min | Images for the three steps, plus Postgres's |
 | `ingest_papers` | 1 min, mostly waiting for arXiv's API | 2 papers, both as HTML |
 | `process_papers` | 6 s | 267 chunks, 7 figures |
-| `index` | *To come* | *To come* |
+| `index` | 7 s, plus ~45 s to wake the GPU service if it has scaled to zero | 2 papers and 267 embedded chunks in Postgres |
 
-A whole day (112 papers) takes about 8 minutes to download and 2.5 minutes to process (see the steps' READMEs). Embedding its 2.8M tokens on the GPU: *to come*.
+A whole day (112 papers) takes about 8 minutes to download and 2.5 minutes to process (see the steps' READMEs). `index` then takes under 5 minutes: 41 s to wake the GPU service, 3.5 minutes to embed the 2.8M tokens of 10,197 chunks (13,800 tokens/s), and 35 s to load them into Postgres. On a smaller laptop (Apple M1, Docker with 8 CPUs and 3.8 GB of memory), the same day took 2 minutes to download and 15 to process, 11 of them on the 7 papers that only have a PDF.
 
 ## Repository layout
 
@@ -92,7 +92,7 @@ cp .env.example .env                                   # then set ARXIV_CONTACT_
 
 The database reads `postgres_password` only when it is first created, so run the `openssl` line once. To change the password later, delete the database with `docker compose down -v`, then run again.
 
-*To come: the credentials `index` uses to call the GPU service.*
+`index` embeds the chunks on our GPU service, which accepts only authorized Google accounts. In Docker, it uses the key of a service account allowed only to call that service: put it at `../secrets/embed-invoker.json` (ask the team for it). Run outside Docker, it uses your own Google login instead, after `gcloud auth application-default login` once. Without either, add `EMBED_URL=` to `.env` to embed on this machine's CPU: the same model, but about 2 hours for a whole day on a laptop.
 
 ## Run
 
