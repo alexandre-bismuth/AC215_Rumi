@@ -59,9 +59,12 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://rumi@db:5432/rumi # password read from /secrets
+      # The GPU service that embeds the chunks (src/embed). EMBED_URL= in .env: embed on CPU.
+      EMBED_URL: ${EMBED_URL-https://embed-924630456969.us-east4.run.app}
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json # allowed to call it
     volumes:
       - ./data:/data
-      - ../secrets:/secrets:ro # postgres_password
+      - ../secrets:/secrets:ro # postgres_password, embed-invoker.json
       - models:/models # the embedding model, downloaded on the first run only
     depends_on:
       db:
