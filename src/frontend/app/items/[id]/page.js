@@ -58,18 +58,21 @@ export default async function ItemPage({ params }) {
         <p>{item.abstract}</p>
       </details>
 
-      {item.figures.length > 0 && (
+      {/* Only figures with a url can be shown; some have only a local file for now. */}
+      {item.figures.some((figure) => figure.url) && (
         <>
           <h2>Figures</h2>
           <div className="figures">
-            {item.figures.map((figure) => (
-              <figure key={figure.url}>
-                {/* Shown straight from arXiv in MS2, so Next.js's own image optimizer isn't used. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={figure.url} alt={figure.caption} />
-                <figcaption>{figure.caption}</figcaption>
-              </figure>
-            ))}
+            {item.figures
+              .filter((figure) => figure.url)
+              .map((figure) => (
+                <figure key={figure.url}>
+                  {/* Shown straight from arXiv in MS2, so Next.js's own image optimizer isn't used. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={figure.url} alt={figure.caption ?? "Figure from the paper"} />
+                  {figure.caption && <figcaption>{figure.caption}</figcaption>}
+                </figure>
+              ))}
           </div>
         </>
       )}

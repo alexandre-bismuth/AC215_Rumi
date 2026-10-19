@@ -68,7 +68,7 @@ docker build -f src/api/Dockerfile -t rumi-api src/
 docker run --rm -p 9000:9000 rumi-api
 ```
 
-Then open http://localhost:9000/health or http://localhost:9000/docs. Adding the API to `docker-compose.yml` (so `make run` starts it) is the next step.
+Then open http://localhost:9000/health or http://localhost:9000/docs. With the web app, through Compose: `make app` (from the repo root).
 
 ## Run without Docker (development)
 

@@ -19,10 +19,14 @@
     "category": "cs.CL",
     "title": "Qwen3 Technical Report",
     "authors": [
-      "Qwen Team"
+      "An Yang",
+      "Anfeng Li",
+      "Baosong Yang",
+      "Beichen Zhang",
+      "Binyuan Hui"
     ],
     "summary": "Describes the Qwen3 family of open language models and how they were trained.",
-    "submitted_date": null,
+    "submitted_date": "2025-05-14",
     "description": "Describes the Qwen3 family of open language models and how they were trained.",
     "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
     "figures": []
