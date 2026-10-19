@@ -1,27 +1,60 @@
-// URL: /digest  — Daily digest (wireframe screen 2).
-// Two sections, with no paper in both. Shell only: the papers from
-// GET /digest come in ticket #5.
+// URL: /digest  — Daily digest (wireframe screen 2, ticket #5).
+// Two sections from GET /digest, with no paper in both: "Must see" (the field's headlines)
+// and "Relevant to you" (matched to the user's research description).
 import Link from "next/link";
+import ItemCard from "@/components/ItemCard";
+import { apiGet } from "@/lib/api";
 
-export default function DigestPage() {
+// One section: its heading, then a card per paper, or a message when it's empty.
+function Section({ title, subtitle, items, empty }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="note">{subtitle}</p>
+      {items.length === 0 ? (
+        <p className="placeholder">{empty}</p>
+      ) : (
+        items.map((item) => <ItemCard key={item.id} item={item} />)
+      )}
+    </>
+  );
+}
+
+export default async function DigestPage() {
+  const { data: digest } = await apiGet("/digest");
+
+  if (!digest) {
+    return (
+      <section>
+        <h1>Today&apos;s papers</h1>
+        <p className="placeholder error">The digest can&apos;t be loaded right now: the API isn&apos;t answering. Try again in a minute.</p>
+      </section>
+    );
+  }
+
   return (
     <section>
       <h1>Today&apos;s papers</h1>
       <p className="note">
-        Ranked against your research description · <Link href="/">Edit</Link>
+        {digest.date} · Ranked against your research description · <Link href="/">Edit</Link>
       </p>
 
-      <h2>Must see</h2>
-      <p className="note">Today&apos;s headlines in your field</p>
-      <p className="placeholder">Headline cards come in ticket #5.</p>
+      <Section
+        title="Must see"
+        subtitle="Today's headlines in your field"
+        items={digest.must_see}
+        empty="No headlines today."
+      />
+      <Section
+        title="Relevant to you"
+        subtitle={`${digest.relevant.length} papers matched to your research today`}
+        items={digest.relevant}
+        empty="Nothing matched your research today. Try describing it in more detail."
+      />
 
-      <h2>Relevant to you</h2>
-      <p className="note">Papers matched to your research today</p>
-      <p className="placeholder">
-        Paper cards, each with &quot;Why this is for you&quot;, come in ticket #5.
+      <p className="note end">
+        End of today&apos;s digest. Want different papers? <Link href="/">Edit your interests.</Link>
       </p>
-      {/* Example link so the detail page can be reached before #5 exists. */}
-      <Link href="/items/arxiv:2506.05176">Example paper →</Link>
     </section>
   );
 }
