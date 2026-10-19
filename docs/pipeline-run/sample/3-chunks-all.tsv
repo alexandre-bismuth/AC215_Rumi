@@ -1,0 +1,180 @@
+chunk_id	n_tokens	section_path
+arxiv:2610.13252#c0000	97	
+arxiv:2610.13252#c0001	268	Abstract
+arxiv:2610.13252#c0002	200	1 Introduction
+arxiv:2610.13252#c0003	398	1 Introduction
+arxiv:2610.13252#c0004	240	1 Introduction
+arxiv:2610.13252#c0005	398	1 Introduction
+arxiv:2610.13252#c0006	119	1 Introduction
+arxiv:2610.13252#c0007	191	2 Related Work > Self-supervised vision and language supervision.
+arxiv:2610.13252#c0008	287	2 Related Work > Rendered words in vision models.
+arxiv:2610.13252#c0009	123	2 Related Work > Representational convergence.
+arxiv:2610.13252#c0010	196	2 Related Work > The geometry of word meaning.
+arxiv:2610.13252#c0011	94	3 Methods
+arxiv:2610.13252#c0012	250	3 Methods > 3.1 Models
+arxiv:2610.13252#c0013	327	3 Methods > 3.2 Words and images
+arxiv:2610.13252#c0014	426	3 Methods > 3.2 Words and images > Lexical vocabulary.
+arxiv:2610.13252#c0015	69	3 Methods > 3.2 Words and images > Lexical vocabulary.
+arxiv:2610.13252#c0016	174	3 Methods > 3.2 Words and images > Class-name vocabulary.
+arxiv:2610.13252#c0017	131	3 Methods > 3.2 Words and images > Form controls.
+arxiv:2610.13252#c0018	104	3 Methods > 3.2 Words and images > Rendering.
+arxiv:2610.13252#c0019	99	3 Methods > 3.2 Words and images > Control image.
+arxiv:2610.13252#c0020	272	3 Methods > 3.3 Word and visual directions > Word directions.
+arxiv:2610.13252#c0021	191	3 Methods > 3.3 Word and visual directions > Word directions.
+arxiv:2610.13252#c0022	252	3 Methods > 3.3 Word and visual directions > Visual directions.
+arxiv:2610.13252#c0023	262	3 Methods > 3.4 Measures
+arxiv:2610.13252#c0024	220	3 Methods > 3.5 Alignment and finetuning > Encoders.
+arxiv:2610.13252#c0025	167	3 Methods > 3.5 Alignment and finetuning > Measure of alignment.
+arxiv:2610.13252#c0026	244	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0027	388	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0028	347	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0029	275	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0030	271	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0031	350	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0032	263	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0033	279	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0034	325	3 Methods > 3.5 Alignment and finetuning > Finetuning.
+arxiv:2610.13252#c0035	42	4 Lexical Structure
+arxiv:2610.13252#c0036	304	4 Lexical Structure > Semantic relations.
+arxiv:2610.13252#c0037	309	4 Lexical Structure > Spelling.
+arxiv:2610.13252#c0038	396	4 Lexical Structure > Spelling.
+arxiv:2610.13252#c0039	292	4 Lexical Structure > Spelling.
+arxiv:2610.13252#c0040	287	4 Lexical Structure > Spelling.
+arxiv:2610.13252#c0041	233	4 Lexical Structure > Spelling.
+arxiv:2610.13252#c0042	61	5 Word-Class Alignment
+arxiv:2610.13252#c0043	161	5 Word-Class Alignment > Named classes.
+arxiv:2610.13252#c0044	131	5 Word-Class Alignment > Model size.
+arxiv:2610.13252#c0045	204	6 Alignment and Finetuning
+arxiv:2610.13252#c0046	143	6 Alignment and Finetuning > Text encoders.
+arxiv:2610.13252#c0047	188	6 Alignment and Finetuning > Shared word form.
+arxiv:2610.13252#c0048	158	6 Alignment and Finetuning > Finetuning.
+arxiv:2610.13252#c0049	285	7 Discussion > The scope and possible sources of semantic knowledge.
+arxiv:2610.13252#c0050	179	7 Discussion > What finetuning changes.
+arxiv:2610.13252#c0051	156	7 Discussion > Implications for downstream systems and safety.
+arxiv:2610.13252#c0052	176	8 Conclusion
+arxiv:2610.13252#c0053	110	Acknowledgments
+arxiv:2610.13252#c0054	143	Appendix A Data and Rendering > Word selection.
+arxiv:2610.13252#c0055	128	Appendix A Data and Rendering > Word frequency.
+arxiv:2610.13252#c0056	114	Appendix A Data and Rendering > Spelling within items.
+arxiv:2610.13252#c0057	124	Appendix A Data and Rendering > Letter overlap.
+arxiv:2610.13252#c0058	375	Appendix A Data and Rendering > Letter overlap.
+arxiv:2610.13252#c0059	199	Appendix A Data and Rendering > Pairs.
+arxiv:2610.13252#c0060	162	Appendix A Data and Rendering > Exceptions to the relation labels.
+arxiv:2610.13252#c0061	231	Appendix A Data and Rendering > Categories and spelling clusters.
+arxiv:2610.13252#c0062	133	Appendix A Data and Rendering > Pseudowords.
+arxiv:2610.13252#c0063	96	Appendix A Data and Rendering > Background images.
+arxiv:2610.13252#c0064	374	Appendix A Data and Rendering > Typography.
+arxiv:2610.13252#c0065	162	Appendix A Data and Rendering > Control image.
+arxiv:2610.13252#c0066	249	Appendix A Data and Rendering > Centering.
+arxiv:2610.13252#c0067	45	Appendix B Measures and Statistical Tests
+arxiv:2610.13252#c0068	163	Appendix B Measures and Statistical Tests > B.1 Measures > Neighbors and retrieval.
+arxiv:2610.13252#c0069	195	Appendix B Measures and Statistical Tests > B.1 Measures > Word and visual directions.
+arxiv:2610.13252#c0070	419	Appendix B Measures and Statistical Tests > B.1 Measures > Alignment across encoders.
+arxiv:2610.13252#c0071	300	Appendix B Measures and Statistical Tests > B.1 Measures > Alignment across encoders.
+arxiv:2610.13252#c0072	202	Appendix B Measures and Statistical Tests > B.2 Statistical tests > Permutation tests and corrections.
+arxiv:2610.13252#c0073	121	Appendix B Measures and Statistical Tests > B.2 Statistical tests > Null for alignment across encoders.
+arxiv:2610.13252#c0074	223	Appendix B Measures and Statistical Tests > B.2 Statistical tests > Standard errors and intervals.
+arxiv:2610.13252#c0075	121	Appendix B Measures and Statistical Tests > B.2 Statistical tests > Comparisons with the untrained ViT-B.
+arxiv:2610.13252#c0076	44	Appendix C Lexical Structure
+arxiv:2610.13252#c0077	113	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0078	406	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0079	299	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0080	306	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0081	317	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0082	313	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0083	309	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0084	289	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0085	320	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0086	319	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0087	299	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0088	307	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0089	295	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0090	314	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0091	317	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0092	305	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0093	291	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0094	305	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0095	321	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0096	419	Appendix C Lexical Structure > C.1 Pairs > Both query directions.
+arxiv:2610.13252#c0097	135	Appendix C Lexical Structure > C.1 Pairs > Projection in Figure b .
+arxiv:2610.13252#c0098	324	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0099	419	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0100	280	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0101	275	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0102	280	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0103	336	Appendix C Lexical Structure > C.1 Pairs > Comparisons within an item.
+arxiv:2610.13252#c0104	147	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0105	347	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0106	277	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0107	286	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0108	291	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0109	287	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0110	287	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0111	273	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0112	270	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0113	324	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0114	132	Appendix C Lexical Structure > C.2 Grouping by category > Held-out words.
+arxiv:2610.13252#c0115	175	Appendix C Lexical Structure > C.2 Grouping by category > Word form.
+arxiv:2610.13252#c0116	157	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0117	379	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0118	373	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0119	380	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0120	377	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0121	375	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0122	367	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0123	419	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0124	380	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0125	377	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0126	378	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0127	379	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0128	375	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0129	371	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0130	423	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0131	126	Appendix C Lexical Structure > C.3 Depth
+arxiv:2610.13252#c0132	176	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0133	432	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0134	305	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0135	337	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0136	392	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0137	259	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0138	290	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0139	281	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0140	401	Appendix D Word-Class Alignment > D.1 The class names > Selection.
+arxiv:2610.13252#c0141	177	Appendix D Word-Class Alignment > D.1 The class names > The 200 names.
+arxiv:2610.13252#c0142	156	Appendix D Word-Class Alignment > D.2 The class images
+arxiv:2610.13252#c0143	46	Appendix D Word-Class Alignment > D.3 Alignment and retrieval in full
+arxiv:2610.13252#c0144	139	Appendix D Word-Class Alignment > D.3 Alignment and retrieval in full > Images with no detected text.
+arxiv:2610.13252#c0145	157	Appendix D Word-Class Alignment > D.3 Alignment and retrieval in full > Background classes.
+arxiv:2610.13252#c0146	210	Appendix D Word-Class Alignment > D.3 Alignment and retrieval in full > Class diagnostics.
+arxiv:2610.13252#c0147	29	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0148	419	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0149	418	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0150	409	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0151	288	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0152	419	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0153	418	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0154	409	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0155	343	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0156	296	Appendix D Word-Class Alignment > D.4 Alignment by depth
+arxiv:2610.13252#c0157	287	Appendix D Word-Class Alignment > D.5 Two-clue analysis
+arxiv:2610.13252#c0158	148	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Design.
+arxiv:2610.13252#c0159	247	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Renderings.
+arxiv:2610.13252#c0160	213	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Renderings.
+arxiv:2610.13252#c0161	288	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Clue gains.
+arxiv:2610.13252#c0162	357	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Results.
+arxiv:2610.13252#c0163	114	Appendix D Word-Class Alignment > D.5 Two-clue analysis > Limits.
+arxiv:2610.13252#c0164	118	Appendix E Models, Encoders, and Finetuning > E.1 Models and representations > Representation.
+arxiv:2610.13252#c0165	436	Appendix E Models, Encoders, and Finetuning > E.1 Models and representations > Representation.
+arxiv:2610.13252#c0166	293	Appendix E Models, Encoders, and Finetuning > E.1 Models and representations > Representation.
+arxiv:2610.13252#c0167	156	Appendix E Models, Encoders, and Finetuning > E.1 Models and representations > Input processing.
+arxiv:2610.13252#c0168	160	Appendix E Models, Encoders, and Finetuning > E.1 Models and representations > Averaging and precision.
+arxiv:2610.13252#c0169	149	Appendix E Models, Encoders, and Finetuning > E.2 Text and speech vectors > Carriers.
+arxiv:2610.13252#c0170	232	Appendix E Models, Encoders, and Finetuning > E.2 Text and speech vectors > Text.
+arxiv:2610.13252#c0171	393	Appendix E Models, Encoders, and Finetuning > E.2 Text and speech vectors > Text.
+arxiv:2610.13252#c0172	282	Appendix E Models, Encoders, and Finetuning > E.2 Text and speech vectors > Speech.
+arxiv:2610.13252#c0173	159	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning
+arxiv:2610.13252#c0174	241	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning > Objective.
+arxiv:2610.13252#c0175	275	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning > Optimization and schedule.
+arxiv:2610.13252#c0176	253	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning > Corpus and text filter.
+arxiv:2610.13252#c0177	365	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning > Checkpoints.
+arxiv:2610.13252#c0178	209	Appendix E Models, Encoders, and Finetuning > E.3 Contrastive finetuning > Before and after finetuning.
