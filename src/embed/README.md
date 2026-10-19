@@ -2,7 +2,7 @@
 
 An HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B. It runs on Cloud Run with one NVIDIA L4 in us-east4 (the only region where the project has GPU quota), so a day of chunks (2.8M tokens on 2026-10-09) embeds in minutes instead of ~2 h on CPU. The same image runs locally on CPU, for tests and the fallback.
 
-**Status:** deployed on Cloud Run (`embed`, us-east4, private). `index` doesn't call it yet.
+**Status:** deployed on Cloud Run (`embed`, us-east4, private). `index` calls it to embed each day's chunks, and the API's `/search` to embed each question.
 
 ## API
 
@@ -52,21 +52,20 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 | `--no-cpu-throttling` | Required with a GPU (instance-based billing) |
 | `--no-allow-unauthenticated` | Private: only accounts with the invoker role can call it |
 
-## Measured (2026-10-18)
+## Measured
 
-On 1,438 chunks (386k tokens) of 20 papers, sent as 256-text requests from a laptop:
+Sent from a laptop as 256-text requests. The speed and batch-size rows were measured on 2026-10-18, on 1,438 chunks (386k tokens) of 20 papers:
 
 | | Result |
 |---|---|
 | `/health` on the L4 | `cuda`, `bfloat16`, CUDA 13.0, `NVIDIA L4` |
 | Speed, batch size 16 | **12,300–13,800 tokens/s** (~35x the M1 CPU's 350); ~4.5 s of GPU time per 256 chunks, so the network adds little |
 | Batch size 32 / 64 | 7,100 / 10,500 tokens/s: slower, so 16 is kept |
-| Whole day (2.8M tokens, 10,197 chunks) | ~3.5–4 min (estimate from the speed above) |
+| Whole day (2.8M tokens, 10,197 chunks), sent by `index` | 206 s (13,800 tokens/s) on 2026-10-18; 458 s (6,200 tokens/s) in the [run of 2026-10-19](../../docs/pipeline-run/), where 9 of the 40 requests took 16–40 s instead of ~7 s |
+| Start after scaling to zero | 41–47 s before `/health` answers |
 | Model load at startup | 3–4 s (weights are in the image) |
 | GPU (bf16) vs CPU (float32) vectors, 64 chunks | cosine ≥ 0.998 (median 0.9998); each chunk's 5 nearest neighbours 98% the same |
 
 ## Next
 
-1. **`index`:** with `EMBED_URL` set, send 256-chunk requests to this service with an identity token, and write `/health`'s model, dtype and `git_commit` to the manifest; without it, embed on CPU as now.
-2. **Compose:** pass `EMBED_URL` and credentials to `index`.
-3. **Cold start:** measure the first request after the service has scaled to zero (image pull + model load).
+- **Chunking comparison:** one of the options being compared cuts chunks of up to 1,024 tokens, so testing it needs `MAX_TOKENS` raised from 512.
