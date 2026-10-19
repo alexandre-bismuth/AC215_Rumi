@@ -105,7 +105,7 @@ make run
 
 This builds the images (7 minutes the first time, then only what changed), starts `db`, and runs the three steps in order. Each container's log lines start with its name. A step ends with `wrote /data/manifests/<step>/<run_id>.json`, then `<step>-1 exited with code 0`. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C.
 
-**Open the app** at http://localhost:3000: its footer says "API connected" when the web app reaches the API. The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `docker compose up --build api frontend`.
+**Open the app** at http://localhost:3000: its footer says "API connected" when the web app reaches the API. The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `make app` (it records the git commit, like `make run`).
 
 For a quick test, set `RUMI_MAX_PAPERS=2` in `.env` first (times in [Pipeline](#pipeline)).
 

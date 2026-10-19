@@ -11,10 +11,14 @@ from pydantic import BaseModel, Field
 
 
 class Figure(BaseModel):
-    """One figure from a paper, shown on the detail page."""
+    """One figure from a paper, shown on the detail page.
 
-    url: str
-    caption: str
+    Either may be missing: some pipeline figures have only a local file (no url yet) or no
+    caption. The page shows only figures with a url.
+    """
+
+    url: str | None = None
+    caption: str | None = None
 
 
 class Item(BaseModel):

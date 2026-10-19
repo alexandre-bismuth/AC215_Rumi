@@ -7,6 +7,11 @@ run:
 	mkdir -p data ../secrets
 	docker compose up --build
 
+# Only the app (api and frontend, plus db for /search), without the pipeline.
+app:
+	mkdir -p ../secrets
+	docker compose up --build api frontend
+
 # Each service's tests. Add a line for every new service.
 test:
 	cd src/common && uv run pytest
