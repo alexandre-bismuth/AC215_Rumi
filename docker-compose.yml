@@ -87,7 +87,7 @@ services:
       EMBED_URL: ${EMBED_URL-https://embed-924630456969.us-east4.run.app}
       GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json # allowed to call it
     volumes:
-      - ../secrets:/secrets:ro # postgres_password, embed-invoker.json
+      - ../secrets:/secrets:ro # postgres_password, embed-invoker.json, llm-service-account.json
     ports:
       - "127.0.0.1:9000:9000" # http://localhost:9000/docs lists every route
     depends_on:

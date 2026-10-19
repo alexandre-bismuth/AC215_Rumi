@@ -14,6 +14,7 @@ AC215 (MLOps), Harvard, Fall 2026: Alexandre Bismuth, Jackson Isidor, Rachel Wan
 | Pipeline documentation and exact run instructions | [Pipeline](#pipeline), [Setup](#setup), [Run](#run) |
 | Data versioning | Run manifests, see [Data and versions](#data-and-versions) |
 | Retrieval example: query → retrieved context, with logs | [Retrieval example](#retrieval-example) |
+| Beyond the requirements: retrieval by an LLM that reads the papers, loaded like skills | [In-context retrieval, like skills](#in-context-retrieval-like-skills) |
 | Pipeline logs and a sample input → output | [`docs/pipeline-run/`](docs/pipeline-run/): the logs and manifests of a whole-day run, and one paper traced from arXiv to search results |
 | Screenshot of the running containers | [`docs/pipeline-run/`](docs/pipeline-run/#screenshots) |
 | App skeleton: UI talking to the API | `make run`, then http://localhost:3000 ([`src/frontend/`](src/frontend/), [`src/api/`](src/api/)) |
@@ -29,11 +30,12 @@ flowchart LR
     index -.-> embed[embed<br/>GPU, Cloud Run]
     db --> api[api<br/>FastAPI :9000]
     api -.-> embed
+    api -.-> gemini[Gemini<br/>Vertex AI]
     api --> frontend[frontend<br/>Next.js :3000]
 ```
 
 - **Pipeline:** each step runs in its own container, once per day of papers. Steps pass data only through files in `data/`, so each can be run, tested and replaced on its own.
-- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. The API's `/search` embeds the query the same way, then combines semantic and keyword search in one query ([Retrieval example](#retrieval-example)).
+- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. The API's `/search` embeds the query the same way, then combines semantic and keyword search in one query ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead, like an agent loading skills ([In-context retrieval](#in-context-retrieval-like-skills)).
 - **App:** the API ranks the day's papers against what the user wrote about their research; the frontend shows them as a daily digest.
 
 ## Pipeline
@@ -72,7 +74,7 @@ src/
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search)
-  api/                 FastAPI backend: the app's routes and /search
+  api/                 FastAPI backend: the app's routes, /search and /context-search
   frontend/            Next.js web app
 templates/
   python-service/      starting point for a new Python service
@@ -97,6 +99,8 @@ cp .env.example .env                                   # then set ARXIV_CONTACT_
 The database reads `postgres_password` only when it is first created, so run the `openssl` line once. To change the password later, delete the database with `docker compose down -v`, then run again.
 
 `index` embeds the chunks on our GPU service, which accepts only authorized Google accounts. In Docker, it uses the key of a service account allowed only to call that service: put it at `../secrets/embed-invoker.json` (ask the team for it). Run outside Docker, it uses your own Google login instead, after `gcloud auth application-default login` once. Without either, add `EMBED_URL=` to `.env` to embed on this machine's CPU: the same model, but about 2 hours for a whole day on a laptop.
+
+`/context-search` calls Gemini on Vertex AI with a second service account, allowed only to use Vertex AI: put its key at `../secrets/llm-service-account.json` (ask the team for it). Without it, everything else works and `/context-search` answers 503. The model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`, copied from `.env.example`).
 
 ## Run
 
@@ -249,6 +253,133 @@ curl 'http://localhost:9000/search?q=models+that+figure+out+what+words+mean+just
 ```
 
 It returns the same chunks as JSON (paper id, title, url, authors, date, section, text, score, which searches found it), and the `api` container logs the same line.
+
+## In-context retrieval, like skills
+
+`/search` decides what is relevant by similarity. The API has a second approach, `/context-search`, where an LLM decides instead: Gemini 3.8 Flash on Vertex AI reads the day's papers the way an AI agent loads skills, in three levels, and goes deeper only into the papers it judges relevant.
+
+| Level | For a skill | For a paper here | How the model gets it |
+|---|---|---|---|
+| 1. Always in context | Its name and description | Its title and abstract: all 112 papers of the day, 35k tokens | In the prompt from the first turn |
+| 2. When it looks relevant | Its `SKILL.md` | Its outline: every heading, numbered, with its size | `open_paper(paper_id)` |
+| 3. When needed | The files bundled with it | One section's text, subsections included, each chunk marked with its id | `read_section(paper_id, section)` |
+
+The model calls these tools in a loop (Gemini function calling, like the course's agent example) until it calls `submit_results`: the relevant papers, best first, each with a reason and the ids of the chunks it relied on, or an empty list if none is relevant. The API then checks the answer: unknown paper ids are dropped, and a cited chunk is kept only if the model was shown it during this request. The block with each paper's title and authors is never shown.
+
+**Caps** bound one request's cost: 12 turns (calls to the model), 16 papers opened, 32 sections read, and ~8k tokens per section read (32,000 characters). They sit above what the model uses on its own: allowed 20 turns, 40 papers and 80 sections, 12 test requests (narrow, broad and off-topic) all finished by themselves, using at most 8 turns, 8 papers and 8 sections, and no section read reached 4k tokens. A call past its cap is refused with a message, and the model goes on with what it has. On the last turn, or once 32 sections are read, it may only submit. When a section is cut at ~8k tokens, the model is told which subsections hold the rest.
+
+How it works in the code: [`src/api/README.md`](src/api/README.md#how-context-search-works-context_searchpy).
+
+**Example.** A research description with several relevant papers among the 112 of 2026-10-09, run in the API's container with `db` up, the day indexed and the Gemini key in place ([Setup](#setup)):
+
+```bash
+docker compose run --rm --no-deps api python context_search.py "I work on making LLM inference cheaper for long contexts: KV-cache memory, prefix caching, and sparse or linear attention."
+```
+
+What the model did:
+
+| Turn | Level | What it did |
+|---|---|---|
+| 1 | 2 | Opened 5 papers whose abstracts are about KV caches, prefix caching or linear attention |
+| 2 | 2 | Opened a less certain one (mixed precision for prefill) |
+| 3–5 | 3 | Read an introduction or an abstract of each of the 5 papers (6 sections) |
+| 6 | | Submitted 5 papers, each with a reason and the passages behind it |
+
+It read about 6,700 tokens of paper text, out of ~2M for the whole day, and left the less certain paper out after its outline.
+
+| Rank | Paper | The model's reason (shortened) | Passages cited |
+|---|---|---|---|
+| 1 | KV-Repurpose: A Testbed for Evaluating Non-Prefix KV-Cache Reuse | KV-cache reuse beyond exact prefixes, in vLLM, measured by cache hit rate and time to first token | 3, 1 Introduction |
+| 2 | Adaptive DHiSparse: Speculative Decoding over a Load-Adaptive KV Hierarchy | KV-cache memory limits in long-context serving, met with hierarchical sparse KV caches and speculative decoding | 3, 1. Introduction |
+| 3 | Learnable Low-Rank Polynomial Sketch for Effective Linear Attention | Linear attention: linear time and constant memory over long contexts | 3, 1 Introduction |
+| 4 | S³R: Fast and Faithful RL Rollouts via Self-Sparse Speculative Decoding | Sparse attention for drafting, with KV-aware scheduling, to cut KV-cache traffic in long-context decoding | 1, Abstract |
+| 5 | Taking Tokenization off the Host for Agentic LLM Serving | With prefix caching, tokenization becomes the time-to-first-token bottleneck; it is moved to the GPU | 3, 1 Introduction |
+
+The log line gives the request's length (not its text), the turns and tools used, the tokens and the time: 6 turns, 252,860 input tokens (191,001 of them from Gemini's cache), 980 output tokens, 16.9 s.
+
+<details>
+<summary>Full output, with the log line</summary>
+
+```text
+request: I work on making LLM inference cheaper for long contexts: KV-cache memory, prefix caching, and sparse or linear attention.
+
+2026-10-19 22:35:53,332 context_search: request of 122 characters: gemini-3.8-flash, 6 turns, 6 papers opened, 6 sections read, 252860 input tokens (191001 cached), 980 output + 0 thinking tokens, 16.9 s, 5 results: ['arxiv:2610.13060', 'arxiv:2610.13708', 'arxiv:2610.14219', 'arxiv:2610.13202', 'arxiv:2610.13325']
+
+what the model did:
+  turn 1: open_paper(paper_id=arxiv:2610.13060) -> outline of 27 sections
+  turn 1: open_paper(paper_id=arxiv:2610.13708) -> outline of 59 sections
+  turn 1: open_paper(paper_id=arxiv:2610.14219) -> outline of 36 sections
+  turn 1: open_paper(paper_id=arxiv:2610.13325) -> outline of 23 sections
+  turn 1: open_paper(paper_id=arxiv:2610.13202) -> outline of 100 sections
+  turn 2: open_paper(paper_id=arxiv:2610.13041) -> outline of 50 sections
+  turn 3: read_section(paper_id=arxiv:2610.13060, section=2) -> section 2 (1 Introduction): 3 chunks, ~892 tokens
+  turn 3: read_section(paper_id=arxiv:2610.13708, section=1) -> section 1 (1. Introduction): 3 chunks, ~1,276 tokens
+  turn 3: read_section(paper_id=arxiv:2610.14219, section=2) -> section 2 (1 Introduction): 3 chunks, ~1,156 tokens
+  turn 4: read_section(paper_id=arxiv:2610.13202, section=1) -> section 1 (Abstract): 1 chunks, ~426 tokens
+  turn 4: read_section(paper_id=arxiv:2610.13325, section=1) -> section 1 (Abstract): 1 chunks, ~38 tokens
+  turn 5: read_section(paper_id=arxiv:2610.13325, section=2) -> section 2 (1 Introduction): 8 chunks, ~2,897 tokens
+  turn 6: submit_results() -> 5 papers
+
+results (gemini-3.8-flash):
+1. arxiv:2610.13060: KV-Repurpose: A Testbed for Evaluating Non-Prefix KV-Cache Reuse
+   why: KV-Repurpose provides an open-source testbed and framework based on vLLM to enable segment-wise KV-cache reuse beyond exact prefixes, evaluating cache hit rates and TTFT for long-context workloads.
+   - [arxiv:2610.13060#c0002] 1 Introduction
+   - [arxiv:2610.13060#c0003] 1 Introduction
+   - [arxiv:2610.13060#c0004] 1 Introduction
+2. arxiv:2610.13708: Adaptive DHiSparse: Speculative Decoding over a Load-Adaptive KV Hierarchy
+   why: Adaptive DHiSparse tackles KV-cache memory constraints during long-context serving via hierarchical sparse KV caches and speculative decoding with load-adaptive KV residency.
+   - [arxiv:2610.13708#c0001] 1. Introduction
+   - [arxiv:2610.13708#c0002] 1. Introduction
+   - [arxiv:2610.13708#c0003] 1. Introduction
+3. arxiv:2610.14219: Learnable Low-Rank Polynomial Sketch for Effective Linear Attention
+   why: LLoPS proposes a learnable low-rank polynomial sketch for linear attention, enabling linear-time and constant-memory computation over long contexts while minimizing polynomial kernel approximation error.
+   - [arxiv:2610.14219#c0002] 1 Introduction
+   - [arxiv:2610.14219#c0003] 1 Introduction
+   - [arxiv:2610.14219#c0004] 1 Introduction
+4. arxiv:2610.13202: S$^3$R: Fast and Faithful RL Rollouts via Self-Sparse Speculative Decoding
+   why: S^3R accelerates long-context decoding and reduces KV-cache memory traffic by utilizing sparse attention for proposal generation combined with speculative verification and KV-aware scheduling.
+   - [arxiv:2610.13202#c0001] Abstract
+5. arxiv:2610.13325: Taking Tokenization off the Host for Agentic LLM Serving
+   why: GraphTok addresses the time-to-first-token bottleneck in long-context serving when prefix caching is deployed, moving end-to-end tokenization to the GPU to accelerate cache lookups.
+   - [arxiv:2610.13325#c0002] 1 Introduction
+   - [arxiv:2610.13325#c0003] 1 Introduction
+   - [arxiv:2610.13325#c0006] 1 Introduction
+```
+
+</details>
+
+**Compared with `/search`**, on the same day and requests. For `/search`, each paper's best chunk among its top 50, as the app's digest uses it:
+
+| Request | `/search` | `/context-search` | Turns, time, cost |
+|---|---|---|---|
+| "models that figure out what words mean just by looking at pictures" (the [Retrieval example](#retrieval-example)) | The right paper first, then 4 unrelated ones found by keyword search alone | Only the right paper, after reading its introduction | 3, 7 s, $0.04 |
+| A research description: what visual training alone teaches a model about words | The right paper first, then 4 weak matches | Only the right paper, after also opening 3 other candidates and reading 3 more of its sections | 8, 17 s, $0.08 |
+| Long-context inference (above) | These 5 papers in another order | The same 5 papers, as in 4 earlier runs (in one, the top two were swapped) | 6, 17 s, $0.06 |
+| "protein structure prediction with diffusion models for drug discovery" | A diffusion paper with a protein experiment first, then 4 with no protein work | Only that paper, after going straight from its outline to "4.4 Protein sequence and structure" | 3, 7 s, $0.04 |
+| "coral reef ecology and how ocean acidification affects reef fish" (no such paper that day) | 5 papers anyway: both searches always return their closest chunks | None, here and in 4 earlier runs | 1, 14 s, $0.04 |
+
+- **The two agree on what is relevant:** the same first paper on the 4 requests that have one, the same five on the broad request.
+- **The LLM adds judgment:** it returns only what is relevant, possibly nothing, and gives a reason with the passages behind it.
+- **It costs time and money:** 7–17 s and $0.04–0.08 per request here (3–63 s and $0.02–0.11 over all 27 test requests), against ~0.4 s and no LLM call for `/search` (plus ~45 s when the GPU service has scaled to zero).
+- **Which ranks better** is measured in Milestone 3, on held-out users, along with cost and latency.
+
+**Cost and speed.** Each turn resends the whole conversation, starting with the 35k tokens of titles and abstracts, so input tokens dominate: 35k–334k per request above. Gemini reuses a repeated prompt from its cache when it can (0–78% of input tokens above), and cached tokens cost a tenth. At Gemini 3.8 Flash's prices until Dec 31, 2026 ($0.75 per million input tokens, $0.075 cached, $3.75 output), the requests above cost $0.04–0.08; with no cache they would have cost $0.04–0.25. A request that used every cap could send up to ~3.1M input tokens (an estimate: 31 sections read on the second turn, then every turn resending them), about $2.30 with no cache; the largest of our 27 test requests sent 351k. Prices double on Jan 1, 2027.
+
+**Switching model** is a change in `.env`: `LLM_MODEL=gemini-3.5-flash-lite`, for instance, costs 60% less per input token. The model must be served in `LLM_LOCATION`: Gemini 3.8 Flash is served in `us` but not in us-east4, where our GPU service runs. With `LLM_THINKING=low`, one turn took 3–15 s in our runs (the model thinks more on some turns than others); at Gemini's default level, one turn on a smaller prompt (13k tokens) took 15–31 s.
+
+**Through the API**, while the app is running:
+
+```bash
+curl -X POST http://localhost:9000/context-search -H 'Content-Type: application/json' \
+  -d '{"q": "I work on making LLM inference cheaper for long contexts", "limit": 5}'
+```
+
+It returns the papers (id, title, url, authors, date, reason, cited passages), the trace of tool calls, the token counts and the time. The request goes in the body, not the URL, because URLs are written to access logs: uvicorn's here, and Cloud Run's once the API is deployed (we checked that Cloud Run logs the full URL, query included). A request can hold a user's own words.
+
+**Limits:**
+- 10 appendix headings of 2026-10-09 (result tables, prompts) hold more than 32,000 characters with no subheading below them. Only their first ~8k tokens can be read.
+- The model sees only the latest indexed day.
+- Each request needs Google's servers: of 27 test requests, one failed with a network error while fetching the access token, and worked when run again.
 
 ## Data and versions
 
