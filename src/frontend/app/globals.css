@@ -146,3 +146,6 @@ h2.muted { color: var(--muted); }
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
 .figures img { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
 .figures figcaption { font-size: 0.85rem; color: var(--muted); font-style: italic; }
+
+/* Weekly email preview: an email-sized frame. */
+.email { width: 100%; max-width: 680px; height: 1100px; border: 1px solid var(--line); border-radius: 6px; }
