@@ -1,20 +1,43 @@
-// URL: /  — Onboarding (wireframe screen 1).
-// Shell only: the form is wired to POST /profile in ticket #4.
-import Link from "next/link";
+// URL: /  — Onboarding (wireframe screen 1, ticket #4).
+// The form calls the saveProfile server action, which POSTs /profile and opens the digest.
+import { saveProfile } from "@/app/actions";
+import TimezoneField from "@/components/TimezoneField";
+import { apiGet } from "@/lib/api";
 
-export default function OnboardingPage() {
+export default async function OnboardingPage() {
+  // Who is signed in, and what they wrote last time (to edit it). Both may be missing.
+  const [me, profile] = await Promise.all([apiGet("/me"), apiGet("/profile")]);
+  const saved = profile.data;
+
   return (
     <section>
-      <p className="note">Signed in as the development user</p>
+      {me.data && <p className="note">Signed in as {me.data.email}</p>}
       <h1>What are you working on?</h1>
       <p className="lead">
         Describe your research in a few sentences. Rumi uses this to pick
         papers for you each day.
       </p>
-      <p className="placeholder">
-        Research description and weekly-email choice come in ticket #4.
-      </p>
-      <Link href="/digest" className="button">Build my digest →</Link>
+
+      <form action={saveProfile} className="form">
+        <label htmlFor="interests">Research focus &amp; methodology</label>
+        <textarea
+          id="interests"
+          name="interests"
+          rows={6}
+          required
+          defaultValue={saved?.interests ?? ""}
+          placeholder="e.g. I work on contrastive learning for scientific document retrieval, mostly embedding models and evaluation on small labelled datasets."
+        />
+
+        <label className="checkbox">
+          <input type="checkbox" name="weekly_email" defaultChecked={saved?.weekly_email ?? true} />
+          Send me a weekly email of my top papers
+        </label>
+        <p className="note">Sent Mondays at 8:30 your time{me.data ? `, to ${me.data.email}` : ""}.</p>
+
+        <TimezoneField />
+        <button type="submit" className="button">Build my digest →</button>
+      </form>
     </section>
   );
 }

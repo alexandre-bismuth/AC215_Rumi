@@ -104,3 +104,16 @@ h2.muted { color: var(--muted); }
   font: inherit;
 }
 .provider:disabled { color: var(--muted); cursor: not-allowed; }
+
+/* Onboarding form. */
+.form { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.5rem; }
+.form label { font-weight: 600; }
+.form textarea {
+  font: inherit;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  resize: vertical;
+}
+.form .checkbox { font-weight: normal; display: flex; gap: 0.5rem; align-items: center; margin-top: 0.8rem; }
+.form .button { align-self: flex-start; border: none; font: inherit; cursor: pointer; margin-top: 0.8rem; }
