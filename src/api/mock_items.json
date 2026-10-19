@@ -1,0 +1,145 @@
+[
+  {
+    "id": "arxiv:2501.12948",
+    "section": "must_see",
+    "category": "cs.CL",
+    "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+    "authors": [
+      "DeepSeek-AI"
+    ],
+    "summary": "Trains reasoning with large-scale reinforcement learning and releases open models, including distilled versions from 1.5B to 70B parameters.",
+    "submitted_date": "2025-01-22",
+    "description": "Trains reasoning with large-scale reinforcement learning and releases open models, including distilled versions from 1.5B to 70B parameters.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2505.09388",
+    "section": "must_see",
+    "category": "cs.CL",
+    "title": "Qwen3 Technical Report",
+    "authors": [
+      "Qwen Team"
+    ],
+    "summary": "Describes the Qwen3 family of open language models and how they were trained.",
+    "submitted_date": null,
+    "description": "Describes the Qwen3 family of open language models and how they were trained.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2506.05176",
+    "section": "relevant",
+    "category": "cs.CL",
+    "title": "Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models",
+    "authors": [
+      "Yanzhao Zhang",
+      "Mingxin Li",
+      "Dingkun Long",
+      "Xin Zhang",
+      "Huan Lin",
+      "Baosong Yang",
+      "Pengjun Xie",
+      "An Yang",
+      "Dayiheng Liu",
+      "Junyang Lin",
+      "Fei Huang",
+      "Jingren Zhou"
+    ],
+    "summary": "Introduces a family of text embedding and reranking models built on Qwen3 foundation models, trained with large-scale synthetic data and model merging.",
+    "submitted_date": "2025-06-05",
+    "reason_short": "Placeholder: matches your interest in embedding models for retrieval.",
+    "reason_long": "Placeholder: this paper describes a family of embedding models trained in several stages, which you could use as a baseline or starting point for your own fine-tuning.",
+    "description": "Introduces a family of text embedding and reranking models built on Qwen3 foundation models, trained with large-scale synthetic data and model merging.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2004.07180",
+    "section": "relevant",
+    "category": "cs.CL",
+    "title": "SPECTER: Document-level Representation Learning using Citation-informed Transformers",
+    "authors": [
+      "Arman Cohan",
+      "Sergey Feldman",
+      "Iz Beltagy",
+      "Doug Downey",
+      "Daniel S. Weld"
+    ],
+    "summary": "Learns embeddings of scientific papers by pretraining a transformer on the citation graph, so related papers end up close together.",
+    "submitted_date": "2020-04-15",
+    "reason_short": "Placeholder: contrastive learning on scientific documents.",
+    "reason_long": "Placeholder: a widely used baseline for representing scientific papers.",
+    "description": "Learns embeddings of scientific papers by pretraining a transformer on the citation graph, so related papers end up close together.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2112.01488",
+    "section": "relevant",
+    "category": "cs.IR",
+    "title": "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction",
+    "authors": [
+      "Keshav Santhanam",
+      "Omar Khattab",
+      "Jon Saad-Falcon",
+      "Christopher Potts",
+      "Matei Zaharia"
+    ],
+    "summary": "Improves late-interaction retrieval with denoised supervision and residual compression, cutting index size several-fold.",
+    "submitted_date": "2021-12-02",
+    "reason_short": "Placeholder: token-level representations for neural search.",
+    "reason_long": "Placeholder: an efficient retrieval method to compare against single-vector embeddings.",
+    "description": "Improves late-interaction retrieval with denoised supervision and residual compression, cutting index size several-fold.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2211.13308",
+    "section": "relevant",
+    "category": "cs.CL",
+    "title": "SciRepEval: A Multi-Format Benchmark for Scientific Document Representations",
+    "authors": [
+      "Amanpreet Singh",
+      "Mike D'Arcy",
+      "Arman Cohan",
+      "Doug Downey",
+      "Sergey Feldman"
+    ],
+    "summary": "A benchmark of scientific document tasks across classification, regression, ranking and search.",
+    "submitted_date": "2022-11-23",
+    "reason_short": "Placeholder: evaluating retrieval on scientific data.",
+    "reason_long": "Placeholder: a benchmark you could use to evaluate scientific document embeddings.",
+    "description": "A benchmark of scientific document tasks across classification, regression, ranking and search.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  },
+  {
+    "id": "arxiv:2306.05685",
+    "section": "relevant",
+    "category": "cs.CL",
+    "title": "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
+    "authors": [
+      "Lianmin Zheng",
+      "Wei-Lin Chiang",
+      "Ying Sheng",
+      "Siyuan Zhuang",
+      "Zhanghao Wu",
+      "Yonghao Zhuang",
+      "Zi Lin",
+      "Zhuohan Li",
+      "Dacheng Li",
+      "Eric P. Xing",
+      "Hao Zhang",
+      "Joseph E. Gonzalez",
+      "Ion Stoica"
+    ],
+    "summary": "Studies how well strong LLMs agree with human preferences when used as judges, and their biases.",
+    "submitted_date": "2023-06-09",
+    "reason_short": "Placeholder: LLM judges for ranking quality.",
+    "reason_long": "Placeholder: relevant to using an LLM judge to rank papers.",
+    "description": "Studies how well strong LLMs agree with human preferences when used as judges, and their biases.",
+    "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
+    "figures": []
+  }
+]

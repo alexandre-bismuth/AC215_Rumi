@@ -16,7 +16,7 @@ AC215 (MLOps), Harvard, Fall 2026: Alexandre Bismuth, Jackson Isidor, Rachel Wan
 | Retrieval example: query → retrieved context, with logs | *coming* |
 | Pipeline logs and a sample input → output | *coming* |
 | Screenshot of the running containers | *coming* |
-| App skeleton: UI talking to the API | *coming* |
+| App skeleton: UI talking to the API | `make run`, then http://localhost:3000 ([`src/frontend/`](src/frontend/), [`src/api/`](src/api/)) |
 
 ## How it works
 
@@ -100,7 +100,9 @@ The database reads `postgres_password` only when it is first created, so run the
 make run
 ```
 
-This builds the images (7 minutes the first time, then only what changed), starts `db`, and runs the three steps in order. Each container's log lines start with its name. A step ends with `wrote /data/manifests/<step>/<run_id>.json`, then `<step>-1 exited with code 0`. Once `index` has exited, the pipeline is done; `db` keeps running until you press Ctrl-C.
+This builds the images (7 minutes the first time, then only what changed), starts `db`, and runs the three steps in order. Each container's log lines start with its name. A step ends with `wrote /data/manifests/<step>/<run_id>.json`, then `<step>-1 exited with code 0`. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C.
+
+**Open the app** at http://localhost:3000: its footer says "API connected" when the web app reaches the API. The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `docker compose up --build api frontend`.
 
 For a quick test, set `RUMI_MAX_PAPERS=2` in `.env` first (times in [Pipeline](#pipeline)).
 

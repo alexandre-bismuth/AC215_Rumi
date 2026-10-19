@@ -72,6 +72,26 @@ services:
       process_papers:
         condition: service_completed_successfully
 
+  # The backend the web app calls (src/api/README.md). Serves example papers until /search exists.
+  api:
+    build:
+      context: src
+      dockerfile: api/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    ports:
+      - "127.0.0.1:9000:9000" # http://localhost:9000/docs lists every route
+
+  # The web app (src/frontend/README.md). Node, not Python, so it builds from its own folder.
+  frontend:
+    build: src/frontend
+    environment:
+      API_URL: http://api:9000 # the pages call the API from inside Docker, by service name
+    ports:
+      - "127.0.0.1:3000:3000" # open http://localhost:3000
+    depends_on:
+      - api
+
 volumes:
   pgdata:
   models:
