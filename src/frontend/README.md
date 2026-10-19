@@ -4,13 +4,13 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 
 ## Pages
 
-| URL | Screen | Status |
+| URL | Screen | What it does |
 |---|---|---|
 | `/signin` | Sign-in | Buttons shown but disabled; MS2 uses a development user, real sign-in in MS3 |
-| `/` | Onboarding | Shell (form in #4) |
-| `/digest` | Daily digest | Shell with "Must see" and "Relevant to you" sections (papers in #5) |
-| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | Shell with the sections in wireframe order (data in #6) |
-| `/email` | Weekly email preview | Shell (preview in #7) |
+| `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently |
+| `/digest` | Daily digest | "Must see" and "Relevant to you" cards with 👍/👎 |
+| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, how it relates to your work, the abstract (collapsed), figures, 👍/👎 |
+| `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
 The footer shows whether the API answers on `GET /health`.
 
@@ -47,5 +47,8 @@ npm run lint    # ESLint with Next.js's recommended rules
 - `components/NavLinks.js`: the top-bar links, hidden on sign-in and onboarding.
 - `app/**/page.js`: one file per URL; the folder path is the URL.
 - `app/globals.css`: all styles.
-- `lib/api.js`: the only place that knows the API's address.
+- `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`).
+- `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
+- `components/`: the parts several pages share (`ItemCard`, `FeedbackButtons`, `TimezoneField`, `NavLinks`).
+- `lib/format.js`: text helpers (the first three authors, then "et al.").
 - `Dockerfile`: two stages; builds the app, then runs only the compiled server as the non-root `node` user.
