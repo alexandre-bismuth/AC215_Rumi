@@ -13,7 +13,7 @@ AC215 (MLOps), Harvard, Fall 2026: Alexandre Bismuth, Jackson Isidor, Rachel Wan
 | One-command pipeline | `make run` ([`docker-compose.yml`](docker-compose.yml)) |
 | Pipeline documentation and exact run instructions | [Pipeline](#pipeline), [Setup](#setup), [Run](#run) |
 | Data versioning | Run manifests, see [Data and versions](#data-and-versions) |
-| Retrieval example: query → retrieved context, with logs | *coming* |
+| Retrieval example: query → retrieved context, with logs | [Retrieval example](#retrieval-example) |
 | Pipeline logs and a sample input → output | *coming* |
 | Screenshot of the running containers | *coming* |
 | App skeleton: UI talking to the API | `make run`, then http://localhost:3000 ([`src/frontend/`](src/frontend/), [`src/api/`](src/api/)) |
@@ -26,12 +26,14 @@ flowchart LR
     ingest --> process[process_papers<br/>text, chunks, figures]
     process --> index[index<br/>embed chunks]
     index --> db[(Postgres<br/>+ pgvector)]
+    index -.-> embed[embed<br/>GPU, Cloud Run]
     db --> api[api<br/>FastAPI :9000]
+    api -.-> embed
     api --> frontend[frontend<br/>Next.js :3000]
 ```
 
 - **Pipeline:** each step runs in its own container, once per day of papers. Steps pass data only through files in `data/`, so each can be run, tested and replaced on its own.
-- **Search:** chunks are embedded with Qwen3-Embedding-0.6B and stored in Postgres with pgvector, which combines semantic and keyword search in one query.
+- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. The API's `/search` embeds the query the same way, then combines semantic and keyword search in one query ([Retrieval example](#retrieval-example)).
 - **App:** the API ranks the day's papers against what the user wrote about their research; the frontend shows them as a daily digest.
 
 ## Pipeline
@@ -69,7 +71,8 @@ src/
   ingest_papers/       arXiv → raw downloads + normalized items
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
-  api/                 FastAPI backend
+  embed/               the embedding model as a GPU service on Cloud Run (used by index and /search)
+  api/                 FastAPI backend: the app's routes and /search
   frontend/            Next.js web app
 templates/
   python-service/      starting point for a new Python service
@@ -134,6 +137,117 @@ docker compose down -v   # also delete the Docker volumes, including the databas
 ```
 
 While `db` runs, Postgres is reachable from this laptop at `localhost:5432` (user and database `rumi`, password in `../secrets/postgres_password`).
+
+## Retrieval example
+
+Once `index` has loaded a day, the API's `/search` finds the passages that best match a question. It embeds the question on the GPU service, runs two searches over the chunks in Postgres, and merges them:
+
+1. **Vector search:** the 50 chunks whose embeddings are closest to the question's (cosine distance). It finds passages that say the same thing in other words.
+2. **Keyword search:** the 50 chunks that contain the most of the question's words, after stemming (Postgres full-text search). It finds exact names and terms that embeddings can miss.
+3. **Reciprocal rank fusion:** each chunk scores 1 / (60 + its rank) in each list it appears in, and the two scores add up, so chunks found by both searches come first.
+
+How it works and why: [`src/api/README.md`](src/api/README.md#how-search-works-searchpy-retrieval).
+
+**Example.** A question about one of the 112 papers of 2026-10-09 worded differently from the paper it should find (*Vision Transformers Learn Word Meaning from Images Alone*), run in the API's container with `db` up and the day indexed:
+
+```bash
+docker compose run --rm --no-deps api python search.py "models that figure out what words mean just by looking at pictures"
+```
+
+Retrieved context (the first 10 chunks, best first):
+
+| Rank | Score | Found by | Paper | Section |
+|---|---|---|---|---|
+| 1 | 0.0304 | keyword + vector | Vision Transformers Learn Word Meaning from Images Alone | Abstract |
+| 2 | 0.0260 | keyword + vector | same | 4 Lexical Structure > Spelling. |
+| 3 | 0.0221 | keyword + vector | same | 1 Introduction |
+| 4 | 0.0214 | keyword + vector | same | 2 Related Work > The geometry of word meaning |
+| 5 | 0.0164 | vector | same | (none: the title and authors) |
+| 6 | 0.0164 | keyword | Towards Enriching Design-Time Models with Evidence from Simulation and Operational Activities | 2 BACKGROUNDAND PROBLEM STATEMENT |
+| 7 | 0.0161 | vector | Vision Transformers Learn Word Meaning from Images Alone | 1 Introduction |
+| 8 | 0.0161 | keyword | Learnable Low-Rank Polynomial Sketch for Effective Linear Attention | 4 Experiments > 4.1 Zero-Shot NLP Benchmarks |
+| 9 | 0.0159 | vector | Vision Transformers Learn Word Meaning from Images Alone | 4 Lexical Structure > Spelling. |
+| 10 | 0.0156 | keyword | Neurograf v1: An End-to-End Romanian-First Language Model Family | 5. Base-Model Capability and Knowledge Scaling |
+
+- The right paper fills the first five places (rank 1 is its abstract: "Can a vision model learn what words mean from pixels alone?").
+- The unrelated papers at 6, 8 and 10 were found by keyword search alone, on common words such as "models". Run on its own, keyword search ranks two of them above the right paper. Fusion keeps them below every chunk both searches agree on.
+- The log line gives the time of each part: 16 s to embed the question, most of it waiting for the GPU service to start (well under a second once awake, ~45 s after it has scaled to zero), 0.6 s for the search. It records the question's length, not its text, since questions can hold a user's own words.
+
+<details>
+<summary>Full output, with the log line</summary>
+
+```text
+query: models that figure out what words mean just by looking at pictures
+
+2026-10-19 04:13:23,102 search: query of 66 characters: embedded in 16.48 s, searched in 0.596 s, 10 results: ['arxiv:2610.13252#c0001', 'arxiv:2610.13252#c0038', 'arxiv:2610.13252#c0004', 'arxiv:2610.13252#c0010', 'arxiv:2610.13252#c0000', 'arxiv:2610.13456#c0006', 'arxiv:2610.13252#c0002', 'arxiv:2610.14219#c0037', 'arxiv:2610.13252#c0041', 'arxiv:2610.13134#c0076']
+1. 0.0304 (keyword + vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   Abstract
+   Can a vision model learn what words mean from pixels alone? We show that the two largest DINOv3 vision transformers organize words rendered in images by word meaning, despite being pretrained using self-supervision on images only, without paired captions, class labels, or other language supervision....
+
+2. 0.0260 (keyword + vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   4 Lexical Structure > Spelling.
+   Table 2: Word directions in DINOv3-H and DINOv3-7B align with the classes they name. Matched cosine similarity is the mean cosine similarity of the 200 word directions with the visual directions of the classes they name. Word-to-class ranks the 1,000 visual directions for a word direction; class-to-...
+
+3. 0.0221 (keyword + vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   1 Introduction
+   We analyze rendered words using word directions: embedding differences between word images and matched controls, averaged across backgrounds and centered over the vocabulary. Controlling for spelling similarity and rendering conditions, we find: (1) In DINOv3-H and DINOv3-7B, country-capital pairs a...
+
+4. 0.0214 (keyword + vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   2 Related Work > The geometry of word meaning.
+   Words used in similar contexts tend to have related meanings (
+Harris, 1954
+) ; distributional semantic models leverage contextual co-occurrence to learn a representation of word meanings. In such models, word embeddings encode semantic relations as similar vector offsets, for example between countr...
+
+5. 0.0164 (vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   
+   Anders Gjølbye
+† †
+thanks: Equal contribution. Sebastian Ray Mason
+† †
+footnotemark: Stella Frank Lars Kai Hansen Computer Science Affiliation: Technical University of Denmark Email:
+[agjma@dtu.dk](mailto:)
+Note: Code is available at
+[gjoelbye/vision-word-semantics](https://github.com/gjoelbye/visio...
+
+6. 0.0164 (keyword) arxiv:2610.13456: Towards Enriching Design-Time Models with Evidence from Simulation and Operational Activities
+   2 BACKGROUNDAND PROBLEM STATEMENT
+   The knowledge acquired from the simulation, experimentation, and operation activities then needs to be incorporated into persistent design-time models. In this work, we consider a particular form of model evolution denoted as model enrichment. We refer to model enrichment as the evolution in which e...
+
+7. 0.0161 (vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   1 Introduction
+   Can knowledge of semantic relations among words emerge in models trained on images alone? Self-supervised vision models learn representations organized by the semantic categories of depicted objects (
+Oquab et al., 2024
+;
+Siméoni et al., 2026
+) . Written words can also appear within their training i...
+
+8. 0.0161 (keyword) arxiv:2610.14219: Learnable Low-Rank Polynomial Sketch for Effective Linear Attention
+   4 Experiments > 4.1 Zero-Shot NLP Benchmarks
+   | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models | 360M Models |
+|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------...
+
+9. 0.0159 (vector) arxiv:2610.13252: Vision Transformers Learn Word Meaning from Images Alone
+   4 Lexical Structure > Spelling.
+   | | | | | | |
+|-----------------|---------------------------|-----------------|---------------|-----------------|---------------|
+| CLIP-B | 0.237 $\pm$.010 | 0.855 $\pm$.025 | 1 | 0.845 $\pm$.026 | 1 |
+| SigLIP2-B | 0.184 $\pm$.009 | 0.630 $\pm$.034 | 2 | 0.735 $\pm$.031 | 2 |
+| Untrained ViT-B | 0...
+
+10. 0.0156 (keyword) arxiv:2610.13134: Neurograf v1: An End-to-End Romanian-First Language Model Family
+   5. Base-Model Capability and Knowledge Scaling
+   The 160M model reaches approximately 34-38% accuracy relatively early and subsequently fluctuates within a narrow range, ending at 35.9%. The 560M model similarly rises rapidly into the low-40% range and ends at 42.2%. In contrast, the billion-parameter models sustain substantially higher performanc...
+```
+
+</details>
+
+**Through the API**, as the app calls it, while `make run` (or `docker compose up api`) is running:
+
+```bash
+curl 'http://localhost:9000/search?q=models+that+figure+out+what+words+mean+just+by+looking+at+pictures&limit=3'
+```
+
+It returns the same chunks as JSON (paper id, title, url, authors, date, section, text, score, which searches found it), and the `api` container logs the same line.
 
 ## Data and versions
 
