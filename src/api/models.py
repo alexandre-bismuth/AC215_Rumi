@@ -7,7 +7,7 @@ rumi_common's Item (title, authors, abstract, ...) plus the ranking's results.
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Figure(BaseModel):
@@ -41,3 +41,26 @@ class User(BaseModel):
 
     id: str
     email: str
+
+
+class Profile(BaseModel):
+    """What the user told us at onboarding. Stored only as this text and these choices."""
+
+    interests: str = Field(min_length=1)  # "What are you working on?", in their own words
+    weekly_email: bool = True  # opt-in, checked by default
+    timezone: str = "UTC"  # read from the browser, e.g. "America/New_York"; for the email
+
+
+class Digest(BaseModel):
+    """Today's papers, in the digest's two sections. No paper is in both."""
+
+    date: str  # ISO date of the papers
+    must_see: list[Item]
+    relevant: list[Item]
+
+
+class Feedback(BaseModel):
+    """A 👍 or 👎 on one paper."""
+
+    item_id: str
+    vote: Literal["up", "down"]

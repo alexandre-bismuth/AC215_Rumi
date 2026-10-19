@@ -1,0 +1,65 @@
+"""Tests for the routes behind the app's pages (run: uv run pytest)."""
+
+import app_routes
+import pytest
+from fastapi.testclient import TestClient
+from main import app
+
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def empty_memory():
+    """Each test starts with no saved profile or feedback."""
+    app_routes.profiles.clear()
+    app_routes.feedback_log.clear()
+
+
+def test_profile_is_saved_and_read_back():
+    sent = {"interests": "contrastive learning", "weekly_email": False, "timezone": "Europe/Paris"}
+    assert client.post("/profile", json=sent).json() == sent
+    assert client.get("/profile").json() == sent
+
+
+def test_profile_needs_interests():
+    assert client.post("/profile", json={"interests": ""}).status_code == 422
+
+
+def test_no_profile_yet_is_404():
+    assert client.get("/profile").status_code == 404
+
+
+def test_digest_has_both_sections_without_overlap():
+    body = client.get("/digest").json()
+    must_see = {item["id"] for item in body["must_see"]}
+    relevant = {item["id"] for item in body["relevant"]}
+    assert len(must_see) == 2 and len(relevant) == 5
+    assert must_see.isdisjoint(relevant)
+    assert all(item["reason_short"] for item in body["relevant"])
+
+
+def test_item_detail_and_unknown_id():
+    assert client.get("/items/arxiv:2506.05176").json()["title"].startswith("Qwen3 Embedding")
+    assert client.get("/items/arxiv:0000.00000").status_code == 404
+
+
+def test_feedback_is_recorded():
+    response = client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "up"})
+    assert response.json() == {"saved": True}
+    assert app_routes.feedback_log == [
+        {"user_id": "dev-user", "item_id": "arxiv:2506.05176", "vote": "up"}
+    ]
+
+
+def test_feedback_vote_must_be_up_or_down():
+    response = client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "maybe"})
+    assert response.status_code == 422
+
+
+def test_email_preview_lists_both_sections_with_links():
+    response = client.get("/email/preview")
+    assert response.headers["content-type"].startswith("text/html")
+    html = response.text
+    assert "Must see this week" in html and "Relevant to you" in html
+    assert "http://localhost:3000/items/arxiv:2506.05176" in html
+    assert "Unsubscribe" in html
