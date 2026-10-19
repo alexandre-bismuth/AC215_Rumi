@@ -14,8 +14,8 @@ AC215 (MLOps), Harvard, Fall 2026: Alexandre Bismuth, Jackson Isidor, Rachel Wan
 | Pipeline documentation and exact run instructions | [Pipeline](#pipeline), [Setup](#setup), [Run](#run) |
 | Data versioning | Run manifests, see [Data and versions](#data-and-versions) |
 | Retrieval example: query → retrieved context, with logs | [Retrieval example](#retrieval-example) |
-| Pipeline logs and a sample input → output | *coming* |
-| Screenshot of the running containers | *coming* |
+| Pipeline logs and a sample input → output | [`docs/pipeline-run/`](docs/pipeline-run/): the logs and manifests of a whole-day run, and one paper traced from arXiv to search results |
+| Screenshot of the running containers | [`docs/pipeline-run/`](docs/pipeline-run/#screenshots) |
 | App skeleton: UI talking to the API | `make run`, then http://localhost:3000 ([`src/frontend/`](src/frontend/), [`src/api/`](src/api/)) |
 
 ## How it works
@@ -58,7 +58,7 @@ Each step also writes a manifest of what it read and wrote (see [Data and versio
 | `process_papers` | 6 s | 267 chunks, 7 figures |
 | `index` | 7 s, plus ~45 s to wake the GPU service if it has scaled to zero | 2 papers and 267 embedded chunks in Postgres |
 
-A whole day (112 papers) takes about 8 minutes to download and 2.5 minutes to process (see the steps' READMEs). `index` then takes under 5 minutes: 41 s to wake the GPU service, 3.5 minutes to embed the 2.8M tokens of 10,197 chunks (13,800 tokens/s), and 35 s to load them into Postgres. On a smaller laptop (Apple M1, Docker with 8 CPUs and 3.8 GB of memory), the same day took 2 minutes to download and 15 to process, 11 of them on the 7 papers that only have a PDF.
+A whole day (112 papers) took 17 minutes on the same laptop on 2026-10-19: 2 min 36 s to download, 6 min to process (4.6 minutes of it on the 7 papers that only have a PDF), and 8 min 40 s for `index`, which spent 47 s waking the GPU service, 7 min 38 s embedding the 2.8M tokens of 10,197 chunks, and 14 s loading Postgres. The run's logs, manifests and screenshots are in [`docs/pipeline-run/`](docs/pipeline-run/). Times vary between runs: the download took 8 minutes in an earlier run, and the GPU service embedded the same chunks in 3.5 minutes on 2026-10-18. On a smaller laptop (Apple M1, Docker with 8 CPUs and 3.8 GB of memory), processing took 15 minutes, 11 of them on the 7 PDF-only papers.
 
 ## Repository layout
 
@@ -78,6 +78,7 @@ templates/
   python-service/      starting point for a new Python service
 docs/
   wireframes/          app screens
+  pipeline-run/        logs, manifests and screenshots of a whole-day run
 data/                  pipeline data (created on the first run, never committed)
 ```
 
@@ -298,7 +299,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`, not 
   |---|---|---|
   | `ingest_papers` | arXiv: the day's listing, then each paper at the version listed (`<id>v<n>`), so a re-run gets the same files even if the authors post a new version. It has no input file: the checksum of the raw folder it writes pins down what it downloaded | Day, categories, `max_papers` |
   | `process_papers` | The items file and raw folder written by `ingest_papers` | Tokenizer (model and revision), chunking settings, Docling version |
-  | `index` | The items and chunks files | Embedding model, revision, dtype, dimensions. Its outputs are row counts, not files |
+  | `index` | The items and chunks files | Embedding model, revision, dtype, dimensions, and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
 
 - Every record, and every database row, carries the `run_id` of the run that wrote it, so any output leads to its manifest:
 
@@ -308,6 +309,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`, not 
   ```
 
 - Because of that `run_id`, a re-run writes new checksums even when the content is the same.
+- The three manifests of a whole-day run, and how their checksums link the steps: [`docs/pipeline-run/`](docs/pipeline-run/#which-data-each-step-used).
 - Fixed training and evaluation datasets (Milestone 3) will be versioned with DVC.
 
 ## Development

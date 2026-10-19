@@ -1,0 +1,45 @@
+2026-10-19 19:40:49,364 index: read 112 items and 10197 chunks for 2026-10-09
+2026-10-19 19:41:37,363 index: embed ready in 47 s: Qwen/Qwen3-Embedding-0.6B in bfloat16 on NVIDIA L4, code 927c0c0
+2026-10-19 19:41:55,216 index: embedded 256/10197 chunks
+2026-10-19 19:42:12,001 index: embedded 512/10197 chunks
+2026-10-19 19:42:19,756 index: embedded 768/10197 chunks
+2026-10-19 19:42:26,400 index: embedded 1024/10197 chunks
+2026-10-19 19:42:35,676 index: embedded 1280/10197 chunks
+2026-10-19 19:42:41,599 index: embedded 1536/10197 chunks
+2026-10-19 19:42:50,655 index: embedded 1792/10197 chunks
+2026-10-19 19:42:59,404 index: embedded 2048/10197 chunks
+2026-10-19 19:43:12,848 index: embedded 2304/10197 chunks
+2026-10-19 19:43:20,178 index: embedded 2560/10197 chunks
+2026-10-19 19:43:26,234 index: embedded 2816/10197 chunks
+2026-10-19 19:43:32,298 index: embedded 3072/10197 chunks
+2026-10-19 19:43:38,662 index: embedded 3328/10197 chunks
+2026-10-19 19:43:46,270 index: embedded 3584/10197 chunks
+2026-10-19 19:44:09,972 index: embedded 3840/10197 chunks
+2026-10-19 19:44:49,859 index: embedded 4096/10197 chunks
+2026-10-19 19:44:55,894 index: embedded 4352/10197 chunks
+2026-10-19 19:45:03,862 index: embedded 4608/10197 chunks
+2026-10-19 19:45:10,981 index: embedded 4864/10197 chunks
+2026-10-19 19:45:45,930 index: embedded 5120/10197 chunks
+2026-10-19 19:46:01,937 index: embedded 5376/10197 chunks
+2026-10-19 19:46:34,512 index: embedded 5632/10197 chunks
+2026-10-19 19:46:58,863 index: embedded 5888/10197 chunks
+2026-10-19 19:47:32,668 index: embedded 6144/10197 chunks
+2026-10-19 19:47:38,800 index: embedded 6400/10197 chunks
+2026-10-19 19:47:45,193 index: embedded 6656/10197 chunks
+2026-10-19 19:47:51,320 index: embedded 6912/10197 chunks
+2026-10-19 19:47:57,592 index: embedded 7168/10197 chunks
+2026-10-19 19:48:03,514 index: embedded 7424/10197 chunks
+2026-10-19 19:48:09,698 index: embedded 7680/10197 chunks
+2026-10-19 19:48:16,031 index: embedded 7936/10197 chunks
+2026-10-19 19:48:21,901 index: embedded 8192/10197 chunks
+2026-10-19 19:48:27,914 index: embedded 8448/10197 chunks
+2026-10-19 19:48:34,321 index: embedded 8704/10197 chunks
+2026-10-19 19:48:40,081 index: embedded 8960/10197 chunks
+2026-10-19 19:48:45,872 index: embedded 9216/10197 chunks
+2026-10-19 19:48:51,828 index: embedded 9472/10197 chunks
+2026-10-19 19:48:57,582 index: embedded 9728/10197 chunks
+2026-10-19 19:49:04,819 index: embedded 9984/10197 chunks
+2026-10-19 19:49:15,339 index: embedded 10197/10197 chunks
+2026-10-19 19:49:15,343 index: embedded 10197 chunks (2841300 tokens) in 458 s: 22.3 chunks/s, 6204 tokens/s
+2026-10-19 19:49:29,468 index: loaded 112 items and 10197 chunks into Postgres
+2026-10-19 19:49:29,470 index: wrote /data/manifests/index/index-20261019T194049Z.json

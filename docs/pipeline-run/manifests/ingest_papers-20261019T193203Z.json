@@ -1,0 +1,26 @@
+{
+  "run_id": "ingest_papers-20261019T193203Z",
+  "step": "ingest_papers",
+  "started_at": "2026-10-19T19:32:03.160592+00:00",
+  "finished_at": "2026-10-19T19:34:39.036723+00:00",
+  "code_version": "96d6bbb",
+  "params": {
+    "day": "2026-10-09",
+    "categories": [
+      "cs.CL"
+    ],
+    "max_papers": null
+  },
+  "inputs": [],
+  "outputs": [
+    {
+      "path": "raw/arxiv/2026-10-09",
+      "sha256": "1446cc69f93ba08ac5cdbca06c6994bd6145a447bb254414b64f2eb3d77e73af"
+    },
+    {
+      "path": "normalized/items/arxiv/2026-10-09.jsonl",
+      "sha256": "d40c06cdcfe4afc42d909dca4fdf2774e808f6f9ec24ee4329a20c948df37456",
+      "records": 112
+    }
+  ]
+}
