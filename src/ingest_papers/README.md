@@ -5,7 +5,7 @@ First step of the Rumi pipeline. For one **submission day** and a list of arXiv 
 ## Run
 
 ```bash
-docker compose run --rm --build ingest_papers   # in Docker (or `make run` for the whole pipeline)
+docker compose run --rm --no-deps ingest_papers   # in Docker, with the image from the last `make run`
 cd src/ingest_papers && uv run pytest           # tests, no network
 # Outside Docker:
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 RUMI_MAX_PAPERS=20 ARXIV_CONTACT_EMAIL=you@example.edu \
@@ -74,4 +74,4 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 
 - arXiv announces papers 1 to 3 days after submission (longer over weekends), and the API only contains announced papers. Fetching a day too early gives an incomplete listing; re-run later with `--refresh-listing`.
 - The license of PDF-only papers needs arXiv's OAI-PMH interface (not done yet).
-- A whole day of cs.CL (112 papers on 2026-10-09, ~120 requests) took about 8 minutes, 2 of them waiting out 429 answers on papers without HTML. Runs are meant to be done once per day and cached.
+- A whole day of cs.CL (112 papers on 2026-10-09, ~120 requests) takes 2 to 8 minutes, depending on how many 429 answers arXiv sends for papers without HTML (each costs up to 45 s of waiting). Runs are meant to be done once per day and cached.

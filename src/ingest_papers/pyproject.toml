@@ -1,7 +1,7 @@
 [project]
 name = "ingest-papers"
 version = "0.1.0"
-description = "Fetch one day of arXiv papers (listing, HTML/PDF, figure files) and write normalized Items"
+description = "Fetch one day of arXiv papers (listing, HTML or PDF) and write normalized Items"
 requires-python = "==3.12.*"
 dependencies = [
     "beautifulsoup4>=4.12",

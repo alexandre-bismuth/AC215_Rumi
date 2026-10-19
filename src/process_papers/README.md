@@ -5,7 +5,7 @@ Second step of the Rumi pipeline. It takes the papers `ingest_papers` downloaded
 ## Run
 
 ```bash
-docker compose run --rm --build process_papers   # in Docker (or `make run` for the whole pipeline)
+docker compose run --rm --no-deps process_papers   # in Docker, with the image from the last `make run`
 cd src/process_papers && uv run pytest           # tests, offline (~1 s)
 # Outside Docker (downloads the tokenizer and, for PDFs, Docling's models on first use):
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 uv run python main.py
@@ -37,7 +37,7 @@ A chunk (abridged):
  "run_id": "process_papers-20261016T192843Z", "schema_version": "1"}
 ```
 
-On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 2.5 minutes: 10,197 chunks (median 292 tokens, 95th percentile 438, max 475; 2.8M tokens in all), 735 figures (641 with an arXiv URL; 47 inline SVGs and 47 PDF crops written as files), 1,446 links from chunks to figures. A paper takes 0.4 s as HTML (median; up to 2.2 s) and 10 s as PDF (up to 34 s).
+On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 2.5 minutes run directly with uv on an Apple M5 (24 GB), or 15 minutes in Docker on an Apple M1 with 3.8 GB of memory, 11 of them on the 7 PDF-only papers: 10,197 chunks (median 292 tokens, 95th percentile 438, max 475; 2.8M tokens in all), 735 figures (641 with an arXiv URL; 47 inline SVGs and 47 PDF crops written as files), 1,446 links from chunks to figures. A paper takes 0.4 s as HTML (median; up to 2.2 s) and 10 s as PDF (up to 34 s).
 
 ## Code
 
