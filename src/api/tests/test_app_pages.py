@@ -30,12 +30,18 @@ def test_no_profile_yet_is_404():
 
 
 def test_digest_has_both_sections_without_overlap():
+    client.post("/profile", json={"interests": "retrieval"})
     body = client.get("/digest").json()
     must_see = {item["id"] for item in body["must_see"]}
     relevant = {item["id"] for item in body["relevant"]}
     assert len(must_see) == 2 and len(relevant) == 5
     assert must_see.isdisjoint(relevant)
     assert all(item["reason_short"] for item in body["relevant"])
+
+
+def test_digest_without_profile_has_no_relevant_papers():
+    body = client.get("/digest").json()
+    assert len(body["must_see"]) == 2 and body["relevant"] == []
 
 
 def test_item_detail_and_unknown_id():
@@ -57,6 +63,7 @@ def test_feedback_vote_must_be_up_or_down():
 
 
 def test_email_preview_lists_both_sections_with_links():
+    client.post("/profile", json={"interests": "retrieval"})
     response = client.get("/email/preview")
     assert response.headers["content-type"].startswith("text/html")
     html = response.text

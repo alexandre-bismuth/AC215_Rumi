@@ -75,13 +75,12 @@ def get_profile(user: CurrentUser) -> Profile:
 def build_digest(user: User) -> Digest:
     """The digest's two sections: the field's headlines, then papers matched to the profile."""
     profile = profiles.get(user.id)
-    query = profile.interests if profile else ""
     must_see = search_client.must_see(DIGEST_SIZE)
     shown = {item.id for item in must_see}
+    # Without a profile there is nothing to match: an empty query would return arbitrary papers.
     # A paper already in "Must see" isn't repeated in "Relevant to you".
-    relevant = [
-        item for item in search_client.search(query, DIGEST_SIZE * 2) if item.id not in shown
-    ]
+    found = search_client.search(profile.interests, DIGEST_SIZE * 2) if profile else []
+    relevant = [item for item in found if item.id not in shown]
     return Digest(date=date.today().isoformat(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
 
 

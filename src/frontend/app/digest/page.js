@@ -49,7 +49,12 @@ export default async function DigestPage() {
         title="Relevant to you"
         subtitle={`${digest.relevant.length} papers matched to your research today`}
         items={digest.relevant}
-        empty="Nothing matched your research today. Try describing it in more detail."
+        empty={
+          <>
+            Nothing matched your research today, or you haven&apos;t described it yet.{" "}
+            <Link href="/">Describe your research.</Link>
+          </>
+        }
       />
 
       <p className="note end">
