@@ -6,7 +6,9 @@ requires-python = "==3.12.*"
 dependencies = [
     "fastapi>=0.142",
     "uvicorn[standard]>=0.54",
-    "httpx>=0.28",  # calls /search when SEARCH_MODE=http
+    "httpx>=0.28",  # calls /search when SEARCH_MODE=http, and the embed service
+    "psycopg[binary]>=3.3",  # /search reads the chunks from Postgres
+    "google-auth[requests]>=2.40",  # identity token for the embed service
 ]
 
 [dependency-groups]
