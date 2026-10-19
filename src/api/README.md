@@ -44,7 +44,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 - `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. They will be filled from `rumi_common`'s `Item` once the API reads real data; until then the API doesn't depend on `rumi_common`.
 - `users.py`: who is calling. Returns the development user in MS2.
 - `search.py`: Retrieval's `/search` route and the search itself (above).
-- `search_client.py`: gets papers from `/search`, or from `mock_items.json` until it exists.
+- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage that matched ("Matched: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
 - `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests.
 
@@ -52,8 +52,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SEARCH_MODE` | `mock` | `mock` uses `mock_items.json`; `http` calls the real `/search` |
-| `SEARCH_URL` | `http://localhost:9000` | Where `/search` runs when `SEARCH_MODE=http` |
+| `SEARCH_MODE` | `mock` | Where the digest's papers come from. `mock`: `mock_items.json`. `live`: the real search (needs the database and `embed`, below). Set it in `.env` |
 | `DATABASE_URL` | `postgresql://rumi@db:5432/rumi` | The Postgres `/search` reads, without the password; set in `docker-compose.yml` |
 | `POSTGRES_PASSWORD_FILE` | `/secrets/postgres_password` | The database password |
 | `EMBED_URL` | none | The `embed` service; set in `docker-compose.yml`. `/search` fails without it |
