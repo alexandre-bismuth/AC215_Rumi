@@ -134,3 +134,15 @@ h2.muted { color: var(--muted); }
 .feedback button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 0.15rem 0.45rem; cursor: pointer; }
 .feedback button[aria-pressed="true"] { background: var(--tint); border-color: var(--navy); }
 .error { color: #b91c1c; }
+
+/* Item detail page. */
+.top-line { margin-top: 1rem; }
+.paper-title { color: var(--text); font-size: 1.9rem; }
+.actions { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
+.actions .feedback { margin-left: auto; }
+.why h2 { margin-top: 0.3rem; color: var(--navy); }
+.abstract { margin: 1.5rem 0; border-top: 1px solid var(--line); padding-top: 1rem; }
+.abstract summary { cursor: pointer; color: var(--navy); font-family: Georgia, serif; font-size: 1.1rem; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+.figures img { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+.figures figcaption { font-size: 0.85rem; color: var(--muted); font-style: italic; }
