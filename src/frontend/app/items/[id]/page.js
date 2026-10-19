@@ -1,33 +1,81 @@
-// URL: /items/<id>, e.g. /items/arxiv:2506.05176  — Item detail (wireframe screen 3).
+// URL: /items/<id>, e.g. /items/arxiv:2506.05176  — Item detail (wireframe screen 3, ticket #6).
 // [id] in the folder name tells Next.js this part of the URL is a variable.
-// Shell only: the paper's data from GET /items/{id} comes in ticket #6.
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import FeedbackButtons from "@/components/FeedbackButtons";
+import { apiGet } from "@/lib/api";
+import { shortAuthors } from "@/lib/format";
 
 export default async function ItemPage({ params }) {
   // params holds the URL variables; decode turns "arxiv%3A2506.05176" back into "arxiv:2506.05176".
   const { id } = await params;
   const itemId = decodeURIComponent(id);
+  const { status, data: item } = await apiGet(`/items/${itemId}`);
+
+  if (status === 404) {
+    notFound(); // shows app/not-found.js
+  }
+  if (!item) {
+    return (
+      <section>
+        <Link href="/digest">← Today&apos;s papers</Link>
+        <p className="placeholder error">This paper can&apos;t be loaded right now: the API isn&apos;t answering.</p>
+      </section>
+    );
+  }
+
+  const arxivUrl = `https://arxiv.org/abs/${item.id.replace("arxiv:", "")}`;
 
   return (
     <section>
       <Link href="/digest">← Today&apos;s papers</Link>
-      <h1>Paper {itemId}</h1>
-      <p className="note">Title, authors, &quot;Open on arXiv&quot; and &quot;How is this suggestion?&quot; come in ticket #6.</p>
+      <p className="note top-line">
+        <span className="tag">{item.category}</span> {item.id}
+        {item.submitted_date && <> · Submitted {item.submitted_date}</>}
+      </p>
+      <h1 className="paper-title">{item.title}</h1>
+      <p>{shortAuthors(item.authors)}</p>
 
-      {/* Sections in the order of the wireframe. */}
+      <div className="actions">
+        <a href={arxivUrl} className="button" target="_blank" rel="noreferrer">Open on arXiv ↗</a>
+        <FeedbackButtons itemId={item.id} label="How is this suggestion?" />
+      </div>
+
       <h2>About this work</h2>
-      <p className="placeholder">What it is, the key result, and why it matters.</p>
+      <p>{item.description}</p>
 
-      <h2>How this relates to your work</h2>
-      <p className="placeholder">Shown for &quot;Relevant to you&quot; papers only.</p>
+      {/* Only papers picked for this user ("Relevant to you") say how they relate. */}
+      {item.reason_long && (
+        <div className="why">
+          <h2>How this relates to your work</h2>
+          <p>{item.reason_long}</p>
+        </div>
+      )}
 
-      <h2>Abstract</h2>
-      <p className="placeholder">The arXiv abstract, collapsed behind &quot;Show abstract&quot;.</p>
+      {/* <details> is collapsed until clicked: no JavaScript needed. */}
+      <details className="abstract">
+        <summary>Show abstract</summary>
+        <p>{item.abstract}</p>
+      </details>
 
-      <h2>Figures</h2>
-      <p className="placeholder">One to three figures from the paper.</p>
+      {item.figures.length > 0 && (
+        <>
+          <h2>Figures</h2>
+          <div className="figures">
+            {item.figures.map((figure) => (
+              <figure key={figure.url}>
+                {/* Shown straight from arXiv in MS2, so Next.js's own image optimizer isn't used. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={figure.url} alt={figure.caption} />
+                <figcaption>{figure.caption}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </>
+      )}
 
       <h2 className="muted">Discussion — coming soon</h2>
+      <p className="note">Discussion from Hacker News, Bluesky and OpenReview will appear here.</p>
     </section>
   );
 }

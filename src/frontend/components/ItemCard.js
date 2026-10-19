@@ -1,0 +1,25 @@
+// One paper on the digest: category and arXiv id, title (links to its detail page),
+// authors, summary, and, for "Relevant to you", why it was picked.
+import Link from "next/link";
+import FeedbackButtons from "@/components/FeedbackButtons";
+import { shortAuthors } from "@/lib/format";
+
+export default function ItemCard({ item }) {
+  return (
+    <article className="card">
+      <div className="card-top">
+        <span className="tag">{item.category}</span>
+        <span className="note">{item.id}</span>
+        <FeedbackButtons itemId={item.id} />
+      </div>
+      <h3>
+        <Link href={`/items/${item.id}`}>{item.title}</Link>
+      </h3>
+      <p className="note">{shortAuthors(item.authors)}</p>
+      <p>{item.summary}</p>
+      {item.reason_short && (
+        <p className="why"><strong>Why this is for you:</strong> {item.reason_short}</p>
+      )}
+    </article>
+  );
+}

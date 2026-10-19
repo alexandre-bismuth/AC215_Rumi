@@ -1,13 +1,23 @@
-// URL: /email  — Weekly email preview (wireframe screen 4).
-// Shell only: the rendered template from GET /email/preview comes in ticket #7.
-export default function EmailPreviewPage() {
+// URL: /email  — Weekly email preview (wireframe screen 4, ticket #7).
+// The API renders the email's HTML (GET /email/preview, a Jinja template); this page shows it
+// in an <iframe> at an email's width, so the email's own styles don't mix with the app's.
+import { apiGetText } from "@/lib/api";
+
+export default async function EmailPreviewPage() {
+  const html = await apiGetText("/email/preview");
+
   return (
     <section>
       <h1>Weekly email preview</h1>
-      <p className="note">Sent Mondays at 8:30 in your time zone.</p>
-      <p className="placeholder">
-        &quot;Must see this week&quot; and &quot;Relevant to you&quot; come in ticket #7.
+      <p className="note">
+        Sent Mondays at 8:30 in your time zone to everyone who opted in. Sending starts in a
+        later milestone; this is exactly what it will contain.
       </p>
+      {html ? (
+        <iframe className="email" title="Weekly email" srcDoc={html} />
+      ) : (
+        <p className="placeholder error">The preview can&apos;t be loaded right now: the API isn&apos;t answering.</p>
+      )}
     </section>
   );
 }

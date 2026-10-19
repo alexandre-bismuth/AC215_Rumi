@@ -21,3 +21,38 @@ export async function isApiUp() {
     return false;
   }
 }
+
+// GET a JSON route. Returns { status, data }: data is null when the API is down
+// (status 0) or answers with an error (e.g. 404), so pages can show a message.
+export async function apiGet(path) {
+  try {
+    const res = await fetch(`${apiUrl()}${path}`, { cache: "no-store" });
+    return { status: res.status, data: res.ok ? await res.json() : null };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+// GET a route that answers with HTML (the email preview), as text.
+export async function apiGetText(path) {
+  try {
+    const res = await fetch(`${apiUrl()}${path}`, { cache: "no-store" });
+    return res.ok ? await res.text() : null;
+  } catch {
+    return null;
+  }
+}
+
+// POST a JSON body. Throws if the API refuses, so the caller can show an error.
+export async function apiPost(path, body) {
+  const res = await fetch(`${apiUrl()}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`API answered ${res.status} to POST ${path}`);
+  }
+  return res.json();
+}
