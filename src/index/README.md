@@ -2,6 +2,8 @@
 
 Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors) and by keywords (full-text search).
 
+The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Run, when `EMBED_URL` is set (the default in Compose), and on this machine's CPU otherwise.
+
 ## Inputs and outputs
 
 | | Where | Format |
@@ -9,22 +11,29 @@ Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B and loads the pape
 | Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records |
 | Reads | `derived/chunks/<day>.jsonl` | `Chunk` records |
 | Writes | Postgres tables `items` and `chunks` | one row per paper / per chunk, each with this run's `run_id` |
-| Writes | `manifests/index/<run_id>.json` | run manifest (model and revision in `params`) |
+| Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, dtype, and where it ran in `params`) |
 
 Re-running a day replaces that day's rows in one transaction.
 
 ## Run
 
 ```bash
-docker compose run --rm --build index   # in Docker (starts db if needed)
-cd src/index && uv run pytest           # tests
-# outside Docker, with db running (docker compose up -d db):
+docker compose run --rm --no-deps index   # in Docker, with db running and the images from the last make run
+cd src/index && uv run pytest             # tests
+# outside Docker, with db running (docker compose up -d db), using your own Google login:
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 \
   DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
-  POSTGRES_PASSWORD_FILE=../../../secrets/postgres_password uv run python main.py
+  POSTGRES_PASSWORD_FILE=../../../secrets/postgres_password \
+  EMBED_URL=https://embed-924630456969.us-east4.run.app uv run python main.py
 ```
 
-The first run downloads the model (~1.2 GB) into the `models` volume; later runs reuse it.
+**Credentials for `embed`**, which accepts only callers with the Cloud Run Invoker role:
+- In Docker: the key of the `embed-invoker` service account (Invoker role only), `../secrets/embed-invoker.json`, mounted read-only at `/secrets`.
+- Outside Docker: your own Google login, after `gcloud auth application-default login` once.
+
+On CPU (no `EMBED_URL`), the first run downloads the model (~1.2 GB) into the `models` volume; later runs reuse it.
+
+Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.8M tokens): **4 min 43 s in all**, of which 41 s to wake the GPU service after it had scaled to zero, 206 s to embed (13,800 tokens/s) and 35 s to load into Postgres. On an M1 CPU, 1,438 of those chunks (386k tokens) took ~18 min, so the whole day would take about 2 h.
 
 ## Configuration
 
@@ -33,12 +42,16 @@ The first run downloads the model (~1.2 GB) into the `models` volume; later runs
 | `RUMI_DAY` | The day to process (`YYYY-MM-DD`), set in `.env` |
 | `DATABASE_URL` | Postgres to load into, without the password; set in `docker-compose.yml` |
 | `POSTGRES_PASSWORD_FILE` | File holding the database password (default `/secrets/postgres_password`, i.e. `../secrets/postgres_password` mounted read-only) |
-| `EMBED_BATCH_SIZE` | Chunks embedded at once (default 16); lower it if memory runs out |
+| `EMBED_URL` | The `embed` service; set in `docker-compose.yml`. Empty: embed on CPU |
+| `GOOGLE_APPLICATION_CREDENTIALS` | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`) |
+| `EMBED_BATCH_SIZE` | On CPU: chunks embedded at once (default 16); lower it if memory runs out |
 
 ## Design choices
 
-- **Qwen3-Embedding-0.6B, pinned revision, on CPU**: an open model small enough to run on a laptop CPU, so the same model can later run on users' machines and be fine-tuned by us; its 1024 dimensions fit pgvector's HNSW limit (2,000).
-- **float32 on CPU**, not the bfloat16 the model is saved in: CPUs without bfloat16 support (Apple M1, many x86) fall back to a path that was ~500x slower in our tests (0.6 vs ~350 tokens/s on an M1).
+- **Qwen3-Embedding-0.6B, pinned revision**: an open model small enough to run on a laptop CPU, so the same model can later run on users' machines and be fine-tuned by us; its 1024 dimensions fit pgvector's HNSW limit (2,000).
+- **On a GPU service, with CPU as the fallback**: a whole day (2.8M tokens) takes ~2 h on a laptop CPU and a few minutes on the L4. The CPU path stays so the pipeline runs without GCP access. `index` checks that the service runs the same model and revision before using it.
+- **256 chunks per request**: the vectors come back as ~5 MB of JSON, well under Cloud Run's 32 MB limit. Requests that fail because Cloud Run is briefly unavailable are retried.
+- **float32 on CPU**, not the bfloat16 the model is saved in: CPUs without bfloat16 support (Apple M1, many x86) fall back to a path that was ~500x slower in our tests (0.6 vs ~350 tokens/s on an M1). The GPU service uses bfloat16; its vectors match the CPU ones closely (cosine ≥ 0.998), but a day's chunks and the queries should go through the same path.
 - **Vectors are normalized**, so cosine distance is the search metric (`vector_cosine_ops`).
 - **Documents are embedded without an instruction**; Qwen3 adds its instruction to queries only.
 - **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.

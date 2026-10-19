@@ -10,8 +10,14 @@ import time
 from datetime import date
 from pathlib import Path
 
+import google.auth
+import google.oauth2.credentials
+import httpx
+import numpy as np
 import psycopg
 import torch
+from google.auth.transport.requests import Request
+from google.oauth2 import id_token
 from pgvector.psycopg import register_vector
 from psycopg.types.json import Jsonb
 from rumi_common import paths
@@ -28,6 +34,9 @@ MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
+# The embed service (src/embed) on a Cloud Run GPU. Unset or empty: embed on this machine's CPU.
+EMBED_URL = os.environ.get("EMBED_URL", "").rstrip("/")
+REQUEST_SIZE = 256  # chunks per request: ~5 MB of vectors back, under Cloud Run's 32 MB
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
 # The password is a file in ../secrets, mounted at /secrets (Cloud Run mounts it there in MS3).
 PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
@@ -79,6 +88,62 @@ def item_row(item: Item, day: date, run_id: str) -> tuple:
             item.published_at, categories, Jsonb(details), run_id)  # fmt: skip
 
 
+def embed_token() -> str:
+    """An identity token for the embed service, which accepts only callers with the Invoker role."""
+    request = Request()
+    credentials, _ = google.auth.default()
+    if isinstance(credentials, google.oauth2.credentials.Credentials):
+        # A teammate's own login (gcloud auth application-default login): its refresh also
+        # returns an identity token.
+        credentials.refresh(request)
+        return credentials.id_token
+    # A service account: the embed-invoker key (GOOGLE_APPLICATION_CREDENTIALS), or on GCP the
+    # service's own account.
+    return id_token.fetch_id_token(request, EMBED_URL)
+
+
+def call(client: httpx.Client, method: str, path: str, **kwargs) -> dict:
+    """A request to the embed service, retried a few times if Cloud Run is briefly unavailable."""
+    for attempt in range(1, 4):
+        try:
+            response = client.request(method, path, **kwargs)
+            if response.status_code not in (429, 500, 502, 503, 504):
+                return response.raise_for_status().json()
+            log.warning("embed returned %d (attempt %d)", response.status_code, attempt)
+        except httpx.TransportError as e:
+            log.warning("embed unreachable: %s (attempt %d)", e, attempt)
+        time.sleep(10 * attempt)
+    raise RuntimeError(f"embed {path} failed 3 times")
+
+
+def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]:
+    """One normalized vector per chunk, in the same order, from the embed service, plus its
+    /health (device, dtype, code version) for the manifest."""
+    start = time.perf_counter()
+    # Also wakes the service: ~45 s when it has scaled to zero.
+    health = call(client, "GET", "/health")
+    log.info("embed ready in %.0f s: %s in %s on %s, code %s", time.perf_counter() - start,
+             health["model"], health["dtype"], health["gpu"], health["git_commit"])  # fmt: skip
+    # The vectors must come from the same model as the CPU path and as the queries.
+    if (health["model"], health["model_revision"]) != (MODEL, MODEL_REVISION):
+        raise RuntimeError(f"embed serves {health['model']}@{health['model_revision']}")
+
+    start = time.perf_counter()
+    vectors = []
+    for i in range(0, len(chunks), REQUEST_SIZE):
+        body = {"texts": [c.text_for_embedding for c in chunks[i : i + REQUEST_SIZE]]}
+        vectors += call(client, "POST", "/embed", json=body | {"kind": "document"})["vectors"]
+        log.info("embedded %d/%d chunks", len(vectors), len(chunks))
+    log_speed(chunks, time.perf_counter() - start)
+    return list(np.array(vectors, dtype=np.float32)), health
+
+
+def log_speed(chunks: list[Chunk], seconds: float) -> None:
+    tokens = sum(c.n_tokens for c in chunks)
+    log.info("embedded %d chunks (%d tokens) in %.0f s: %.1f chunks/s, %.0f tokens/s",
+             len(chunks), tokens, seconds, len(chunks) / seconds, tokens / seconds)  # fmt: skip
+
+
 def embed(chunks: list[Chunk]) -> list:
     """One normalized vector per chunk, in the same order, computed on CPU."""
     # float32, not the bfloat16 the model is saved in: most CPUs (Apple M1, many x86) have no
@@ -95,17 +160,13 @@ def embed(chunks: list[Chunk]) -> list:
         normalize_embeddings=True,  # unit length, so cosine distance = 1 - dot product
         show_progress_bar=True,
     )
-    seconds = time.perf_counter() - start
-    tokens = sum(c.n_tokens for c in chunks)
-    log.info("embedded %d chunks (%d tokens) in %.0f s: %.1f chunks/s, %.0f tokens/s",
-             len(chunks), tokens, seconds, len(chunks) / seconds, tokens / seconds)  # fmt: skip
+    log_speed(chunks, time.perf_counter() - start)
     return list(vectors)
 
 
 def run_day(day: date) -> None:
     run = Run("index", params={"day": day.isoformat(), "model": MODEL,
-                               "model_revision": MODEL_REVISION, "dtype": "float32",
-                               "dimensions": DIMENSIONS})  # fmt: skip
+                               "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
     items_path, chunks_path = paths.items_file("arxiv", day), paths.chunks_file(day)
     items = read_jsonl(items_path, Item)
     chunks = read_jsonl(chunks_path, Chunk)
@@ -113,7 +174,18 @@ def run_day(day: date) -> None:
     run.add_input(chunks_path)
     log.info("read %d items and %d chunks for %s", len(items), len(chunks), day)
 
-    vectors = embed(chunks)  # slow, so done before opening the database transaction
+    # Slow, so done before opening the database transaction.
+    if EMBED_URL:
+        headers = {"Authorization": f"Bearer {embed_token()}"}  # valid 1 h; a day takes ~5 min
+        with httpx.Client(base_url=EMBED_URL, headers=headers, timeout=600) as client:
+            vectors, health = embed_remote(chunks, client)
+        run.params["embedder"] = {"url": EMBED_URL, "device": health["device"],
+                                  "gpu": health["gpu"], "code_version": health["git_commit"]}  # fmt: skip
+        run.params["dtype"] = health["dtype"]
+    else:
+        vectors = embed(chunks)
+        run.params["embedder"] = {"device": "cpu"}
+        run.params["dtype"] = "float32"
 
     password = Path(PASSWORD_FILE).read_text().strip()
     with psycopg.connect(DATABASE_URL, password=password) as conn:
@@ -145,4 +217,5 @@ def run_day(day: date) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
     run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day to process, from .env
