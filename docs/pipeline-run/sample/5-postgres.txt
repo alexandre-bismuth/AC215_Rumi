@@ -1,7 +1,7 @@
 SELECT item_id, day, title, url, published_at, categories, details->>'license' AS license, run_id FROM items WHERE item_id = 'arxiv:2610.13252';
      item_id      |    day     |                          title                           |               url                |      published_at      |  categories   |  license  |         run_id         
 ------------------+------------+----------------------------------------------------------+----------------------------------+------------------------+---------------+-----------+------------------------
- arxiv:2610.13252 | 2026-10-09 | Vision Transformers Learn Word Meaning from Images Alone | https://arxiv.org/abs/2610.13252 | 2026-10-09 09:00:08+00 | {cs.CV,cs.CL} | CC BY 4.0 | index-20261019T194049Z
+ arxiv:2610.13252 | 2026-10-09 | Vision Transformers Learn Word Meaning from Images Alone | https://arxiv.org/abs/2610.13252 | 2026-10-09 09:00:08+00 | {cs.CV,cs.CL} | CC BY 4.0 | index-20261020T003727Z
 (1 row)
 
 SELECT count(*) AS chunks, sum(length(text)) AS characters FROM chunks WHERE item_id = 'arxiv:2610.13252';
@@ -13,8 +13,8 @@ SELECT count(*) AS chunks, sum(length(text)) AS characters FROM chunks WHERE ite
 SELECT chunk_id, section_path, left(text, 50) AS text_start, vector_dims(embedding) AS dims, (embedding::real[])[1:3] AS first_3_values, run_id FROM chunks WHERE item_id = 'arxiv:2610.13252' AND ord BETWEEN 1 AND 3 ORDER BY ord;
         chunk_id        |    section_path    |                     text_start                     | dims |              first_3_values               |         run_id         
 ------------------------+--------------------+----------------------------------------------------+------+-------------------------------------------+------------------------
- arxiv:2610.13252#c0001 | {Abstract}         | Can a vision model learn what words mean from pixe | 1024 | {-0.02746582,-0.05493164,-0.0025787354}   | index-20261019T194049Z
- arxiv:2610.13252#c0002 | {"1 Introduction"} | Can knowledge of semantic relations among words em | 1024 | {-0.040039062,-0.07128906,-0.002166748}   | index-20261019T194049Z
- arxiv:2610.13252#c0003 | {"1 Introduction"} | Training without language supervision does not mea | 1024 | {-0.021362305,-0.061523438,-0.0030059814} | index-20261019T194049Z
+ arxiv:2610.13252#c0001 | {Abstract}         | Can a vision model learn what words mean from pixe | 1024 | {-0.02746582,-0.05493164,-0.0025787354}   | index-20261020T003727Z
+ arxiv:2610.13252#c0002 | {"1 Introduction"} | Can knowledge of semantic relations among words em | 1024 | {-0.040527344,-0.07080078,-0.002166748}   | index-20261020T003727Z
+ arxiv:2610.13252#c0003 | {"1 Introduction"} | Training without language supervision does not mea | 1024 | {-0.021362305,-0.061523438,-0.0030059814} | index-20261020T003727Z
 (3 rows)
 

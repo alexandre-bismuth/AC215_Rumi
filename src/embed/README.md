@@ -61,7 +61,7 @@ Sent from a laptop as 256-text requests. The speed and batch-size rows were meas
 | `/health` on the L4 | `cuda`, `bfloat16`, CUDA 13.0, `NVIDIA L4` |
 | Speed, batch size 16 | **12,300–13,800 tokens/s** (~35x the M1 CPU's 350); ~4.5 s of GPU time per 256 chunks, so the network adds little |
 | Batch size 32 / 64 | 7,100 / 10,500 tokens/s: slower, so 16 is kept |
-| Whole day (2.8M tokens, 10,197 chunks), sent by `index` | 206 s (13,800 tokens/s) on 2026-10-18; 458 s (6,200 tokens/s) in the [run of 2026-10-19](../../docs/pipeline-run/), where 9 of the 40 requests took 16–40 s instead of ~7 s |
+| Whole day (2.8M tokens, 10,197 chunks), sent by `index` | 206 s (13,800 tokens/s) on 2026-10-18; 458 s (6,200 tokens/s) in the [run of 2026-10-19](../../docs/pipeline-run/), where 9 of the 40 requests took 16–40 s instead of ~7 s; 190 s (14,069 tokens/s) for the 2.67M tokens of the rerun on 2026-10-20 |
 | Start after scaling to zero | 41–47 s before `/health` answers |
 | Model load at startup | 3–4 s (weights are in the image) |
 | GPU (bf16) vs CPU (float32) vectors, 64 chunks | cosine ≥ 0.998 (median 0.9998); each chunk's 5 nearest neighbours 98% the same |

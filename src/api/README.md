@@ -25,7 +25,7 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
    - *keyword*: the chunks that contain any of the query's words, after stemming (full-text search, GIN index), those with more of the words first.
 3. **Fuse them with reciprocal rank fusion (RRF):** each chunk scores 1 / (60 + its rank) in each list it appears in, and the two add up. A chunk that both searches found comes first; no score scales need to match.
 
-The vector side finds passages that mean the same thing in other words; the keyword side finds rare names and terms (a model name, a dataset) that embeddings can miss. Both run in one SQL statement, ~0.1–0.3 s on a whole day (10,197 chunks). Logs give the query's length (not its text), the time of each part and the chunks returned.
+The vector side finds passages that mean the same thing in other words; the keyword side finds rare names and terms (a model name, a dataset) that embeddings can miss. Both run in one SQL statement, ~0.1–0.3 s on a whole day (~10,000 chunks). Logs give the query's length (not its text), the time of each part and the chunks returned.
 
 Search from the command line, with db running and the day indexed (`src/index/`), using your own Google login:
 
@@ -49,7 +49,7 @@ An LLM, not a similarity search, picks and reads the papers, the way an agent lo
 3. **Each tool call** runs against Postgres; its response, or the reason it was refused (unknown id, paper not opened, cap reached), goes back to the model with the call's id. The model's own turn goes back unchanged: Gemini 3 needs its thought signatures.
 4. **Caps:** 12 turns, 16 papers opened, 32 sections read. Allowed more, 12 test requests used at most 8 turns, 8 papers and 8 sections. The last turn, or any turn after 32 sections, may only call `submit_results`.
 5. **Checks on the answer:** unknown or repeated paper ids are dropped, and a cited chunk is kept only if this request showed it to the model and it belongs to that paper. An empty list is a valid answer.
-6. **Hidden from the model:** chunk 0 (the title, authors and emails in 108 of the 112 papers of 2026-10-09) and chunks with no heading.
+6. **Hidden from the model:** the title block (authors, affiliations, emails): chunks with no heading, and chunk 0 when its heading is the paper's own title. On 2026-10-09 that is the first chunk of 106 of the 112 papers, plus 3 later author or link blocks; in the other 6 papers chunk 0 is the abstract or the introduction, and is shown.
 
 The answer has the papers, the trace of every tool call, the token counts (input summed over turns, cached, output, thinking) and the time. The log line has the same counts and the request's length, not its text. The request comes in the body, not the URL, because URLs are logged: uvicorn's access log shows every URL, and Cloud Run's request log does too once deployed, query included (checked on `embed`). `/search` still takes `q` in the URL; it should move to a body before it is deployed.
 
