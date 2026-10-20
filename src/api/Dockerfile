@@ -9,8 +9,8 @@ ENV PYTHONUNBUFFERED=1 UV_PROJECT_ENVIRONMENT=/opt/venv PATH="/opt/venv/bin:$PAT
 RUN useradd --create-home --uid 1000 app
 WORKDIR /app/api
 
-# Dependencies first, so this layer is reused until they change. No rumi_common yet: the API
-# serves mock data until it reads real items.
+# Dependencies first, so this layer is reused until they change. No rumi_common: the API reads
+# the index's tables directly (search.py), not the pipeline's files.
 COPY api/pyproject.toml api/uv.lock ./
 RUN uv sync --frozen --no-dev
 

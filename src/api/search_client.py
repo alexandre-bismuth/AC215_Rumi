@@ -17,12 +17,11 @@ the abstract, and the reasons quote the passage that matched.
 import json
 import os
 import textwrap
+from datetime import date
 from pathlib import Path
 
-import psycopg
 import search as retrieval
 from models import Item
-from psycopg.rows import dict_row
 
 MOCK_FILE = Path(__file__).parent / "mock_items.json"
 
@@ -57,8 +56,7 @@ def _mock_items() -> list[Item]:
 
 def _paper_rows(item_ids: list[str]) -> dict[str, dict]:
     """The items table's rows for these papers, by id."""
-    password = Path(retrieval.PASSWORD_FILE).read_text().strip()
-    with psycopg.connect(retrieval.DATABASE_URL, password=password, row_factory=dict_row) as conn:
+    with retrieval.connect() as conn:
         return {row["item_id"]: row for row in conn.execute(ITEMS_SQL, (item_ids,))}
 
 
@@ -83,7 +81,7 @@ def _to_item(row: dict) -> Item:
 
 def _reasons_for(result: retrieval.Result) -> tuple[str, str]:
     """Placeholder reasons from the best chunk: where it is in the paper, and what it says."""
-    where = " > ".join(result.section_path) or "the abstract"
+    where = " > ".join(result.section_path) or "the title block"
     excerpt = textwrap.shorten(" ".join(result.text.split()), 400, placeholder=" ...")
     return f"Matched: {where}", f"This passage ({where}) matched your description: “{excerpt}”"
 
@@ -104,6 +102,15 @@ def _live_search(query: str, limit: int) -> list[Item]:
         items.append(item.model_copy(update={"reason_short": reason_short,
                                              "reason_long": reason_long}))  # fmt: skip
     return items
+
+
+def day() -> str:
+    """The date of the digest's papers: the latest indexed day (live), or today (mock)."""
+    if _mode() == "mock":
+        return date.today().isoformat()
+    with retrieval.connect() as conn:
+        latest = conn.execute("SELECT max(day) AS day FROM items").fetchone()["day"]
+    return (latest or date.today()).isoformat()
 
 
 def search(query: str, limit: int = 5) -> list[Item]:

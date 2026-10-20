@@ -28,6 +28,9 @@ MAX_TOKENS = 512
 PATH_ALLOWANCE = 48
 # Sections left out (references); appendices are kept.
 DROP_SECTIONS = ("references", "bibliography")
+# Fewer letters and digits than this mean nothing alone: on 2026-10-09, 24 of 10,197 chunks
+# were split-off citation tails ("Di et al. (2019)\n.") or leftovers ("#1 #1 #1 #1").
+MIN_WORD_CHARS = 20
 
 
 def load_tokenizer() -> HuggingFaceTokenizer:
@@ -78,12 +81,17 @@ def chunk_document(
     # The title as Docling read it from the document; we prefix the clean API title instead.
     doc_title = next((t.text for t in doc.texts if t.label == DocItemLabel.TITLE), None)
 
-    chunks = []
+    chunks, seen = [], set()
     for piece in chunker.chunk(doc):
         path = [h for h in (piece.meta.headings or []) if h != doc_title]
         text = clean_text(piece.text)
-        if not text or any(h.strip().lower().endswith(DROP_SECTIONS) for h in path):
+        if any(h.strip().lower().endswith(DROP_SECTIONS) for h in path):
             continue
+        # Too short, or the same text again: the pieces of a long table repeat its header,
+        # and 31 chunks of 2026-10-09 were exact copies of another chunk of their paper.
+        if len(re.findall(r"\w", text)) < MIN_WORD_CHARS or text in seen:
+            continue
+        seen.add(text)
         # A passage alone ("We use 3 seeds…") often doesn't say which paper or section
         # it is from, so the embedded text starts with "<title> > <section path>".
         text_for_embedding = " > ".join([item.title, *path]) + "\n" + text

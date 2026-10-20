@@ -1,0 +1,42 @@
+{
+  "run_id": "index-20261020T003727Z",
+  "step": "index",
+  "started_at": "2026-10-20T00:37:27.010989+00:00",
+  "finished_at": "2026-10-20T00:40:59.886969+00:00",
+  "code_version": "728c707",
+  "params": {
+    "day": "2026-10-09",
+    "model": "Qwen/Qwen3-Embedding-0.6B",
+    "model_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+    "dimensions": 1024,
+    "embedder": {
+      "url": "https://embed-924630456969.us-east4.run.app",
+      "device": "cuda",
+      "gpu": "NVIDIA L4",
+      "code_version": "927c0c0"
+    },
+    "dtype": "bfloat16"
+  },
+  "inputs": [
+    {
+      "path": "normalized/items/arxiv/2026-10-09.jsonl",
+      "sha256": "d40c06cdcfe4afc42d909dca4fdf2774e808f6f9ec24ee4329a20c948df37456",
+      "records": 112
+    },
+    {
+      "path": "derived/chunks/2026-10-09.jsonl",
+      "sha256": "cc2673017992e3d674e321797e8c3d88485416f31bc51f891773c9b3d72f915b",
+      "records": 9749
+    }
+  ],
+  "outputs": [
+    {
+      "table": "items",
+      "records": 112
+    },
+    {
+      "table": "chunks",
+      "records": 9749
+    }
+  ]
+}

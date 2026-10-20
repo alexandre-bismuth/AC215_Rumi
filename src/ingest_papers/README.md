@@ -53,7 +53,7 @@ An `Item` looks like this (abridged):
 | File | What it does |
 |---|---|
 | `main.py` | `run_day()`: listing → full text → Items → manifest |
-| `arxiv_client.py` | The only code that calls arXiv: 3 s between requests, User-Agent, retries |
+| `arxiv_client.py` | The only code that calls arXiv: 3 s between API requests and 1 s between downloads, User-Agent, retries |
 | `download.py` | Saves listing pages and HTML or PDF; skips files already on disk |
 | `normalize.py` | Parses the Atom XML and the HTML license line into `Item`s (no network) |
 | `tests/` | Unit tests on a saved API response and a small arXiv-style HTML page, plus a whole run from saved files that fails on any request |

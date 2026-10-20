@@ -23,6 +23,8 @@ def test_profile_is_saved_and_read_back():
 
 def test_profile_needs_interests():
     assert client.post("/profile", json={"interests": ""}).status_code == 422
+    assert client.post("/profile", json={"interests": "   "}).status_code == 422
+    assert client.post("/profile", json={"interests": "x" * 2001}).status_code == 422
 
 
 def test_no_profile_yet_is_404():

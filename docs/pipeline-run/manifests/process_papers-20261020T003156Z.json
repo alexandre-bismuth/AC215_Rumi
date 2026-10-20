@@ -1,0 +1,41 @@
+{
+  "run_id": "process_papers-20261020T003156Z",
+  "step": "process_papers",
+  "started_at": "2026-10-20T00:31:56.238282+00:00",
+  "finished_at": "2026-10-20T00:37:18.461001+00:00",
+  "code_version": "728c707",
+  "params": {
+    "day": "2026-10-09",
+    "tokenizer": "Qwen/Qwen3-Embedding-0.6B@97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+    "max_tokens": 512,
+    "path_allowance": 48,
+    "drop_sections": [
+      "references",
+      "bibliography"
+    ],
+    "docling": "2.140.0"
+  },
+  "inputs": [
+    {
+      "path": "normalized/items/arxiv/2026-10-09.jsonl",
+      "sha256": "d40c06cdcfe4afc42d909dca4fdf2774e808f6f9ec24ee4329a20c948df37456",
+      "records": 112
+    },
+    {
+      "path": "raw/arxiv/2026-10-09",
+      "sha256": "1446cc69f93ba08ac5cdbca06c6994bd6145a447bb254414b64f2eb3d77e73af"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "derived/chunks/2026-10-09.jsonl",
+      "sha256": "cc2673017992e3d674e321797e8c3d88485416f31bc51f891773c9b3d72f915b",
+      "records": 9749
+    },
+    {
+      "path": "derived/figures/2026-10-09.jsonl",
+      "sha256": "93025745571a35fdf09da2f9e7a79f118517b42da70044ac1e1b7d8118433c3c",
+      "records": 735
+    }
+  ]
+}

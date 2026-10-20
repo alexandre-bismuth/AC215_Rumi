@@ -72,8 +72,8 @@ services:
       process_papers:
         condition: service_completed_successfully
 
-  # The backend the web app calls (src/api/README.md). The app's routes serve example papers;
-  # /search searches the chunks index loaded into db.
+  # The backend the web app calls (src/api/README.md). The app's routes serve example papers,
+  # or with SEARCH_MODE=live the results of /search, which searches the chunks loaded into db.
   api:
     build:
       context: src

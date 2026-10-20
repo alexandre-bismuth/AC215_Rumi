@@ -49,7 +49,7 @@ def chunk(item_id: str, ord: int, section_path: list[str], text: str = "Some wor
 
 CHUNKS = {
     PAPER: [
-        chunk(PAPER, 0, [], "A. One, a.one@example.edu"),  # the title block: hidden
+        chunk(PAPER, 0, ["LONG-CONTEXT RETRIEVAL"], "A. One, a.one@x.edu"),  # title block: hidden
         chunk(PAPER, 1, ["Abstract"]),
         chunk(PAPER, 2, ["1 Introduction"]),
         chunk(PAPER, 3, ["2 Method"]),
@@ -58,7 +58,7 @@ CHUNKS = {
         chunk(PAPER, 6, ["2 Method", "2.2 Model"]),
     ],
     OTHER: [
-        chunk(OTHER, 0, ["Abstract"], "Chunk 0 with a heading: still hidden"),
+        chunk(OTHER, 0, ["Abstract"], "A real abstract."),  # chunk 0, not a title block: shown
         chunk(OTHER, 1, ["1 Introduction"]),
     ],
 }
@@ -142,7 +142,7 @@ def test_the_outline_hides_front_matter_and_nests_subsections():
         "5.   2.2 Model (~2 tokens)",
     ]
     outline, _ = reader().open_paper(OTHER)
-    assert outline == "1. 1 Introduction (~2 tokens)"  # chunk 0 is hidden even with a heading
+    assert outline.splitlines() == ["1. Abstract (~4 tokens)", "2. 1 Introduction (~2 tokens)"]
 
 
 def test_reading_a_section_includes_its_subsections_with_chunk_ids():
@@ -189,6 +189,9 @@ def test_tools_refuse_bad_calls_with_a_message():
     r.open_paper(PAPER)
     with pytest.raises(ValueError, match="no section 9: the outline has 5"):
         r.read_section(PAPER, 9)
+    # A malformed argument is refused like the others, not a 500 after paid turns.
+    bad = types.FunctionCall(id="c", name="read_section", args={"paper_id": PAPER, "section": [1]})
+    assert "error" in r.call(1, bad).function_response.response
 
 
 def test_a_full_search_returns_the_papers_with_the_passages_they_cite(monkeypatch):
@@ -244,8 +247,11 @@ def test_a_full_search_returns_the_papers_with_the_passages_they_cite(monkeypatc
 def test_invalid_ids_in_the_submission_are_dropped(monkeypatch):
     answer, _ = run(
         monkeypatch,
-        turn(("open_paper", {"paper_id": PAPER})),
-        turn(("read_section", {"paper_id": PAPER, "section": 1})),
+        turn(("open_paper", {"paper_id": PAPER}), ("open_paper", {"paper_id": OTHER})),
+        turn(
+            ("read_section", {"paper_id": PAPER, "section": 1}),
+            ("read_section", {"paper_id": OTHER, "section": 2}),
+        ),
         turn(
             submit(
                 {"paper_id": "arxiv:9999.99999", "reason": "made up", "chunk_ids": []},
@@ -255,7 +261,7 @@ def test_invalid_ids_in_the_submission_are_dropped(monkeypatch):
                     "chunk_ids": [
                         f"{PAPER}#c0001",  # read: kept
                         f"{PAPER}#c0002",  # never returned to the model: dropped
-                        f"{OTHER}#c0001",  # another paper's: dropped
+                        f"{OTHER}#c0001",  # read, but another paper's: dropped
                     ],
                 },
                 {"paper_id": PAPER, "reason": "twice", "chunk_ids": []},  # duplicate: dropped

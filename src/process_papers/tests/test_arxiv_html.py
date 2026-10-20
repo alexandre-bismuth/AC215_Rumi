@@ -24,6 +24,11 @@ def test_clean_article_turns_math_into_latex_once():
     assert "$$E=mc^{2}$$ (1)" in text  # display equation with its number
 
 
+def test_clean_article_keeps_code_listings_without_their_base64_copy():
+    html = str(clean_article(PAGE))
+    assert "print(1)" in html and "base64" not in html
+
+
 def test_clean_article_rejects_other_pages():
     with pytest.raises(ValueError, match="ltx_document"):
         clean_article(b"<html><body><p>Conversion failed</p></body></html>")

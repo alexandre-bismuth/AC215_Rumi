@@ -41,7 +41,7 @@ export default async function DigestPage() {
 
       <Section
         title="Must see"
-        subtitle="Today's headlines in your field"
+        subtitle="Today's headlines in your field (example papers until MS4)"
         items={digest.must_see}
         empty="No headlines today."
       />

@@ -176,7 +176,7 @@ def run_day(day: date) -> None:
 
     # Slow, so done before opening the database transaction.
     if EMBED_URL:
-        headers = {"Authorization": f"Bearer {embed_token()}"}  # valid 1 h; a day takes ~5 min
+        headers = {"Authorization": f"Bearer {embed_token()}"}  # valid 1 h; a day took 4–9 min
         with httpx.Client(base_url=EMBED_URL, headers=headers, timeout=600) as client:
             vectors, health = embed_remote(chunks, client)
         run.params["embedder"] = {"url": EMBED_URL, "device": health["device"],

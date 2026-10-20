@@ -4,10 +4,11 @@ import { saveProfile } from "@/app/actions";
 import TimezoneField from "@/components/TimezoneField";
 import { apiGet } from "@/lib/api";
 
-export default async function OnboardingPage() {
+export default async function OnboardingPage({ searchParams }) {
   // Who is signed in, and what they wrote last time (to edit it). Both may be missing.
   const [me, profile] = await Promise.all([apiGet("/me"), apiGet("/profile")]);
   const saved = profile.data;
+  const { error } = await searchParams; // set by saveProfile when saving failed
 
   return (
     <section>
@@ -18,6 +19,11 @@ export default async function OnboardingPage() {
         papers for you each day.
       </p>
 
+      {error && (
+        <p className="placeholder error">
+          Not saved: the description was empty or the API isn&apos;t answering. Try again.
+        </p>
+      )}
       <form action={saveProfile} className="form">
         <label htmlFor="interests">Research focus &amp; methodology</label>
         <textarea
@@ -25,6 +31,7 @@ export default async function OnboardingPage() {
           name="interests"
           rows={6}
           required
+          maxLength={2000}
           defaultValue={saved?.interests ?? ""}
           placeholder="e.g. I work on contrastive learning for scientific document retrieval, mostly embedding models and evaluation on small labelled datasets."
         />

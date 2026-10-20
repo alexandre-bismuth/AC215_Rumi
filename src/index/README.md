@@ -33,7 +33,7 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 \
 
 On CPU (no `EMBED_URL`), the first run downloads the model (~1.2 GB) into the `models` volume; later runs reuse it.
 
-Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.8M tokens): **4 min 43 s in all**, of which 41 s to wake the GPU service after it had scaled to zero, 206 s to embed (13,800 tokens/s) and 35 s to load into Postgres. On an M1 CPU, 1,438 of those chunks (386k tokens) took ~18 min, so the whole day would take about 2 h.
+Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.8M tokens): **4 min 43 s in all**, of which 41 s to wake the GPU service after it had scaled to zero, 206 s to embed (13,800 tokens/s) and 35 s to load into Postgres. After the chunking fixes (9,749 chunks, 2.67M tokens; [`docs/pipeline-run/`](../../docs/pipeline-run/)), 3 min 33 s in Docker: 15 s to start the GPU service, 190 s to embed (14,069 tokens/s), 8 s to load. On an M1 CPU, 1,438 of those chunks (386k tokens) took ~18 min, so the whole day would take about 2 h.
 
 ## Configuration
 
