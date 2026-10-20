@@ -26,7 +26,6 @@ from fastapi import APIRouter, HTTPException
 from google import genai
 from google.genai import types
 from google.oauth2 import service_account
-from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 log = logging.getLogger("context_search")
@@ -143,7 +142,7 @@ class SearchRequest(BaseModel):
     """What to look for. Sent in the body, not the URL: URLs land in access logs (uvicorn's, and
     Cloud Run's once deployed), and a request can hold a user's own words."""
 
-    q: str = Field(min_length=1, description="What to look for")
+    q: str = Field(min_length=1, max_length=2000, description="What to look for")
     limit: int = Field(5, ge=1, le=10, description="At most this many papers")
 
 
@@ -217,10 +216,7 @@ def gemini() -> genai.Client:
     )
 
 
-def connect() -> psycopg.Connection:
-    """The same database as /search."""
-    password = Path(search.PASSWORD_FILE).read_text().strip()
-    return psycopg.connect(search.DATABASE_URL, password=password, row_factory=dict_row)
+connect = search.connect  # the same database as /search
 
 
 def outline(chunks: list[dict]) -> list[tuple[tuple[str, ...], int]]:
@@ -257,10 +253,16 @@ class Reader:
         if paper_id not in self.opened:
             if len(self.opened) >= MAX_PAPERS:
                 raise ValueError(f"limit reached: {MAX_PAPERS} papers opened")
-            # Hidden: chunk 0 (the title, authors and emails in 108 of 112 papers on 10/09)
-            # and chunks with no heading (author or link blocks).
+            # Hidden: the title block (authors, affiliations, emails), which has no heading, or
+            # the paper's own title as heading when Docling read the title as one.
+            title = self.papers[paper_id]["title"].casefold()
             rows = self.conn.execute(CHUNKS_SQL, (paper_id,))
-            chunks = [row for row in rows if row["ord"] > 0 and row["section_path"]]
+            chunks = [
+                row
+                for row in rows
+                if row["section_path"]
+                and not (row["ord"] == 0 and row["section_path"][0].casefold() == title)
+            ]
             self.opened[paper_id] = (chunks, outline(chunks))
         _, sections = self.opened[paper_id]
         lines = [
@@ -320,7 +322,7 @@ class Reader:
             else:
                 raise ValueError(f"unknown tool {call.name!r}")
             response = {"content": content}
-        except ValueError as error:
+        except (ValueError, TypeError) as error:  # e.g. int() of a list
             response, note = {"error": str(error)}, f"refused: {error}"
         self.trace.append(Step(turn=turn, tool=call.name, args=args, note=note))
         return types.Part(

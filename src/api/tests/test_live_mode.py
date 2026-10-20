@@ -1,8 +1,9 @@
 """Tests for the search client's live mode, with a fake search and a fake items table
 (no database or embed service needed)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
+import psycopg
 import pytest
 import search as retrieval
 import search_client
@@ -39,6 +40,22 @@ def chunk(item_id: str, n: int, section_path: list[str]) -> retrieval.Result:
     )  # fmt: skip
 
 
+class FakeConnection:
+    """The items table's latest day, for search_client.day()."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql):
+        return self
+
+    def fetchone(self):
+        return {"day": date(2026, 10, 9)}
+
+
 @pytest.fixture(autouse=True)
 def live(monkeypatch):
     """Live mode, with search.search() and the items table replaced by fakes."""
@@ -48,6 +65,7 @@ def live(monkeypatch):
               chunk("arxiv:2610.00001", 2, ["4 Results"]),
               chunk("arxiv:2610.00002", 3, [])]  # fmt: skip
     monkeypatch.setattr(retrieval, "search", lambda query, limit: chunks)
+    monkeypatch.setattr(retrieval, "connect", FakeConnection)
     monkeypatch.setattr(search_client, "_paper_rows",
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
     search_client._reasons.clear()
@@ -69,7 +87,7 @@ def test_item_fields_come_from_the_paper_and_its_best_chunk():
     assert len(first.summary) <= 220 and first.summary.endswith("...")
     assert first.reason_short == "Matched: 3 Method"  # the best chunk, not the second
     assert "Passage 1" in first.reason_long
-    assert second.reason_short == "Matched: the abstract"  # a chunk with no section
+    assert second.reason_short == "Matched: the title block"  # a chunk with no section
 
 
 def test_detail_page_keeps_the_reason_from_the_digest():
@@ -87,6 +105,18 @@ def test_must_see_stays_mock_in_live_mode():
 def test_digest_route_in_live_mode():
     client.post("/profile", json={"interests": "long-context retrieval"})
     digest = client.get("/digest").json()
+    assert digest["date"] == "2026-10-09"  # the papers' day, not today
     assert [item["id"] for item in digest["relevant"]] == ["arxiv:2610.00001", "arxiv:2610.00002"]
     assert len(digest["must_see"]) == 2
     assert client.get("/items/arxiv:2610.00002").json()["title"] == "Dense retrievers"
+
+
+def test_a_service_down_is_a_503(monkeypatch):
+    def down(query, limit):
+        raise psycopg.OperationalError("connection timeout expired")
+
+    monkeypatch.setattr(retrieval, "search", down)
+    client.post("/profile", json={"interests": "long-context retrieval"})
+    response = client.get("/digest")
+    assert response.status_code == 503
+    assert "connection timeout expired" in response.json()["detail"]

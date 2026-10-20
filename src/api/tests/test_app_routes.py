@@ -20,8 +20,7 @@ def test_me_returns_development_user():
     assert response.json()["id"] == "dev-user"
 
 
-def test_mock_search_returns_five_relevant_items(monkeypatch):
-    monkeypatch.setenv("SEARCH_MODE", "mock")
+def test_mock_search_returns_five_relevant_items():
     items = search_client.search("contrastive learning for retrieval")
     assert len(items) == 5
     assert all(item.section == "relevant" for item in items)
@@ -34,8 +33,7 @@ def test_must_see_items_have_no_reason():
     assert all(item.reason_short is None for item in items)
 
 
-def test_no_item_is_in_both_sections(monkeypatch):
-    monkeypatch.setenv("SEARCH_MODE", "mock")
+def test_no_item_is_in_both_sections():
     relevant = {item.id for item in search_client.search("anything", limit=100)}
     headlines = {item.id for item in search_client.must_see(limit=100)}
     assert relevant.isdisjoint(headlines)

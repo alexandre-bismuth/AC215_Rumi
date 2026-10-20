@@ -39,7 +39,9 @@ CANDIDATES = 50  # chunks each search passes to the fusion
 RRF_K = 60  # RRF's usual constant: the higher, the less the very top ranks dominate
 
 # Both searches and the fusion in one statement.
-# - vector: <=> is cosine distance, ordered with the HNSW index on chunks.embedding.
+# - vector: <=> is cosine distance. At one day (~10k chunks) Postgres finds it faster to compare
+#   every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms) than to use the HNSW index on
+#   chunks.embedding; the index takes over as the table grows.
 # - keyword: plainto_tsquery stems the query's words and joins them with AND; replacing the ANDs
 #   with ORs finds chunks with any of the words, and ts_rank_cd ranks those with more of them,
 #   closer together, first. It has no IDF: frequent words count as much as rare ones.
@@ -73,6 +75,10 @@ LIMIT %(limit)s
 """
 
 router = APIRouter()
+
+
+class Unavailable(Exception):
+    """A service /search needs is not set up. main.py answers 503 with this message."""
 
 
 class Result(BaseModel):
@@ -115,7 +121,7 @@ def embed_token() -> str:
 def embed_query(text: str) -> list[float]:
     """The query's vector, with Qwen3's query instruction (chunks were embedded without it)."""
     if not EMBED_URL:
-        raise RuntimeError("EMBED_URL is not set: /search needs the embed service")
+        raise Unavailable("EMBED_URL is not set: /search needs the embed service (README, Setup)")
     response = httpx.post(
         f"{EMBED_URL}/embed",
         json={"texts": [text], "kind": "query"},
@@ -125,15 +131,26 @@ def embed_query(text: str) -> list[float]:
     return response.raise_for_status().json()["vectors"][0]
 
 
+def connect() -> psycopg.Connection:
+    """A connection to the index; gives up after 5 s if the database is down.
+
+    autocommit: we only read, so each statement ends on its own, and no transaction stays open
+    while /context-search waits for the model.
+    """
+    password = Path(PASSWORD_FILE).read_text().strip()
+    return psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row,
+                           connect_timeout=5, autocommit=True)  # fmt: skip
+
+
 def search(text: str, limit: int = 10) -> list[Result]:
     """The chunks that best match the query, best first."""
     start = time.perf_counter()
     vector = embed_query(text)
     embedded = time.perf_counter()
 
-    password = Path(PASSWORD_FILE).read_text().strip()
-    with psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row) as conn:
-        # HNSW returns at most ef_search rows (default 40): raise it above CANDIDATES.
+    with connect() as conn:
+        # When Postgres uses the HNSW index, it returns at most ef_search rows (default 40):
+        # raise it above CANDIDATES.
         conn.execute("SET hnsw.ef_search = 100")
         params = {"vector": str(vector), "text": text, "candidates": CANDIDATES,
                   "rrf_k": RRF_K, "limit": limit}  # fmt: skip
@@ -148,7 +165,7 @@ def search(text: str, limit: int = 10) -> list[Result]:
 
 @router.get("/search")
 def search_route(
-    q: Annotated[str, Query(min_length=1, description="What to search for")],
+    q: Annotated[str, Query(min_length=1, max_length=2000, description="What to search for")],
     limit: Annotated[int, Query(ge=1, le=CANDIDATES)] = 10,
 ) -> list[Result]:
     """The chunks that best match q, best first: vector and keyword search, fused with RRF."""

@@ -8,11 +8,17 @@ import { apiPost } from "@/lib/api";
 
 // Onboarding form (ticket #4): save the profile, then open the digest.
 export async function saveProfile(formData) {
-  await apiPost("/profile", {
-    interests: formData.get("interests"),
-    weekly_email: formData.get("weekly_email") === "on", // a checked box sends "on"
-    timezone: formData.get("timezone") || "UTC",
-  });
+  try {
+    await apiPost("/profile", {
+      interests: (formData.get("interests") || "").trim(),
+      weekly_email: formData.get("weekly_email") === "on", // a checked box sends "on"
+      timezone: formData.get("timezone") || "UTC",
+    });
+  } catch {
+    // The API refused the description (e.g. only spaces) or isn't answering:
+    // back to the form, which then shows a message.
+    redirect("/?error=not-saved");
+  }
   redirect("/digest");
 }
 

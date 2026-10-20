@@ -56,5 +56,8 @@ def test_a_query_is_embedded_with_the_query_instruction(monkeypatch):
 
 def test_a_query_needs_the_embed_service(monkeypatch):
     monkeypatch.setattr(search, "EMBED_URL", "")
-    with pytest.raises(RuntimeError, match="EMBED_URL"):
+    with pytest.raises(search.Unavailable, match="EMBED_URL"):
         search.embed_query("x")
+    # The route says what is missing, with a 503 rather than a bare 500.
+    response = client.get("/search", params={"q": "x"})
+    assert response.status_code == 503 and "EMBED_URL" in response.json()["detail"]

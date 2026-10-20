@@ -1,13 +1,13 @@
 """Data shapes the API sends to the frontend.
 
 These describe what the screens show (digest cards, the detail page), not the
-pipeline's records. Once the API reads real data, Item will be filled from
-rumi_common's Item (title, authors, abstract, ...) plus the ranking's results.
+pipeline's records. In live mode, search_client.py fills Item from the items table and
+the search's results.
 """
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Figure(BaseModel):
@@ -50,9 +50,13 @@ class User(BaseModel):
 class Profile(BaseModel):
     """What the user told us at onboarding. Stored only as this text and these choices."""
 
-    interests: str = Field(min_length=1)  # "What are you working on?", in their own words
+    model_config = ConfigDict(str_strip_whitespace=True)  # "   " is empty, so refused
+
+    # "What are you working on?", in their own words; it becomes a search query in live mode
+    interests: str = Field(min_length=1, max_length=2000)
     weekly_email: bool = True  # opt-in, checked by default
-    timezone: str = "UTC"  # read from the browser, e.g. "America/New_York"; for the email
+    # read from the browser, e.g. "America/New_York"; for the email
+    timezone: str = Field("UTC", max_length=64)
 
 
 class Digest(BaseModel):
@@ -66,5 +70,5 @@ class Digest(BaseModel):
 class Feedback(BaseModel):
     """A 👍 or 👎 on one paper."""
 
-    item_id: str
+    item_id: str = Field(max_length=100)
     vote: Literal["up", "down"]

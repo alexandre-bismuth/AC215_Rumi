@@ -9,7 +9,6 @@ table replaces these two dicts once accounts are real (MS3).
 
 import logging
 import os
-from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -81,7 +80,7 @@ def build_digest(user: User) -> Digest:
     # A paper already in "Must see" isn't repeated in "Relevant to you".
     found = search_client.search(profile.interests, DIGEST_SIZE * 2) if profile else []
     relevant = [item for item in found if item.id not in shown]
-    return Digest(date=date.today().isoformat(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
+    return Digest(date=search_client.day(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
 
 
 @router.get("/digest")
