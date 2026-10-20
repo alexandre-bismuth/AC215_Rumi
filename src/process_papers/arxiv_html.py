@@ -4,7 +4,8 @@ Converting the raw pages directly (20 cs.CL papers of 2026-10-09) showed three p
 - the page chrome (issue-report dialog, navbar, footer) ends up in the text;
 - each formula appears twice: its symbols spelled out one by one, then its LaTeX;
 - display equations are laid out as tables (119 of 269 "tables" were equations).
-clean_article() fixes all three. Docling also misses figures whose graphic is an SVG
+The whole day showed a fourth: each code listing comes with a download link holding the
+listing again in base64 (14 papers; 5% of the tokens we embedded). clean_article() fixes all four. Docling also misses figures whose graphic is an SVG
 (68 of 114), so figures() reads them from the HTML instead.
 """
 
@@ -25,6 +26,10 @@ def clean_article(html: bytes) -> Tag:
     article = soup.find("article", class_="ltx_document")
     if article is None:
         raise ValueError("no <article class='ltx_document'>: not an arXiv LaTeXML page")
+
+    # Code listings: drop the base64 download link; the listing's own lines stay.
+    for link in article.select(".ltx_listing_data"):
+        link.decompose()
 
     # Display equations: one paragraph "$$ <latex> $$ (number)" instead of a table.
     for table in article.select("table.ltx_equation, table.ltx_equationgroup"):

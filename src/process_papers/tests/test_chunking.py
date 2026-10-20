@@ -6,6 +6,7 @@ from pathlib import Path
 from arxiv_html import clean_article
 from chunking import MAX_TOKENS, chunk_document, clean_text, mentioned_figures
 from convert import convert_html, make_converter
+from docling_core.types.doc import DocItemLabel, DoclingDocument
 from rumi_common.schemas import Item
 
 PAGE = (Path(__file__).parent / "fixtures" / "page.html").read_bytes()
@@ -48,3 +49,16 @@ def test_chunk_document(word_tokenizer):
     # every figure it mentions or captions (not the unnumbered one).
     intro = next(c for c in chunks if c.section_path == ["1 Introduction"])
     assert intro.figure_ids == [f"arxiv:2610.00001#fig{n}" for n in (1, 2, 3)]
+
+
+def test_chunk_document_drops_repeats_and_near_empty_chunks(word_tokenizer):
+    doc = DoclingDocument(name="t")
+    for heading, text in [
+        ("2 Results", "Table header | accuracy | recall | precision | of every model we ran"),
+        ("3 More results", "Table header | accuracy | recall | precision | of every model we ran"),
+        ("4 Notes", "Di et al. (2019) ."),  # a split-off citation tail
+    ]:
+        doc.add_heading(heading)
+        doc.add_text(label=DocItemLabel.PARAGRAPH, text=text)
+    chunks = chunk_document(doc, ITEM, word_tokenizer, set(), "process_papers-test")
+    assert [(c.ord, c.section_path) for c in chunks] == [(0, ["2 Results"])]
