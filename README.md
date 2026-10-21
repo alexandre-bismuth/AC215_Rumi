@@ -263,7 +263,7 @@ It returns the same chunks as JSON (paper id, title, url, authors, date, section
 | 2. When it looks relevant | Its `SKILL.md` | Its outline: every heading, numbered, with its size | `open_paper(paper_id)` |
 | 3. When needed | The files bundled with it | One section's text, subsections included, each chunk marked with its id | `read_section(paper_id, section)` |
 
-The model calls these tools in a loop until it calls `submit_results` with the relevant papers, best first, each with a reason and the chunks it relied on, possibly none.
+The model calls these tools in a loop until it calls `submit_results` with the relevant papers, best first, each with a reason and the chunks it relied on, possibly none. The API keeps a cited chunk only if the model was shown it during the request.
 
 **Caps** bound one request's cost: 12 turns, 16 papers opened, 32 sections read, 32,000 characters per section.
 
@@ -428,7 +428,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
 </details>
 
 - `code_version` is the git commit the image was built from.
-- Each file is identified by its checksum.
+- Each file is identified by its checksum. A step's input checksums are the output checksums of the run that wrote those files, so the manifests chain back to the raw downloads.
 - What each container reads, and the versions it records in `params`:
 
   | Container | Reads | `params` |

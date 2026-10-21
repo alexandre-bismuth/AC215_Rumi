@@ -1,6 +1,6 @@
 # App wireframes (MS2)
 
-Five screens of the Rumi web app, refined from the MS1 mock-up. MS2 covers arXiv papers only. Parts marked "coming soon" or placeholder are built in later milestones.
+Five screens of the Rumi web app. MS2 covers arXiv papers only; parts marked "coming soon" or placeholder come in later milestones.
 
 ## User flow
 
@@ -25,34 +25,34 @@ flowchart LR
 ## Screens
 
 ### 0. Sign-in
-Google, Microsoft, GitHub, or email and password. There is no separate sign-up form: signing in for the first time creates the account.
+Google, Microsoft, GitHub, or email and password. Signing in the first time creates the account.
 
 ![Sign-in](00-signin.png)
 
 ### 1. Onboarding
-Users describe their research in a few sentences. The email address comes from their account, and the time zone is read from the browser, so the form asks only for the description and the weekly-email choice.
+Users describe their research in a few sentences and choose whether to get the weekly email.
 
 ![Onboarding](01-onboarding.png)
 
 ### 2. Daily digest
 Two sections, with no paper in both:
-- **Must see:** the day's headlines in the user's field, the same for everyone in that field. It needs engagement data from social sources, so it is filled from MS4.
-- **Relevant to you:** papers ranked against the user's description, each with a line on why it was picked. MS2 shows a fixed top 5. Later the length varies with how many papers are a good match.
+- **Must see:** the day's headlines in the user's field, the same for everyone in it. It needs engagement data from social sources, so it is filled from MS4.
+- **Relevant to you:** papers ranked against the user's description, each with a line on why it was picked (a fixed top 5 in MS2).
 
-Every card has 👍/👎, which we log as feedback for training the ranking model.
+Every card has 👍/👎, logged as feedback to train the ranking model.
 
 ![Daily digest](02-digest.png)
 
 ### 3. Item detail
-Leads with a short description of the work: what it is, the key result, and why it matters. "How this relates to your work" comes next. The arXiv abstract is one click away, and one to three figures are taken from the paper. Discussion from Hacker News, Bluesky and OpenReview comes in a later milestone.
+What the work is, its key result and why it matters, then "How this relates to your work", the abstract and up to three figures. Discussion from Hacker News, Bluesky and OpenReview comes later.
 
 ![Item detail](03-item-detail.png)
 
 ### 4. Weekly email
-Sent on Monday at 8:30 in the user's time zone, with the best papers of the past week from both sections, each linking back to the app. In MS2 the app shows a preview; sending comes later.
+The week's best papers, each linking back to the app, sent on Monday at 8:30 in the user's time zone. MS2 shows a preview; sending comes later.
 
 ![Weekly email](04-weekly-email.png)
 
 ## Notes
-- The example papers are real arXiv papers. The "why this is for you" lines, the descriptions and the figures are placeholders until the ranking and summarizing steps produce them.
+- The example papers are real; the "why this is for you" lines, descriptions and figures are placeholders.
 - Designed with Google Stitch, then edited by hand.
