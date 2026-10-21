@@ -2,7 +2,7 @@
 
 Rumi keeps academics up to date with new research. Every day it picks the papers that matter in your field and the ones that fit your own work, explains why, and once a week emails the best of them.
 
-AC215 (MLOps), Harvard, Fall 2026: Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
+Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
 ## Milestone 2
 
@@ -34,13 +34,14 @@ flowchart LR
     api --> frontend[frontend<br/>Next.js :3000]
 ```
 
-- **Pipeline:** each step runs in its own container, once per day of papers. Steps pass data only through files in `data/`, so each can be run, tested and replaced on its own.
-- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. The API's `/search` embeds the query the same way, then combines semantic and keyword search in one query ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead, like an agent loading skills ([In-context retrieval](#in-context-retrieval-like-skills)).
-- **App:** the API ranks the day's papers against what the user wrote about their research; the frontend shows them as a daily digest. By default (`SEARCH_MODE=mock`) the app shows example papers, so it runs without the database or keys; with `SEARCH_MODE=live` the digest's "Relevant to you" comes from `/search` over the indexed day. In Milestone 2 the summaries and reasons are placeholders (the start of the abstract, the passage that matched) until an LLM writes them, and "Must see" is example papers until Milestone 4.
+- **Pipeline:** each step runs in its own container, once per day of papers, and passes data to the next only through files in `data/`.
+- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. `/search` combines semantic and keyword search ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead ([In-context retrieval](#in-context-retrieval-like-skills)).
+- **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. By default (`SEARCH_MODE=mock`) it shows example papers, so it runs without the database or keys; with `SEARCH_MODE=live`, "Relevant to you" comes from `/search` over the indexed day.
+- **Placeholders in Milestone 2:** summaries and reasons (the start of the abstract, the passage that matched) until an LLM writes them, and "Must see" (example papers) until Milestone 4.
 
 ## Pipeline
 
-`make run` starts the containers below. Each step runs once and exits, and the next step starts only if it succeeded. Steps share data only through files in `data/` (mounted at `/data` in every container), and each one processes the day of papers set by `RUMI_DAY` in `.env`.
+`make run` runs the steps below in order for the day set by `RUMI_DAY` in `.env`; each starts only if the one before succeeded.
 
 | Order | Container | What it does | Reads | Writes |
 |---|---|---|---|---|
@@ -49,18 +50,15 @@ flowchart LR
 | 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` |
 | 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers and chunks into `db` | The items (step 1) and chunks (step 2) | Tables `items` and `chunks` in `db` |
 
-Each step also writes a manifest of what it read and wrote (see [Data and versions](#data-and-versions)). Each container's README, linked above, details its inputs and outputs, settings, design choices and known limits.
+Each container's README, linked above, gives its settings, design choices and known limits.
 
-**Time.** A first timing test on an Apple M4 Pro laptop (Docker with 14 CPUs and 8 GB of memory) with the 2 newest papers of 2026-10-09 (`RUMI_MAX_PAPERS=2`). The `index` row was measured later, once the GPU service was ready, from an Apple M1 laptop:
-
-| Stage | Time | Result |
+| Step | 2 papers (`RUMI_MAX_PAPERS=2`) | Time for a whole cs.CL day (112 papers) |
 |---|---|---|
-| Building the images (first run only) | 7 min | Images for the three steps, plus Postgres's |
-| `ingest_papers` | 1 min, mostly waiting for arXiv's API | 2 papers, both as HTML |
-| `process_papers` | 6 s | 267 chunks, 7 figures |
-| `index` | 7 s, plus ~45 s to wake the GPU service if it has scaled to zero | 2 papers and 267 embedded chunks in Postgres |
+| `ingest_papers` | 1 min, mostly waiting for arXiv's API: 2 papers, both as HTML | 2 min 36 s |
+| `process_papers` | 6 s: 267 chunks, 7 figures | 5 min 22 s: 9,749 chunks (4.2 min of it on the 7 papers that only have a PDF) |
+| `index` | 7 s (from an Apple M1 laptop) | 3 min 33 s, of which 190 s embedding 2.67M tokens |
 
-A whole day (112 papers) took 17 minutes on the same laptop on 2026-10-19: 2 min 36 s to download, 6 min to process (4.6 minutes of it on the 7 papers that only have a PDF), and 8 min 40 s for `index`, which spent 47 s waking the GPU service, 7 min 38 s embedding the 2.8M tokens of 10,197 chunks, and 14 s loading Postgres. After a review on 2026-10-20 we dropped junk chunks (code listings copied in base64, exact repeats, near-empty pieces) and re-ran `process_papers` (5 min 22 s) and `index` (3 min 33 s, of which 190 s embedding 2.67M tokens at 14,069 tokens/s): the day now has **9,749 chunks**, and every example below uses them. The logs and manifests of both runs, and screenshots of the first, are in [`docs/pipeline-run/`](docs/pipeline-run/). Times vary between runs: the download took 8 minutes in an earlier run, and the GPU service embedded the same chunks in 3.5 minutes on 2026-10-18. On a smaller laptop (Apple M1, Docker with 8 CPUs and 3.8 GB of memory), processing took 15 minutes, 11 of them on the 7 PDF-only papers.
+`index` takes ~45 s more when the GPU service has scaled to zero. Logs, manifests and screenshots: [`docs/pipeline-run/`](docs/pipeline-run/). The screenshots are from the first whole-day run (2026-10-19, 10,197 chunks); we then dropped junk chunks and re-ran, and the examples below use that rerun.
 
 ## Repository layout
 
@@ -86,7 +84,7 @@ data/                  pipeline data (created on the first run, never committed)
 
 ## Setup
 
-You need Docker Desktop (with Compose v2), git and make, and about 10 GB of free disk space for the images and Docker's build cache. We run it with 8 GB of memory for Docker. [uv](https://docs.astral.sh/uv/) is only needed to run tests or code outside Docker.
+You need Docker Desktop (with Compose v2), git and make, and about 10 GB of free disk space for the images and Docker's build cache.
 
 ```bash
 git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
@@ -96,11 +94,14 @@ openssl rand -hex 16 > ../secrets/postgres_password   # the local database's pas
 cp .env.example .env                                   # then set ARXIV_CONTACT_EMAIL
 ```
 
-The database reads `postgres_password` only when it is first created, so run the `openssl` line once. To change the password later, delete the database with `docker compose down -v`, then run again.
+**Cloud keys.** Two Google service-account keys (ask the team for them) go in `../secrets/`, outside the repo, which `db`, `index` and `api` mount read-only at `/secrets`. Each account can do one thing only:
 
-`index` embeds the chunks on our GPU service, which accepts only authorized Google accounts. In Docker, it uses the key of a service account allowed only to call that service: put it at `../secrets/embed-invoker.json` (ask the team for it). Run outside Docker, it uses your own Google login instead, after `gcloud auth application-default login` once. Without either, add `EMBED_URL=` to `.env` to embed on this machine's CPU: the same model, but about 2 hours for a whole day on a laptop. The API embeds search queries on the same GPU service, so without the key `/search` and the live digest answer 503: keep `SEARCH_MODE=mock`.
+| Key | Allows | Used by | Without it |
+|---|---|---|---|
+| `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | Add `EMBED_URL=` to `.env`: `index` embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` and the live digest answer 503, so keep `SEARCH_MODE=mock` |
+| `llm-service-account.json` | Using Vertex AI (Gemini) | The API's `/context-search` | `/context-search` answers 503; everything else works |
 
-`/context-search` calls Gemini on Vertex AI with a second service account, allowed only to use Vertex AI: put its key at `../secrets/llm-service-account.json` (ask the team for it). Without it, everything else works and `/context-search` answers 503. The model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`, copied from `.env.example`).
+Run outside Docker, `index` uses your own Google login instead, after `gcloud auth application-default login` once. The Gemini model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`).
 
 ## Run
 
@@ -108,13 +109,11 @@ The database reads `postgres_password` only when it is first created, so run the
 make run
 ```
 
-This builds the images (7 minutes the first time, then only what changed), starts `db`, and runs the three steps in order. Each container's log lines start with its name. A step ends with `wrote /data/manifests/<step>/<run_id>.json`, then `<step>-1 exited with code 0`. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C.
+This builds the images, starts `db`, and runs the three steps in order. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C.
 
-**Open the app** at http://localhost:3000: its footer says "API connected" when the web app reaches the API. It shows example papers unless `.env` has `SEARCH_MODE=live`, which ranks the indexed day against your description (it needs a day indexed and the embed key). The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `make app` (it records the git commit, like `make run`).
+Use `make run` rather than `docker compose up`: it also records the git commit the images were built from.
 
-For a quick test, set `RUMI_MAX_PAPERS=2` in `.env` first (times in [Pipeline](#pipeline)).
-
-Use `make run` rather than `docker compose up`: it also records the git commit the images were built from (otherwise manifests say `"unknown"`). Commit before a run you want to keep: uncommitted changes are recorded as `<commit>-dirty`.
+**Open the app** at http://localhost:3000: It shows example papers unless `.env` has `SEARCH_MODE=live` (which needs a day indexed and the embed key). The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `make app`.
 
 **Check the results**, in a second terminal while `db` runs (or after `docker compose up -d db`):
 
@@ -147,13 +146,13 @@ While `db` runs, Postgres is reachable from this laptop at `localhost:5432` (use
 
 Once `index` has loaded a day, the API's `/search` finds the passages that best match a question. It embeds the question on the GPU service, runs two searches over the chunks in Postgres, and merges them:
 
-1. **Vector search:** the 50 chunks whose embeddings are closest to the question's (cosine distance). It finds passages that say the same thing in other words.
-2. **Keyword search:** the 50 best chunks among those that contain any of the question's words, after stemming (Postgres full-text search), ranked by how many of the words appear and how close together (`ts_rank_cd`, which weighs rare and common words the same). It finds exact names and terms that embeddings can miss.
-3. **Reciprocal rank fusion:** each chunk scores 1 / (60 + its rank) in each list it appears in, and the two scores add up, so chunks found by both searches come first.
+1. **Vector search:** the 50 chunks closest to the question by cosine distance. It finds passages that say the same thing in other words.
+2. **Keyword search:** the 50 best chunks containing any of the question's words, after stemming (Postgres full-text search), ranked by `ts_rank_cd` (how many of the words appear and how close together; rare and common words weigh the same). It finds exact names and terms that embeddings can miss.
+3. **Reciprocal rank fusion:** each chunk scores 1 / (60 + its rank) in each list, and the scores add up, so chunks found by both searches come first.
 
-How it works and why: [`src/api/README.md`](src/api/README.md#how-search-works-searchpy-retrieval).
+Details: [`src/api/README.md`](src/api/README.md#how-search-works-searchpy-retrieval).
 
-**Example.** A question about one of the 112 papers of 2026-10-09 worded differently from the paper it should find (*Vision Transformers Learn Word Meaning from Images Alone*), run in the API's container with `db` up and the day indexed:
+**Example:** a question worded differently from the paper it should find (*Vision Transformers Learn Word Meaning from Images Alone*), with `db` running and the day indexed:
 
 ```bash
 docker compose run --rm --no-deps api python search.py "models that figure out what words mean just by looking at pictures"
@@ -175,8 +174,8 @@ Retrieved context (the first 10 chunks, best first):
 | 10 | 0.0156 | keyword | Neurograf v1: An End-to-End Romanian-First Language Model Family | 5. Base-Model Capability and Knowledge Scaling |
 
 - The right paper fills the first five places (rank 1 is its abstract: "Can a vision model learn what words mean from pixels alone?").
-- The unrelated papers at 6, 8 and 10 were found by keyword search alone, on common words such as "models". Run on its own, keyword search ranks two of them above the right paper. Fusion keeps them below every chunk both searches agree on.
-- The log line gives the time of each part: 0.33 s to embed the question on the GPU service, which was awake (~45 s more after it has scaled to zero), and 0.08 s for the search. It records the question's length, not its text, since questions can hold a user's own words. uvicorn's access log still shows the URL of each `GET /search`, question included; `/search` will take the question in the request body before the API is deployed (Milestone 3), as `/context-search` already does.
+- The unrelated papers at 6, 8 and 10 were found by keyword search alone, on common words such as "models". On its own, keyword search ranks two of them above the right paper; fusion keeps them below every chunk both searches agree on.
+- The log line below shows 0.33 s to embed the question (the GPU service was awake) and 0.08 s to search. It records the question's length, not its text, since questions can hold a user's own words. (uvicorn's access log still shows each `GET /search` URL, question included; `/search` will take the question in the request body in Milestone 3, as `/context-search` already does.)
 
 <details>
 <summary>Full output, with the log line</summary>
@@ -264,30 +263,19 @@ It returns the same chunks as JSON (paper id, title, url, authors, date, section
 | 2. When it looks relevant | Its `SKILL.md` | Its outline: every heading, numbered, with its size | `open_paper(paper_id)` |
 | 3. When needed | The files bundled with it | One section's text, subsections included, each chunk marked with its id | `read_section(paper_id, section)` |
 
-The model calls these tools in a loop (Gemini function calling, like the course's agent example) until it calls `submit_results`: the relevant papers, best first, each with a reason and the ids of the chunks it relied on, or an empty list if none is relevant. The API then checks the answer: unknown paper ids are dropped, and a cited chunk is kept only if the model was shown it during this request. The block with each paper's title and authors is never shown.
+The model calls these tools in a loop until it calls `submit_results` with the relevant papers, best first, each with a reason and the chunks it relied on, possibly none. The API keeps a cited chunk only if the model was shown it during the request.
 
-**Caps** bound one request's cost: 12 turns (calls to the model), 16 papers opened, 32 sections read, and 32,000 characters per section read (~8k tokens of prose, ~13.6k of tables). They sit above what the model uses on its own: allowed 20 turns, 40 papers and 80 sections, 12 test requests (narrow, broad and off-topic) all finished by themselves, using at most 8 turns, 8 papers and 8 sections, and no section read reached 4k tokens. A call past its cap is refused with a message, and the model goes on with what it has. On the last turn, or once 32 sections are read, it may only submit. When a section is cut at 32,000 characters, the model is told which subsections hold the rest, if any.
+**Caps** bound one request's cost: 12 turns, 16 papers opened, 32 sections read, 32,000 characters per section.
 
-How it works in the code: [`src/api/README.md`](src/api/README.md#how-context-search-works-context_searchpy).
+Details: [`src/api/README.md`](src/api/README.md#how-context-search-works-context_searchpy).
 
-**Example.** A research description with several relevant papers among the 112 of 2026-10-09, run in the API's container with `db` up, the day indexed and the Gemini key in place ([Setup](#setup)):
+**Example:** a research description with several relevant papers that day, with `db` running, the day indexed and the Gemini key in place ([Setup](#setup)):
 
 ```bash
 docker compose run --rm --no-deps api python context_search.py "I work on making LLM inference cheaper for long contexts: KV-cache memory, prefix caching, and sparse or linear attention."
 ```
 
-What the model did:
-
-| Turn | Level | What it did |
-|---|---|---|
-| 1 | 2 | Opened 5 papers whose abstracts are about KV caches, prefix caching or linear attention |
-| 2 | 2, 3 | Opened 2 less certain ones (a sequence model, speculative decoding), and read the introductions of 2 of the 5 |
-| 3 | 3 | Read the abstracts of 2 more of the 5 |
-| 4 | 2 | Opened 2 more candidates (mixed precision for prefill, token compression for 3D models) |
-| 5–7 | 3 | Read 6 more sections of the 5 papers: abstract, introduction, background, related work |
-| 8 | | Submitted the 5 papers, each with a reason and the passages behind it |
-
-It read about 9,200 tokens of paper text, out of ~2.2M for the whole day, and left the 4 less certain papers out after their outlines.
+In 8 turns, the model opened the outlines of 9 papers (level 2). It read 10 sections of the 5 (level 3: abstracts, introductions, background, related work), about 9,200 tokens of the day's ~2.2M, then submitted them:
 
 | Rank | Paper | The model's reason (shortened) | Passages cited |
 |---|---|---|---|
@@ -297,7 +285,7 @@ It read about 9,200 tokens of paper text, out of ~2.2M for the whole day, and le
 | 4 | Taking Tokenization off the Host for Agentic LLM Serving | With prefix caching, tokenization becomes the time-to-first-token bottleneck; a GPU tokenizer speeds it up | 4, Abstract and 1 Introduction |
 | 5 | S³R: Fast and Faithful RL Rollouts via Self-Sparse Speculative Decoding | Sparse-attention drafting with exact verification, cutting KV-cache traffic in long-context generation | 3, Abstract and 2 Related Work |
 
-The log line gives the request's length (not its text), the turns and tools used, the tokens and the time: 8 turns, 365,364 input tokens (292,263 of them from Gemini's cache), 1,384 output tokens, 22.1 s.
+The request's length, the turns and tools used, the tokens and the time is logged: 365,364 input tokens (292,263 from Gemini's cache), 1,384 output tokens, 22.1 s.
 
 <details>
 <summary>Full output, with the log line</summary>
@@ -365,24 +353,22 @@ results (gemini-3.8-flash):
 
 </details>
 
-**Compared with `/search`**, on the same day, for 5 illustrative requests that we chose and judged ourselves (no relevance labels yet). For `/search`, each paper's best chunk among its top 50, as the app's digest uses it:
+**Compared with `/search`**, on 5 illustrative requests that we chose and judged ourselves (no relevance labels yet). For `/search`, papers are ranked by their best chunk among the top 50, as the app's digest does:
 
 | Request | `/search` | `/context-search` | Turns, time, cost |
 |---|---|---|---|
-| "models that figure out what words mean just by looking at pictures" (the [Retrieval example](#retrieval-example)) | The right paper first, then 4 unrelated ones found by keyword search alone | Only the right paper, after reading its introduction | 3, 6 s, $0.04 |
-| A research description: what visual training alone teaches a model about words | The right paper first, then 4 weak matches | Only the right paper, after reading its introduction (in an earlier run: after also opening 3 other candidates) | 3, 6 s, $0.04 |
-| Long-context inference (above) | These 5 papers in another order | The same 5 papers, as in the 5 runs before this one (the order of the first two varies) | 8, 22 s, $0.08 |
-| "I study protein structure prediction with diffusion models for drug discovery." | A diffusion paper with a protein experiment first, then 4 with no protein work | Only that paper, after going straight from its outline to "4.4 Protein sequence and structure" | 3, 6 s, $0.04 |
-| "I study coral reef ecology and how ocean acidification affects reef fish." (no such paper that day) | 5 papers anyway: both searches always return their closest chunks | None, here and in the 5 runs before | 1, 15 s, $0.04 |
+| "models that figure out what words mean just by looking at pictures" (the [Retrieval example](#retrieval-example)) | Right paper first, then 4 unrelated (keyword matches) | Only the right paper, after reading its introduction | 3, 6 s, $0.04 |
+| A research description: what visual training alone teaches a model about words | Right paper first, then 4 weak matches | Only the right paper, after reading its introduction | 3, 6 s, $0.04 |
+| Long-context inference (above) | The same 5, in another order | The same 5, as in 5 earlier runs | 8, 22 s, $0.08 |
+| "I study protein structure prediction with diffusion models for drug discovery." | A diffusion paper with a protein experiment first, then 4 without protein work | Only that paper, after reading its "4.4 Protein sequence and structure" | 3, 6 s, $0.04 |
+| "I study coral reef ecology and how ocean acidification affects reef fish." (no such paper that day) | 5 papers anyway (it always returns the closest) | None, as in 5 earlier runs | 1, 15 s, $0.04 |
 
 - **On these requests, the two agree on what is relevant:** the same first paper on the 4 requests that have one, the same five on the broad request.
 - **The LLM adds judgment:** it returns only what is relevant, possibly nothing, and gives a reason with the passages behind it.
 - **It costs time and money:** 6–22 s and $0.04–0.08 per request here (3–63 s and $0.02–0.11 over all 32 test requests), against ~0.4 s and no LLM call for `/search` (plus ~45 s when the GPU service has scaled to zero).
 - **Which ranks better** is measured in Milestone 3, on held-out users with relevance labels, along with cost and latency.
 
-**Cost and speed.** Each turn resends the whole conversation, starting with the 35k tokens of titles and abstracts, so input tokens dominate: 35k–365k per request above. Gemini reuses a repeated prompt from its cache when it can (0–80% of input tokens above), and cached tokens cost a tenth. At Gemini 3.8 Flash's prices until Dec 31, 2026 ($0.75 per million input tokens, $0.075 cached, $3.75 output, thinking included), the requests above cost $0.04–0.08; with no cache they would have cost $0.04–0.28. A request that used every cap could send up to ~3.1M input tokens if the sections it reads are prose, or ~4.8M if they are tables, which take more tokens per character (an estimate: 31 sections read on the second turn, then every turn resending them), about $2.30–3.60 with no cache; the largest of our 32 test requests sent 365k. Prices double on Jan 1, 2027.
-
-**Switching model** is a change in `.env`: `LLM_MODEL=gemini-3.5-flash-lite`, for instance, costs 60% less per input token. The model must be served in `LLM_LOCATION`: Gemini 3.8 Flash is served in `us` but not in us-east4, where our GPU service runs. With `LLM_THINKING=low`, one turn took 3–15 s in our runs (the model thinks more on some turns than others); at Gemini's default level, one turn on a smaller prompt (13k tokens) took 15–31 s.
+**Cost.** Each turn resends the whole conversation, starting with the 35k tokens of titles and abstracts, so input tokens dominate. The requests above sent 35k–365k input tokens and cost $0.04–0.08 at Gemini 3.8 Flash's prices ($0.75 per million input tokens, a tenth of that when cached, $3.75 output). A request hitting all ceilings consumes $2.30–3.60.
 
 **Through the API**, while the app is running:
 
@@ -391,16 +377,13 @@ curl -X POST http://localhost:9000/context-search -H 'Content-Type: application/
   -d '{"q": "I work on making LLM inference cheaper for long contexts", "limit": 5}'
 ```
 
-It returns the papers (id, title, url, authors, date, reason, cited passages), the trace of tool calls, the token counts and the time. The request goes in the body, not the URL, because URLs are written to access logs: uvicorn's here, and Cloud Run's once the API is deployed (we checked that Cloud Run logs the full URL, query included). A request can hold a user's own words.
+The API returns the papers with their reasons and cited passages, the trace of tool calls, the token counts and the time.
 
-**Limits:**
-- 8 headings of 2026-10-09, mostly appendices of result tables, hold more than 32,000 characters with no subheading below them. Only their first 32,000 characters can be read: 276 of the day's 9,749 chunks can't be reached.
-- The model sees only the latest indexed day.
-- Each request needs Google's servers: of 32 test requests, one failed with a network error while fetching the access token, and worked when run again (the API now answers 503 for such errors).
+**Limits:** the model sees only the latest indexed day, and 276 of the day's 9,749 chunks can't be read (they sit past the 32,000-character cap in 8 long sections with no subheadings, mostly appendix tables).
 
 ## Data and versions
 
-All pipeline data lives in `data/` (mounted at `/data` in every container). Each run processes every cs.CL paper submitted on `RUMI_DAY` (112 on 2026-10-09); `RUMI_MAX_PAPERS` caps it for quick tests. Dates are the papers' submission day, so re-running a day rewrites the same files.
+All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every cs.CL paper submitted on `RUMI_DAY` (112 on 2026-10-09), so re-running a day rewrites the same files.
 
 | Layer | Path | Contents |
 |---|---|---|
@@ -409,9 +392,12 @@ All pipeline data lives in `data/` (mounted at `/data` in every container). Each
 | derived | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` | Chunks to embed; figures (caption, and the image's arXiv address or a file path) |
 | manifests | `manifests/<step>/<run_id>.json` | One per step run |
 
-The database tables (`items`, `chunks`) live in the Docker volume `pgdata`, not in `data/`.
+The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
 
-**Which data version each container used** is recorded in a manifest that every successful step run writes, and never overwrites. This one is from the 2-paper run in [Pipeline](#pipeline) (checksums shortened):
+**Which data version each container used** is recorded in a manifest that every successful step run writes, and never overwrites.
+
+<details>
+<summary>Example: the manifest of <code>process_papers</code> in the 2-paper run (checksums shortened)</summary>
 
 ```json
 {
@@ -439,8 +425,10 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`, not 
 }
 ```
 
-- `code_version` is the git commit the image was built from (`-dirty` if there were uncommitted changes).
-- Each file is identified by its checksum. A folder, such as a day of raw downloads, gets one checksum covering all its files. A step's input checksums are the output checksums of the run that wrote those files, so the manifests chain back to the raw downloads.
+</details>
+
+- `code_version` is the git commit the image was built from.
+- Each file is identified by its checksum. A step's input checksums are the output checksums of the run that wrote those files, so the manifests chain back to the raw downloads.
 - What each container reads, and the versions it records in `params`:
 
   | Container | Reads | `params` |
@@ -456,7 +444,6 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`, not 
   docker compose exec db psql -U rumi -c "SELECT DISTINCT run_id FROM chunks"   # the run that loaded the rows
   ```
 
-- Because of that `run_id`, a re-run writes new checksums even when the content is the same.
 - The three manifests of a whole-day run, and how their checksums link the steps: [`docs/pipeline-run/`](docs/pipeline-run/#which-data-each-step-used).
 - Fixed training and evaluation datasets (Milestone 3) will be versioned with DVC.
 
@@ -470,24 +457,8 @@ cp -R templates/python-service src/<name>
 cd src/<name> && uv lock
 ```
 
-Then add it to `docker-compose.yml` and to the table in [Pipeline](#pipeline), and add a `make test` line for it:
+Then add it to `docker-compose.yml` (copy the `index` block), to the table in [Pipeline](#pipeline), and to `make test`.
 
-```yaml
-  <name>:
-    build:
-      context: ./src                                 # so the image can include common/
-      dockerfile: <name>/Dockerfile
-      args: { GIT_COMMIT: "${GIT_COMMIT:-unknown}" } # the code version in its manifests
-    env_file: .env
-    volumes: ["./data:/data", "../secrets:/secrets:ro"]
-    depends_on:                                      # start after the step before it succeeds
-      <previous_step>: { condition: service_completed_successfully }
-```
-
-**Rules every service follows:**
-- Python 3.12 with uv, one container per step, running as a non-root user.
-- Services import only `rumi_common` and their own code, never another service.
-- Data paths come from `rumi_common.paths`, and every step run writes a manifest.
-- Secrets are never committed: they live in `../secrets/`, mounted read-only at `/secrets`.
+**Every service** uses Python 3.12 with uv, runs as a non-root user, imports only `rumi_common` and its own code, takes its data paths from `rumi_common.paths`, writes a manifest per run, and reads secrets only from `/secrets`.
 
 **Checks:** `make test` runs the tests (add a line for each new service) and `make lint` checks style with ruff. CI runs both on every pull request.
