@@ -20,9 +20,9 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 ## Deploy to Cloud Run
 
-**Automatic:** every push to `main` that changes `src/embed/` builds, pushes and deploys the image ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml); also runnable by hand from the Actions tab). GitHub signs in to GCP through Workload Identity Federation as `github-deploy`, with no key file.
+**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
 
-**By hand**, which needs the roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`. From the repo root:
+**By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 
 ```bash
 gcloud auth configure-docker us-east4-docker.pkg.dev   # once: lets Docker push to the registry
@@ -47,9 +47,9 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 
 | Setting | Why |
 |---|---|
-| 1 L4 per instance, no zonal redundancy | Quota: 3 L4s in us-east4 (raised from 1 on 2026-11-02); cheaper per GPU-second |
+| 1 L4 per instance, no zonal redundancy | Quota of 3 L4s in us-east4; cheaper per GPU-second |
 | 4 vCPU, 16 GiB | The minimum Cloud Run allows with an L4 |
-| `--max-instances 3` | Up to 3 GPUs: live queries no longer wait behind the day's batches. `index` still sends one batch at a time, so the day only gets faster once it sends them in parallel. Billed per instance only while it runs |
+| `--max-instances 3` | Live queries don't wait behind the day's batches. `index` sends one batch at a time, so a day isn't faster yet |
 | `--min-instances 0` | Scales to zero when idle: billed only while it runs. Set 1 only for a live demo (billed the whole time) |
 | `--no-cpu-throttling` | Required with a GPU (instance-based billing) |
 | `--no-allow-unauthenticated` | Private: only accounts with the invoker role can call it |

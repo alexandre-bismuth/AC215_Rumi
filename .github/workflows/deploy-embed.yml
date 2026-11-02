@@ -19,7 +19,7 @@ jobs:
       IMG: us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
     steps:
       - uses: actions/checkout@v7
-      # Workload Identity Federation: GCP only trusts this repository's main branch (ADR 0023, internal docs).
+      # Workload Identity Federation: GCP only trusts this repository's main branch.
       - uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
