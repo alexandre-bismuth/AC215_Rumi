@@ -9,6 +9,7 @@ Everything is created in its own schema, dropped at the end.
 """
 
 import os
+from datetime import date
 
 import psycopg
 import pytest
@@ -26,6 +27,7 @@ CREATE SCHEMA search_test;
 SET search_path = search_test, public;
 CREATE TABLE items (
     item_id      text PRIMARY KEY,
+    day          date NOT NULL,
     title        text NOT NULL,
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
@@ -47,11 +49,14 @@ CREATE TABLE chunks (
 # - c0002 is second closest but has neither word: vector only, rank 2;
 # - c0003 is far from the query but has one of the words: keyword only, rank 2;
 # - c0004 is far and has neither: in no list.
+# All four are from paper arxiv:1, of the latest day. Paper arxiv:0, of the day before, has a chunk
+# that matches the query perfectly, but a search covers one day only.
 CHUNKS = [
     ("arxiv:1#c0001", [1, 0, 0], "Accent classification with DistilHuBERT"),
     ("arxiv:1#c0002", [0.9, 0.1, 0], "Speaker diarization benchmarks"),
     ("arxiv:1#c0003", [0, 1, 0], "A classification benchmark for code"),
     ("arxiv:1#c0004", [0, 0, 1], "Robots that fold laundry"),
+    ("arxiv:0#c0001", [1, 0, 0], "Accent classification"),
 ]
 QUERY = [1.0, 0.0, 0.0]
 
@@ -68,14 +73,15 @@ def connect() -> psycopg.Connection:
 def database(monkeypatch):
     with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
         conn.execute(SCHEMA)
-        conn.execute(
-            "INSERT INTO items VALUES ('arxiv:1', 'A paper', 'https://arxiv.org/abs/1', "
-            "'2026-10-09', '{\"authors\": [\"A. Author\"]}')"
-        )
+        for item_id, day in [("arxiv:1", "2026-10-09"), ("arxiv:0", "2026-10-08")]:
+            conn.execute(
+                "INSERT INTO items VALUES (%s, %s, 'A paper', %s, %s, '{\"authors\": [\"A. Author\"]}')",
+                (item_id, day, f"https://arxiv.org/abs/{item_id[6:]}", day),
+            )
         for chunk_id, vector, text in CHUNKS:
             conn.execute(
-                "INSERT INTO chunks VALUES (%s, 'arxiv:1', %s, %s, %s)",
-                (chunk_id, ["2 Method"], text, str(vector)),
+                "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
+                (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
             )
     monkeypatch.setattr(search, "embed_query", lambda text: QUERY)
     monkeypatch.setattr(search, "CANDIDATES", 2)
@@ -116,3 +122,11 @@ def test_limit_cuts_the_fused_list_and_results_carry_their_paper(database):
     )
     assert result.authors == ["A. Author"]
     assert result.section_path == ["2 Method"]
+
+
+def test_a_search_covers_one_day_the_latest_by_default(database):
+    latest = search.search("accent classification")
+    assert all(r.item_id == "arxiv:1" for r in latest)
+    [older] = search.search("accent classification", day=date(2026, 10, 8))
+    assert (older.chunk_id, older.found_by) == ("arxiv:0#c0001", ["keyword", "vector"])
+    assert search.search("accent classification", day=date(2026, 10, 7)) == []

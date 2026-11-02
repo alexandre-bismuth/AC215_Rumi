@@ -1,5 +1,7 @@
 """Tests for /search that need no database or GPU (run: uv run pytest)."""
 
+from datetime import date
+
 import httpx
 import pytest
 import search
@@ -24,11 +26,16 @@ RESULT = search.Result(
 
 def test_search_route_returns_the_results(monkeypatch):
     calls = []
-    monkeypatch.setattr(search, "search", lambda q, limit: calls.append((q, limit)) or [RESULT])
+    monkeypatch.setattr(search, "search", lambda *args: calls.append(args) or [RESULT])
     response = client.post("/search", json={"q": "accent classification", "limit": 3})
     assert response.status_code == 200
     assert response.json()[0]["chunk_id"] == "arxiv:2610.13440#c0005"
-    assert calls == [("accent classification", 3)]
+    client.post("/search", json={"q": "accent classification", "day": "2026-10-09"})
+    # No day: the latest indexed (search() decides); a day comes as a date.
+    assert calls == [
+        ("accent classification", 3, None),
+        ("accent classification", 10, date(2026, 10, 9)),
+    ]
 
 
 def test_search_route_rejects_an_empty_query_or_too_many_results():
