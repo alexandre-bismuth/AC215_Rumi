@@ -112,3 +112,11 @@ uv run python main.py                     # serve on port 9000
 uv run uvicorn main:app --reload --port 9000   # same, reloading on every save
 uv run pytest                             # run the tests (also part of make test)
 ```
+
+The tests of `/search`'s SQL (`tests/test_search_sql.py`) need a Postgres with pgvector, which CI starts; locally they are skipped unless `TEST_DATABASE_URL` points to one. A throwaway container works (the tests use their own schema and drop it):
+
+```bash
+docker run --rm -d --name rumi-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:5433:5432 pgvector/pgvector:0.8.5-pg17
+TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/postgres uv run pytest
+docker stop rumi-test-db
+```

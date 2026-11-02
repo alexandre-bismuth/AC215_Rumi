@@ -9,6 +9,16 @@ on:
 jobs:
   python:
     runs-on: ubuntu-24.04 # pinned: ubuntu-latest moves to Ubuntu 26 on 2026-10-19
+    # A throwaway Postgres with pgvector for the tests of /search's SQL (src/api).
+    services:
+      db:
+        image: pgvector/pgvector:0.8.5-pg17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0 # this action publishes exact tags only
