@@ -16,17 +16,16 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
 
 import google.auth
 import google.oauth2.credentials
 import httpx
 import psycopg
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from psycopg.rows import dict_row
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 log = logging.getLogger("search")
 
@@ -79,6 +78,14 @@ router = APIRouter()
 
 class Unavailable(Exception):
     """A service /search needs is not set up. main.py answers 503 with this message."""
+
+
+class SearchRequest(BaseModel):
+    """What to search for. Sent in the body, not the URL: URLs land in access logs (uvicorn's, and
+    Cloud Run's once deployed), and a query can hold a user's own words."""
+
+    q: str = Field(min_length=1, max_length=2000, description="What to search for")
+    limit: int = Field(10, ge=1, le=CANDIDATES, description="At most this many chunks")
 
 
 class Result(BaseModel):
@@ -163,13 +170,10 @@ def search(text: str, limit: int = 10) -> list[Result]:
     return results
 
 
-@router.get("/search")
-def search_route(
-    q: Annotated[str, Query(min_length=1, max_length=2000, description="What to search for")],
-    limit: Annotated[int, Query(ge=1, le=CANDIDATES)] = 10,
-) -> list[Result]:
+@router.post("/search")
+def search_route(request: SearchRequest) -> list[Result]:
     """The chunks that best match q, best first: vector and keyword search, fused with RRF."""
-    return search(q, limit)
+    return search(request.q, request.limit)
 
 
 if __name__ == "__main__":

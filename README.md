@@ -175,7 +175,7 @@ Retrieved context (the first 10 chunks, best first):
 
 - The right paper fills the first five places (rank 1 is its abstract: "Can a vision model learn what words mean from pixels alone?").
 - The unrelated papers at 6, 8 and 10 were found by keyword search alone, on common words such as "models". On its own, keyword search ranks two of them above the right paper; fusion keeps them below every chunk both searches agree on.
-- The log line below shows 0.33 s to embed the question (the GPU service was awake) and 0.08 s to search. It records the question's length, not its text, since questions can hold a user's own words. (uvicorn's access log still shows each `GET /search` URL, question included; `/search` will take the question in the request body in Milestone 3, as `/context-search` already does.)
+- The log line below shows 0.33 s to embed the question (the GPU service was awake) and 0.08 s to search. It records the question's length, not its text, since questions can hold a user's own words. The API takes the question in the request body, not the URL, because URLs are written to access logs.
 
 <details>
 <summary>Full output, with the log line</summary>
@@ -248,7 +248,8 @@ Siméoni et al., 2026
 **Through the API**, as the app calls it, while `make run` (or `docker compose up api`) is running:
 
 ```bash
-curl 'http://localhost:9000/search?q=models+that+figure+out+what+words+mean+just+by+looking+at+pictures&limit=3'
+curl http://localhost:9000/search -H 'Content-Type: application/json' \
+  -d '{"q": "models that figure out what words mean just by looking at pictures", "limit": 3}'
 ```
 
 It returns the same chunks as JSON (paper id, title, url, authors, date, section, text, score, which searches found it), and the `api` container logs the same line.
