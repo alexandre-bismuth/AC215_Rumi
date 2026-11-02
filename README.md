@@ -74,11 +74,13 @@ src/
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search)
   api/                 FastAPI backend: the app's routes, /search and /context-search
   frontend/            Next.js web app
+  pipeline/            Vertex AI training pipeline: prepare data → train → evaluate
 templates/
   python-service/      starting point for a new Python service
 docs/
   wireframes/          app screens
   pipeline-run/        logs, manifests and screenshots of a whole-day run
+  monitoring.md        what Cloud Logging records and how to read it
 data/                  pipeline data (created on the first run, never committed)
 ```
 
