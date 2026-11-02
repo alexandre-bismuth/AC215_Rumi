@@ -24,7 +24,7 @@ uv run python pipeline.py                                # only compile to pipel
 
 The run ID is the UTC time plus the git commit (`20261102-202500-f60a503`). Hyperparameters: `--epochs`, `--lr`, `--batch-size`. Follow a run in the console under **Vertex AI > Pipelines** (us-east4); logs in [docs/monitoring.md](../../docs/monitoring.md).
 
-**Tested 2026-11-02** with placeholders and `--no-gpu`: the three steps succeeded in 4 minutes and wrote the expected files. The L4 can wait for capacity: on 2026-11-02, `train` waited over 40 minutes for one in us-east4 (nothing is billed while it waits).
+**Tested 2026-11-02** with placeholders: all steps succeeded and wrote the expected files, `train` on an L4. The L4 can take a while: `train` waited ~45 minutes for one in us-east4 (not billed while waiting); with `--no-gpu` the run took 4 minutes.
 
 Steps run as the service account `rumi-pipeline`: Vertex AI User, log writer, read/write on the bucket, read on the Docker repository.
 
