@@ -20,7 +20,9 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 ## Deploy to Cloud Run
 
-Needs the roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`. From the repo root:
+**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
+
+**By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 
 ```bash
 gcloud auth configure-docker us-east4-docker.pkg.dev   # once: lets Docker push to the registry
@@ -31,7 +33,7 @@ docker buildx build --platform linux/amd64 -f src/embed/Dockerfile \
   --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA --provenance=false --push src
 gcloud run deploy embed --image $IMG:$SHA --region us-east4 \
   --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
-  --cpu 4 --memory 16Gi --max-instances 1 --min-instances 0 --no-cpu-throttling \
+  --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
   --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
   --set-env-vars EMBED_BATCH_SIZE=16
 ```
@@ -45,9 +47,9 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 
 | Setting | Why |
 |---|---|
-| 1 L4, no zonal redundancy | The project's only GPU quota; cheaper per GPU-second |
+| 1 L4 per instance, no zonal redundancy | Quota of 3 L4s in us-east4; cheaper per GPU-second |
 | 4 vCPU, 16 GiB | The minimum Cloud Run allows with an L4 |
-| `--max-instances 1` | One GPU in total, so batches and queries share it |
+| `--max-instances 3` | Live queries don't wait behind the day's batches. `index` sends one batch at a time, so a day isn't faster yet |
 | `--min-instances 0` | Scales to zero when idle: billed only while it runs. Set 1 only for a live demo (billed the whole time) |
 | `--no-cpu-throttling` | Required with a GPU (instance-based billing) |
 | `--no-allow-unauthenticated` | Private: only accounts with the invoker role can call it |

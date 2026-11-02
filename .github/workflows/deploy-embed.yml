@@ -1,0 +1,43 @@
+# Build the embed image and deploy it to Cloud Run when src/embed changes on main (or by hand).
+name: Deploy embed
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/embed/**", ".github/workflows/deploy-embed.yml"]
+  workflow_dispatch:
+
+concurrency: deploy-embed # one deploy at a time; a newer push waits for the running one
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    env:
+      IMG: us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
+    steps:
+      - uses: actions/checkout@v7
+      # Workload Identity Federation: GCP only trusts this repository's main branch.
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+      - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      # The runner is linux/amd64 like Cloud Run, so no emulation; the image is ~4 GB with the model.
+      - name: Build and push
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          docker build -f src/embed/Dockerfile --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA src
+          docker push $IMG:$SHA
+          echo "SHA=$SHA" >> $GITHUB_ENV
+      # Same settings as src/embed/README.md, "Deploy to Cloud Run".
+      - name: Deploy
+        run: |
+          gcloud run deploy embed --image $IMG:$SHA --region us-east4 --project rumi-ac215 \
+            --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
+            --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
+            --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
+            --set-env-vars EMBED_BATCH_SIZE=16

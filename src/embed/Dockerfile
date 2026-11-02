@@ -1,5 +1,5 @@
-# Image for the embed service, built from src/ like the others:
-#   docker compose build embed
+# Image for the embed service, built from src/ like the others. It isn't in Compose (it runs on a
+# Cloud Run GPU); build and push it with docker buildx, see src/embed/README.md.
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 
