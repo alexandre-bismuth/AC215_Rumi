@@ -1,0 +1,31 @@
+import yaml
+
+import pipeline
+
+
+def compile_spec(tmp_path, **kwargs):
+    hparams = {"epochs": 1, "lr": 2e-5, "batch_size": 32}
+    path = tmp_path / "pipeline.yaml"
+    pipeline.compiler.Compiler().compile(
+        pipeline.build("run1", hparams=hparams, **kwargs), str(path)
+    )
+    return yaml.safe_load(path.read_text())
+
+
+def test_steps_and_paths(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=True)
+    tasks = spec["root"]["dag"]["tasks"]
+    assert set(tasks) == {"prepare-data", "train", "evaluate"}
+    assert tasks["evaluate"]["dependentTasks"] == ["train"]
+    executors = spec["deploymentSpec"]["executors"]
+    train = next(e["container"] for name, e in executors.items() if "train" in name)
+    assert "gs://rumi-ac215-ml/training-data/run1/" in train["args"]
+    assert "gs://rumi-ac215-ml/models/run1/" in train["args"]
+    assert train["resources"]["accelerator"]["resourceCount"] == "1"
+
+
+def test_existing_snapshot_skips_prepare(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="20261105-200", prepare=False)
+    tasks = spec["root"]["dag"]["tasks"]
+    assert "prepare-data" not in tasks
+    assert "dependentTasks" not in tasks["train"]
