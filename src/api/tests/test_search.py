@@ -25,15 +25,20 @@ RESULT = search.Result(
 def test_search_route_returns_the_results(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "search", lambda q, limit: calls.append((q, limit)) or [RESULT])
-    response = client.get("/search", params={"q": "accent classification", "limit": 3})
+    response = client.post("/search", json={"q": "accent classification", "limit": 3})
     assert response.status_code == 200
     assert response.json()[0]["chunk_id"] == "arxiv:2610.13440#c0005"
     assert calls == [("accent classification", 3)]
 
 
 def test_search_route_rejects_an_empty_query_or_too_many_results():
-    assert client.get("/search", params={"q": ""}).status_code == 422
-    assert client.get("/search", params={"q": "x", "limit": 51}).status_code == 422
+    assert client.post("/search", json={"q": ""}).status_code == 422
+    assert client.post("/search", json={"q": "x", "limit": 51}).status_code == 422
+
+
+def test_search_route_takes_no_query_in_the_url():
+    # The URL is logged; the query goes in the body.
+    assert client.get("/search", params={"q": "x"}).status_code == 405
 
 
 def test_a_query_is_embedded_with_the_query_instruction(monkeypatch):
@@ -59,5 +64,5 @@ def test_a_query_needs_the_embed_service(monkeypatch):
     with pytest.raises(search.Unavailable, match="EMBED_URL"):
         search.embed_query("x")
     # The route says what is missing, with a 503 rather than a bare 500.
-    response = client.get("/search", params={"q": "x"})
+    response = client.post("/search", json={"q": "x"})
     assert response.status_code == 503 and "EMBED_URL" in response.json()["detail"]
