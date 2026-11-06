@@ -24,6 +24,10 @@ def test_steps_and_paths(tmp_path):
     assert train["resources"]["accelerator"]["resourceCount"] == "1"
     evaluate = next(e["container"] for name, e in executors.items() if "evaluate" in name)
     assert evaluate["resources"]["accelerator"]["resourceCount"] == "1"
+    # One image for both steps: train uses its entrypoint, evaluate runs evaluate.py.
+    assert train["image"] == evaluate["image"] == pipeline.TRAIN_IMAGE
+    assert "command" not in train
+    assert evaluate["command"] == ["python", "evaluate.py"]
 
 
 def test_no_gpu_runs_both_steps_on_cpu(tmp_path):

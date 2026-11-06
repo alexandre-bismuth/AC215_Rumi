@@ -8,7 +8,7 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 | `train` (1 L4 GPU) | `models/<run_id>/`: the fine-tuned model |
 | `evaluate` | `models/<run_id>/metrics.json`: NDCG@5 and @10 |
 
-**Status:** the steps are placeholders ([`placeholder.py`](placeholder.py)) that take the real arguments and write small fake files, so the pipeline can be tested before the real steps exist. A real step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
+**Status:** `train` and `evaluate` run the real code ([`src/train/`](../train/), one image for both). `prepare-data` is still a placeholder ([`placeholder.py`](placeholder.py)) that takes the real arguments and writes small fake files; until it is real, run with `--snapshot` on an existing data set. A step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
 
 ## Run
 
