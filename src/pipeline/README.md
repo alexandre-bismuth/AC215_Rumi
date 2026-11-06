@@ -1,14 +1,21 @@
 # pipeline
 
-The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tune the embedding model, evaluate it. Each step is a container that reads and writes the bucket `gs://rumi-ac215-ml`.
+The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tune the embedding model, evaluate it, and keep it only if it beats the current one. Each step reads and writes the bucket `gs://rumi-ac215-ml`.
 
 | Step | Writes |
 |---|---|
 | `prepare-data` | `training-data/<snapshot>/`: train, validation and test sets |
 | `train` (1 L4 GPU) | `models/<run_id>/`: the fine-tuned model |
 | `evaluate` | `models/<run_id>/metrics.json`: NDCG@5 and @10 |
+| `register` | `models/<run_id>/decision.json`: whether the model became the champion, and why |
 
-**Status:** the steps are placeholders ([`placeholder.py`](placeholder.py)) that take the real arguments and write small fake files, so the pipeline can be tested before the real steps exist. A real step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
+**Choosing the model** ([`register.py`](register.py)). A model becomes the **champion** only if:
+- its NDCG@5 gain over the base model is clearly above 0 (the whole 95% interval), and
+- it scores at least as well as the current champion on the same test users.
+
+Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`; the champion carries the `champion` alias. Nothing is deployed automatically: `embed` switches models by hand.
+
+**Status:** the first three steps are placeholders ([`placeholder.py`](placeholder.py)) that take the real arguments and write small fake files, so the pipeline can be tested before the real steps exist. A real step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
 
 ## Run
 

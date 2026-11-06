@@ -1,0 +1,179 @@
+{
+  "displayName": "Rumi",
+  "gridLayout": {
+    "columns": "2",
+    "widgets": [
+      {
+        "title": "Requests per second, by service and response class",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "STACKED_BAR",
+              "legendTemplate": "${resource.labels.service_name} ${metric.labels.response_code_class}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/request_count\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_RATE",
+                    "crossSeriesReducer": "REDUCE_SUM",
+                    "groupByFields": ["resource.label.service_name", "metric.label.response_code_class"]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "Latency p50 and p95 (ms), by service",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "LINE",
+              "legendTemplate": "p50 ${resource.labels.service_name}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/request_latencies\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_DELTA",
+                    "crossSeriesReducer": "REDUCE_PERCENTILE_50",
+                    "groupByFields": ["resource.label.service_name"]
+                  }
+                }
+              }
+            },
+            {
+              "plotType": "LINE",
+              "legendTemplate": "p95 ${resource.labels.service_name}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/request_latencies\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_DELTA",
+                    "crossSeriesReducer": "REDUCE_PERCENTILE_95",
+                    "groupByFields": ["resource.label.service_name"]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "Instances, by service",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "LINE",
+              "legendTemplate": "${resource.labels.service_name}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/container/instance_count\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_MAX",
+                    "crossSeriesReducer": "REDUCE_SUM",
+                    "groupByFields": ["resource.label.service_name"]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "Cold start (ms, p95), by service",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "LINE",
+              "legendTemplate": "${resource.labels.service_name}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/container/startup_latencies\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_DELTA",
+                    "crossSeriesReducer": "REDUCE_PERCENTILE_95",
+                    "groupByFields": ["resource.label.service_name"]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "GPU use (p95, 0 to 1), by service",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "LINE",
+              "legendTemplate": "${resource.labels.service_name}",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloud_run_revision\" metric.type=\"run.googleapis.com/container/gpu/utilizations\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95",
+                    "crossSeriesReducer": "REDUCE_MAX",
+                    "groupByFields": ["resource.label.service_name"]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "Cloud SQL: CPU (0 to 1) and open connections",
+        "xyChart": {
+          "dataSets": [
+            {
+              "plotType": "LINE",
+              "legendTemplate": "CPU",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloudsql_database\" metric.type=\"cloudsql.googleapis.com/database/cpu/utilization\"",
+                  "aggregation": {"alignmentPeriod": "60s", "perSeriesAligner": "ALIGN_MEAN"}
+                }
+              }
+            },
+            {
+              "plotType": "LINE",
+              "targetAxis": "Y2",
+              "legendTemplate": "connections",
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "resource.type=\"cloudsql_database\" metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\"",
+                  "aggregation": {
+                    "alignmentPeriod": "60s",
+                    "perSeriesAligner": "ALIGN_MEAN",
+                    "crossSeriesReducer": "REDUCE_SUM"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "title": "Training pipeline runs",
+        "logsPanel": {
+          "filter": "resource.type=\"aiplatform.googleapis.com/PipelineJob\" log_id(\"aiplatform.googleapis.com/pipeline_job_events\")"
+        }
+      },
+      {
+        "title": "Errors from any service",
+        "logsPanel": {"filter": "severity>=ERROR"}
+      },
+      {
+        "title": "Open alerts",
+        "incidentList": {}
+      }
+    ]
+  }
+}

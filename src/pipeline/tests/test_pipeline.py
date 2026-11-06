@@ -15,8 +15,9 @@ def compile_spec(tmp_path, **kwargs):
 def test_steps_and_paths(tmp_path):
     spec = compile_spec(tmp_path, snapshot="run1", prepare=True)
     tasks = spec["root"]["dag"]["tasks"]
-    assert set(tasks) == {"prepare-data", "train", "evaluate"}
+    assert set(tasks) == {"prepare-data", "train", "evaluate", "register"}
     assert tasks["evaluate"]["dependentTasks"] == ["train"]
+    assert tasks["register"]["dependentTasks"] == ["evaluate"]
     executors = spec["deploymentSpec"]["executors"]
     train = next(e["container"] for name, e in executors.items() if "train" in name)
     assert "gs://rumi-ac215-ml/training-data/run1/" in train["args"]

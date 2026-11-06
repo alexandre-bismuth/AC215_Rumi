@@ -1,0 +1,53 @@
+[
+  {
+    "displayName": "Rumi: server errors",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "3 or more 5xx responses from one Cloud Run service within 10 minutes",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "600s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM",
+              "groupByFields": ["resource.label.service_name"]
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 2,
+          "duration": "0s",
+          "trigger": {"count": 1}
+        }
+      }
+    ],
+    "alertStrategy": {"autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: server errors on ${resource.label.service_name}",
+      "mimeType": "text/markdown",
+      "content": "A Cloud Run service answered 5xx at least 3 times in 10 minutes.\n\n1. Read its errors: `gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=${resource.label.service_name} AND severity>=ERROR' --project rumi-ac215 --freshness 1h`\n2. A new revision just deployed? Roll back: Cloud Run > the service > Revisions > send 100% of traffic to the previous one.\n3. `api` errors while `embed` or Cloud SQL is down: fix that one first (Rumi dashboard).\n4. Say in the team chat what you found, even if it fixed itself."
+    }
+  },
+  {
+    "displayName": "Rumi: training pipeline failed",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A Vertex AI pipeline run ended in the failed state",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"aiplatform.googleapis.com/PipelineJob\" AND log_id(\"aiplatform.googleapis.com/pipeline_job_events\") AND jsonPayload.state=\"PIPELINE_STATE_FAILED\"",
+          "labelExtractors": {"run": "EXTRACT(resource.labels.pipeline_job_id)"}
+        }
+      }
+    ],
+    "alertStrategy": {"notificationRateLimit": {"period": "300s"}, "autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: training pipeline run failed",
+      "mimeType": "text/markdown",
+      "content": "A training pipeline run failed (its id is in the alert's labels).\n\n1. Open it: Vertex AI > Pipelines > the run; the red step's Logs tab has the error.\n2. Out of L4 capacity or quota: re-run later, or with `--no-gpu` to test the wiring.\n3. A step's code: tell its owner (prepare-data: Rachel; train, evaluate: Jackson; register: Alexandre).\n4. Nothing is promoted by a failed run: the champion model is unchanged."
+    }
+  }
+]
