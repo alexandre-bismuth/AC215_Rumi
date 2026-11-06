@@ -1,6 +1,6 @@
 # Monitoring
 
-Every Rumi service on GCP writes its logs to **Cloud Logging**. Read them in the console (**Logging > Logs Explorer**) or with `gcloud logging read`.
+Every Rumi service on GCP writes its logs to **Cloud Logging**, and its metrics to **Cloud Monitoring**, where a dashboard shows them and alerts email the team.
 
 ## What is logged
 
@@ -11,9 +11,26 @@ Every Rumi service on GCP writes its logs to **Cloud Logging**. Read them in the
 | Cloud SQL `rumi-db` | Database errors and maintenance |
 | Training pipeline (Vertex AI) | Each step's output, and the run's progress in **Vertex AI > Pipelines** |
 
-Request counts, latency and GPU use are on each Cloud Run service's **Metrics** tab.
+## Dashboard and alerts
+
+The **Rumi** dashboard (**Monitoring > Dashboards > Rumi**) shows, for each Cloud Run service, requests by response class, latency (p50 and p95), instances, cold-start time and GPU use; Cloud SQL's CPU and connections; the training pipeline's runs; errors from any service; and open alerts.
+
+Two alerts email the team. Each email says what to do.
+
+| Alert | Fires when |
+|---|---|
+| Server errors | 3 or more 5xx responses from one Cloud Run service within 10 minutes |
+| Training pipeline failed | a Vertex AI pipeline run fails |
+
+Screenshots (last 7 days, 11/06): [traffic and latency](monitoring-dashboard/1-traffic-latency.jpg), [instances, GPU and Cloud SQL](monitoring-dashboard/2-instances-gpu-sql.jpg), [logs and alerts](monitoring-dashboard/3-logs-alerts.jpg).
+
+There is no latency alert: `embed` scales to zero, and a cold start takes 44–53 s, so it would fire on every cold start. Latency is on the dashboard.
+
+The dashboard and alerts are kept as code in [`src/monitoring/`](../src/monitoring/). A model's ranking quality is checked when it is trained, by the pipeline's `register` step ([`src/pipeline/`](../src/pipeline/)).
 
 ## Reading logs
+
+Read logs in the console (**Logging > Logs Explorer**) or with `gcloud logging read`:
 
 ```bash
 # embed, last hour
