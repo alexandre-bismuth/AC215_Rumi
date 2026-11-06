@@ -10,6 +10,8 @@ import argparse
 import logging
 from pathlib import Path
 
+from ratings import load_ratings
+
 log = logging.getLogger("prepare_data")
 
 # The raw dataset, copied once into the ML bucket (ADR 0022). CC BY-NC-ND: never commit it.
@@ -35,8 +37,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    ratings, out = local(args.ratings), local(args.out)
-    log.info("ratings %s -> snapshot %s", ratings, out)
+    ratings_file, out = local(args.ratings), local(args.out)
+    log.info("ratings %s -> snapshot %s", ratings_file, out)
+    ratings, stats = load_ratings(ratings_file)
+    when = ratings["rated_at"]
+    log.info("loaded ratings: %s, rated %s to %s", stats, when.min(), when.max())
 
 
 if __name__ == "__main__":
