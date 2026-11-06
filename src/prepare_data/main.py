@@ -1,4 +1,4 @@
-"""prepare_data: build a Scholar Inbox training-data snapshot (ADR 0022).
+"""prepare_data: build a Scholar Inbox training-data snapshot (ADR 0022, ADR 0024).
 
 Reads:  Scholar Inbox's rated_papers.csv (by default, the copy in the ML bucket)
 Writes: <out>/train.jsonl, val.jsonl, test.jsonl and manifest.json
@@ -9,19 +9,26 @@ The Vertex AI pipeline (src/pipeline/) runs it with one argument: --out gs://...
 import argparse
 import logging
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from metadata import ArxivApi, fetch_metadata
-from profiles import gemini_client, write_profiles
+from profiles import LOCATION, MODEL, PROMPT_VERSION, TEMPERATURE, gemini_client, write_profiles
 from ratings import load_ratings
-from splits import check, sample, split
+from snapshot import ensure_new, sha256, snapshot_rows, write_snapshot
+from splits import CUTOFF, EVAL_MIN_UP, PROFILE_SIZE, check, sample, split
 
 log = logging.getLogger("prepare_data")
 
 # The raw dataset, copied once into the ML bucket (ADR 0022). CC BY-NC-ND: never commit it.
 BUCKET_RATINGS = "gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv"
-# Titles and abstracts fetched from arXiv, kept between runs (ADR 0024).
+# Titles and abstracts from arXiv and Gemini's profiles, kept between runs (ADR 0024).
 BUCKET_CACHE = "gs://rumi-ac215-ml/scholar_inbox/cache/"
+DATASET = "https://github.com/avg-dev/scholar_inbox_datasets"
+# SHA-256 of rated_papers.csv -> the dataset repo's commit it came from (see SOURCE.txt).
+DATASET_COMMITS = {
+    "e744b295d40dd5fc06b7c56ba8b2735d7c8444d79bb4106e0c7cb9d347eb7701": "92b0fac32110b1243081476f69607cf51aa71ad4",
+}
 
 
 def local(uri: str) -> Path:
@@ -41,7 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--cache",
         default=BUCKET_CACHE,
-        help="folder of cached arXiv titles and abstracts; outside Vertex, a local folder",
+        help="folder of cached arXiv titles and abstracts and Gemini profiles; outside Vertex, a local folder",
     )
     parser.add_argument(
         "--sample",
@@ -54,6 +61,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     ratings_file, out = local(args.ratings), local(args.out)
+    ensure_new(out)  # a snapshot is never overwritten; fail before doing any work
     log.info("ratings %s -> snapshot %s", ratings_file, out)
     ratings, stats = load_ratings(ratings_file)
     when = ratings["rated_at"]
@@ -63,14 +71,15 @@ def main(argv: list[str] | None = None) -> None:
     if args.sample is not None:
         profiles, rows = sample(profiles, rows, args.sample, args.sample)
     check(profiles, rows)  # stops the run if a leakage rule is broken
-    for name, part in rows.groupby("split"):
-        log.info(
-            "%s: %d users, %d rows (%d up)",
-            name,
-            part["user_id"].nunique(),
-            len(part),
-            int(part["label"].sum()),
-        )
+    split_counts = {
+        name: {
+            "users": int(part["user_id"].nunique()),
+            "rows": len(part),
+            "up_rows": int(part["label"].sum()),
+        }
+        for name, part in rows.groupby("split")
+    }
+    log.info("splits: %s", split_counts)
 
     # arXiv asks for a contact address in the User-Agent; it comes from the environment (.env).
     email = os.environ.get("ARXIV_CONTACT_EMAIL")
@@ -95,6 +104,41 @@ def main(argv: list[str] | None = None) -> None:
     log.info("profiles: %s", profile_stats)
     if set(texts) != set(rows["user_id"]):
         raise SystemExit("every user with rows needs a profile")
+
+    ratings_sha256 = sha256(ratings_file)
+    manifest = write_snapshot(
+        out,
+        snapshot_rows(rows, texts, papers),
+        {
+            "snapshot": out.name,
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            # The git commit the image was built from (Docker build argument), or set by hand.
+            "code_commit": os.environ.get("GIT_COMMIT", "unknown"),
+            "source": {
+                "dataset": DATASET,
+                "commit": DATASET_COMMITS.get(ratings_sha256, "unknown"),
+                "file": args.ratings,
+                "sha256": ratings_sha256,
+            },
+            "params": {
+                "cutoff": CUTOFF.date().isoformat(),
+                "eval_min_up": EVAL_MIN_UP,
+                "profile_size": PROFILE_SIZE,
+                "sample": args.sample,
+            },
+            "cleaning": stats,
+            "splits": split_counts,
+            "papers": paper_stats,
+            "profiles": {
+                "model": MODEL,
+                "location": LOCATION,
+                "prompt_version": PROMPT_VERSION,
+                "temperature": TEMPERATURE,
+                **profile_stats,
+            },
+        },
+    )
+    log.info("wrote %s: %s", out, {name: f["rows"] for name, f in manifest["files"].items()})
 
 
 if __name__ == "__main__":

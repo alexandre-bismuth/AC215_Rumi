@@ -2,7 +2,7 @@
 
 Builds the training-data snapshot for fine-tuning and evaluating the embedding model (ADR 0006, ADR 0022): Scholar Inbox ratings, split by user and by time, with an LLM-written profile per user. It is the first step of the training pipeline on Vertex AI (`src/pipeline/`), followed by train and evaluate.
 
-**Status:** loads, cleans and splits the ratings (ADR 0024), fetches the papers' titles and abstracts from arXiv, and has Gemini write each user's profile. The output files come next.
+**Status:** complete for a local run: loads, cleans and splits the ratings (ADR 0024), fetches the papers' titles and abstracts from arXiv, has Gemini write each user's profile, and writes the snapshot (ADR 0022). Not yet run on Vertex AI.
 
 ## Inputs and outputs
 
@@ -11,8 +11,8 @@ Builds the training-data snapshot for fine-tuning and evaluating the embedding m
 | Reads | `gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv` (or `--ratings`) | Scholar Inbox ratings: `arxiv_id, user_id, rating, time` |
 | Reads and adds to | `gs://rumi-ac215-ml/scholar_inbox/cache/metadata.jsonl` (or `--cache`) | arXiv titles and abstracts: `arxiv_id, title, abstract` (`null` when arXiv doesn't know the id) |
 | Reads and adds to | `gs://rumi-ac215-ml/scholar_inbox/cache/profiles.jsonl` (or `--cache`) | Gemini profiles: `user_id, model, prompt_version, profile_text, input_tokens, output_tokens` |
-| Writes | `<out>/train.jsonl`, `val.jsonl`, `test.jsonl` | one row per (user, paper, rating), format in ADR 0022 |
-| Writes | `<out>/manifest.json` | source, user counts per split, profile model and prompt version, code commit |
+| Writes | `<out>/train.jsonl`, `val.jsonl`, `test.jsonl` | one row per (user, paper, rating): `profile_id, split, profile_text, item_id, title, abstract, label, rated_at` (ADR 0022) |
+| Writes | `<out>/manifest.json` | source (dataset commit, file checksum), split parameters, counts from each step, profile model, prompt version, temperature and cost, code commit, each file's rows and SHA-256 |
 
 ## Run
 
@@ -32,6 +32,7 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
 |---|---|
 | `ARXIV_CONTACT_EMAIL` | Contact address sent in the User-Agent, as arXiv asks (in `.env`, as for `ingest_papers`) |
 | `LLM_KEY_FILE` | The Gemini key, `llm-service-account.json` (default `/secrets/llm-service-account.json`, as for `/context-search`) |
+| `GIT_COMMIT` | The code's commit, recorded in the manifest (a Docker build argument, as in the other services; set it by hand outside Docker) |
 
 ## Design choices
 
@@ -56,6 +57,11 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
   - Cached in `<cache>/profiles.jsonl` by user, model and prompt version, written after every call: Gemini's output can change between calls, so the cache is what makes a snapshot rebuildable, and a rerun pays only for new users. A new prompt gets a new version and new profiles.
   - Budget: the run stops once all cached profiles together cost $25 (STATUS, 11/02), at $0.30 / $2.50 per million input / output tokens (ADR 0021).
   - 200-user sample, 11/06: 200 profiles in 3 min 17 s for $0.26 (≈3,800 input and 54 output tokens each); all in the first person, 23–56 words (median 42); one shares a 6-word phrase with a title ("alignment of deep neural networks with"), none copies one.
+- **Snapshot** (`snapshot.py`):
+  - ids carry their source, as in the data model (ADR 0001): `item_id` `arxiv:2410.01234`, `profile_id` `scholar_inbox:7318`. Jackson's `train` and `evaluate` read `profile_id`, `profile_text`, `title`, `abstract` and `label`;
+  - rows sorted by user, time and paper, and written as ASCII-only JSON, so the same input gives the same bytes;
+  - never overwritten: the run stops at the start if `--out` already holds a snapshot, and files are opened in exclusive mode; a new version gets a new name;
+  - `manifest.json` is written last, so a folder without it is an incomplete snapshot.
 - **No `rumi_common`.** This step writes to a GCS snapshot folder with its own manifest (ADR 0022), not under `/data/`, and its rows are not one of the shared schemas. Like `src/pipeline/`, it doesn't need the shared code (ADR 0017: nothing before it's used).
 - **`gs://` paths as files.** Vertex AI mounts the bucket at `/gcs/<bucket>/`, so the step reads and writes plain files there instead of using a storage client.
 - **`ENTRYPOINT`, not `CMD`, in the Dockerfile.** The pipeline passes only arguments, which are appended to the entrypoint.

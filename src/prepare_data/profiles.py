@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 MODEL = "gemini-3.5-flash-lite"  # chosen for the training profiles in STATUS (11/02)
 LOCATION = "us"  # Gemini isn't served in us-east4 (ADR 0021)
 PROMPT_VERSION = "v1"
+TEMPERATURE = 0  # the steadiest output; the cache, not this, makes a snapshot rebuildable
 PRICE_PER_M = {"input": 0.30, "output": 2.50}  # USD per 1M tokens (ADR 0021)
 BUDGET_USD = 25.0  # all profiles together (STATUS, 11/02): stop and ask before going over
 
@@ -110,7 +111,7 @@ def write_profiles(
                 )
             prompt = prompt_for([papers[i] for i in by_user[user_id]])
             config = types.GenerateContentConfig(
-                temperature=0,
+                temperature=TEMPERATURE,
                 # No tools here; also stops a log line per call about automatic function calling.
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             )
