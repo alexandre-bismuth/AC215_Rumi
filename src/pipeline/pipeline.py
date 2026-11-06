@@ -49,6 +49,13 @@ def step(name: str, args: list[str]):
     return dsl.container_component(component)
 
 
+def on_l4(task) -> None:
+    """Run a step on one L4 (g2-standard-8): our Vertex training quota in us-east4 is one L4,
+    and train and evaluate run one after the other, so they never need two at once."""
+    task.set_accelerator_type("NVIDIA_L4").set_accelerator_limit(1)
+    task.set_cpu_limit("8").set_memory_limit("32G")
+
+
 def build(
     run_id: str, snapshot: str, prepare: bool, hparams: dict, gpu: bool = True
 ) -> dsl.graph_component.GraphComponent:
@@ -80,9 +87,8 @@ def build(
                 "rumi",
             ],
         )()
-        if gpu:  # one L4 (g2-standard-8), the Vertex training quota in us-east4 (ADR 0023)
-            train_task.set_accelerator_type("NVIDIA_L4").set_accelerator_limit(1)
-            train_task.set_cpu_limit("8").set_memory_limit("32G")
+        if gpu:
+            on_l4(train_task)
         if prepare_task:
             train_task.after(prepare_task)
 
@@ -94,7 +100,9 @@ def build(
             "--out",
             f"{model_dir}metrics.json",
         ]
-        step("evaluate", eval_args)().after(train_task)
+        eval_task = step("evaluate", eval_args)().after(train_task)
+        if gpu:  # embeds every test user's papers with two models: hours on a CPU at full size
+            on_l4(eval_task)
 
     return pipeline
 

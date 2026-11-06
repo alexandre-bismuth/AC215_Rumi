@@ -1,0 +1,238 @@
+"""train: fine-tunes Qwen3-Embedding-0.6B so a researcher's profile lands near the papers they liked.
+
+Reads:  <data>/train.jsonl and <data>/val.jsonl, one row per (user, paper, rating)
+Writes: <out>/model/ (the fine-tuned model) and <out>/manifest.json (what produced it)
+
+    python train.py --data <dir> --out <dir> [--epochs 1 --lr 2e-5 --batch-size 32]
+                    [--wandb-project rumi]
+
+On Vertex AI, gs:// paths are read and written through the bucket mount at /gcs/.
+"""
+
+import argparse
+import json
+import logging
+import os
+import tempfile
+import time
+from collections import defaultdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+import torch
+from datasets import Dataset
+from sentence_transformers import SentenceTransformer
+from sentence_transformers.sentence_transformer.losses import MultipleNegativesRankingLoss
+from sentence_transformers.sentence_transformer.trainer import SentenceTransformerTrainer
+from sentence_transformers.sentence_transformer.training_args import (
+    BatchSamplers,
+    SentenceTransformerTrainingArguments,
+)
+
+log = logging.getLogger("train")
+
+PROJECT = "rumi-ac215"
+MAX_TOKENS = 512  # same limit as embed
+# Qwen3-Embedding puts an instruction before each query (not before documents). Ours says what
+# the query is: a researcher's profile, looking for papers to read.
+PROFILE_PROMPT = (
+    "Instruct: Given a researcher's profile, retrieve papers they would want to read\nQuery: "
+)
+
+
+def local_path(uri: str) -> Path:
+    """Vertex AI mounts every bucket at /gcs/<bucket>/, so gs:// paths become plain files."""
+    return Path(uri.replace("gs://", "/gcs/", 1))
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def paper_text(row: dict) -> str:
+    """What the model sees for a paper: its title, then its abstract."""
+    return f"{row['title']}\n{row['abstract']}"
+
+
+def build_triplets(rows: list[dict]) -> tuple[dict[str, list[str]], int]:
+    """One (profile, liked paper, disliked paper) triplet per 👍, using the same user's 👎.
+
+    A user's 👎 are the "hard negatives": papers that looked close enough to be shown to them,
+    and still got rejected. They are reused in turn if the user has fewer 👎 than 👍.
+    Returns the triplets and how many 👍 were skipped because their user has no 👎 at all.
+    """
+    by_profile = defaultdict(lambda: {"text": "", "liked": [], "disliked": []})
+    for row in rows:
+        profile = by_profile[row["profile_id"]]
+        profile["text"] = row["profile_text"]
+        profile["liked" if row["label"] == 1 else "disliked"].append(paper_text(row))
+
+    triplets = {"profile": [], "liked": [], "disliked": []}
+    skipped = 0
+    for profile in by_profile.values():
+        if not profile["disliked"]:
+            skipped += len(profile["liked"])
+            continue
+        for i, liked in enumerate(profile["liked"]):
+            triplets["profile"].append(profile["text"])
+            triplets["liked"].append(liked)
+            triplets["disliked"].append(profile["disliked"][i % len(profile["disliked"])])
+    return triplets, skipped
+
+
+def wandb_key() -> str:
+    """The W&B key: from the environment locally, from Secret Manager on Vertex AI."""
+    if key := os.environ.get("WANDB_API_KEY"):
+        return key
+    from google.cloud import secretmanager  # only needed on GCP
+
+    name = f"projects/{PROJECT}/secrets/wandb-api-key/versions/latest"
+    response = secretmanager.SecretManagerServiceClient().access_secret_version(name=name)
+    return response.payload.data.decode().strip()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The arguments the training pipeline passes (src/pipeline/pipeline.py), plus --seed."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", required=True, help="training-data snapshot folder")
+    parser.add_argument("--base-model", default="Qwen/Qwen3-Embedding-0.6B")
+    parser.add_argument("--base-revision", default="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
+    parser.add_argument("--out", required=True, help="run folder: gets model/ and manifest.json")
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--wandb-project", help="log the run to W&B (omit to skip)")
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_args()
+    started = datetime.now(UTC)
+    data, out = local_path(args.data), local_path(args.out)
+    run_id = out.name
+
+    # 1. Data: triplets from the train and validation users.
+    train, skipped = build_triplets(read_jsonl(data / "train.jsonl"))
+    val, _ = build_triplets(read_jsonl(data / "val.jsonl"))
+    log.info(
+        "%d training triplets (%d 👍 skipped: user has no 👎), %d validation",
+        len(train["profile"]),
+        skipped,
+        len(val["profile"]),
+    )
+    if not train["profile"]:
+        raise SystemExit(f"no training triplets in {data}")
+
+    # 2. Model. On the GPU: float32 weights with bfloat16 math (mixed precision), the stable way
+    # to fine-tune; gradient checkpointing recomputes activations instead of storing them, so
+    # batches of 32 long texts fit in the L4's 24 GB. On CPU (local tests): plain float32.
+    gpu = torch.cuda.is_available()
+    # The weights are stored in bfloat16, so float32 must be asked for explicitly.
+    model = SentenceTransformer(
+        args.base_model,
+        revision=args.base_revision,
+        device="cuda" if gpu else "cpu",
+        model_kwargs={"dtype": torch.float32},
+    )
+    model.max_seq_length = MAX_TOKENS
+    model.prompts["profile"] = PROFILE_PROMPT  # saved with the model, for evaluate and embed
+
+    # InfoNCE: for each profile, the liked paper must score higher than its disliked paper and
+    # than every other paper in the batch (the other users' papers: "in-batch negatives").
+    loss = MultipleNegativesRankingLoss(model)
+
+    if args.wandb_project:
+        import wandb
+
+        os.environ["WANDB_API_KEY"] = wandb_key()
+        wandb.init(project=args.wandb_project, name=run_id, config={**vars(args)})
+
+    training_args = SentenceTransformerTrainingArguments(
+        output_dir=tempfile.mkdtemp(),  # trainer's scratch space; only the final model is kept
+        num_train_epochs=args.epochs,
+        learning_rate=args.lr,
+        warmup_steps=0.1,  # ramp the learning rate up over the first 10% of steps
+        per_device_train_batch_size=args.batch_size,
+        per_device_eval_batch_size=args.batch_size,
+        # No two rows with the same text in a batch: two rows of the same user would otherwise
+        # treat that user's own liked paper as a negative.
+        batch_sampler=BatchSamplers.NO_DUPLICATES,
+        prompts={"profile": PROFILE_PROMPT},  # the instruction goes on the profile column only
+        bf16=gpu,
+        gradient_checkpointing=gpu,
+        use_cpu=not gpu,  # without a CUDA GPU, the CPU (a Mac's MPS GPU runs out of memory)
+        eval_strategy="steps" if val["profile"] else "no",
+        eval_steps=0.1,  # validation loss 10 times per run
+        logging_steps=0.02,  # training loss 50 times per run
+        save_strategy="no",
+        report_to="wandb" if args.wandb_project else "none",
+        run_name=run_id,
+        seed=args.seed,
+    )
+    trainer = SentenceTransformerTrainer(
+        model=model,
+        args=training_args,
+        train_dataset=Dataset.from_dict(train),
+        eval_dataset=Dataset.from_dict(val) if val["profile"] else None,
+        loss=loss,
+    )
+
+    # 3. Train, measuring the validation loss before and after.
+    val_loss_before = trainer.evaluate()["eval_loss"] if val["profile"] else None
+    start = time.perf_counter()
+    result = trainer.train()
+    seconds = time.perf_counter() - start
+    val_loss_after = trainer.evaluate()["eval_loss"] if val["profile"] else None
+    log.info(
+        "trained in %.0f s; validation loss %s -> %s", seconds, val_loss_before, val_loss_after
+    )
+
+    # 4. Save in bfloat16, like the base model: half the size of float32, and what embed runs.
+    model.to(torch.bfloat16)
+    model.save(str(out / "model"))
+    wandb_url = None
+    if args.wandb_project:
+        wandb_url = wandb.run.url
+        wandb.finish()
+
+    snapshot_manifest = data / "manifest.json"
+    manifest = {
+        "step": "train",
+        "run_id": run_id,
+        "started": started.isoformat(),
+        "seconds": round(seconds),
+        "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
+        "data": args.data,
+        "data_manifest": json.loads(snapshot_manifest.read_text())
+        if snapshot_manifest.exists()
+        else None,
+        "base_model": args.base_model,
+        "base_revision": args.base_revision,
+        "params": {
+            "epochs": args.epochs,
+            "lr": args.lr,
+            "batch_size": args.batch_size,
+            "seed": args.seed,
+            "max_tokens": MAX_TOKENS,
+            "warmup": 0.1,
+        },
+        "profile_prompt": PROFILE_PROMPT,
+        "triplets": {"train": len(train["profile"]), "val": len(val["profile"])},
+        "liked_skipped_no_disliked": skipped,
+        "train_loss": result.training_loss,
+        "val_loss": {"before": val_loss_before, "after": val_loss_after},
+        "gpu": torch.cuda.get_device_name() if gpu else None,
+        "train_dtype": "float32 + bfloat16 mixed precision" if gpu else "float32",
+        "saved_dtype": "bfloat16",
+        "wandb_url": wandb_url,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    log.info("wrote %s", out / "model")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    main()

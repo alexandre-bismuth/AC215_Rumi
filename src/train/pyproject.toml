@@ -1,0 +1,25 @@
+[project]
+name = "train"
+version = "0.1.0"
+description = "Fine-tunes Qwen3-Embedding-0.6B on researchers' 👍/👎 and evaluates it on held-out users"
+requires-python = "==3.12.*"
+dependencies = [
+    "sentence-transformers>=6.1",  # same as embed and index
+    # On Linux (the Vertex AI image), the default torch wheel bundles CUDA.
+    "torch>=2.9",
+    "datasets>=4.0",  # the trainer takes its rows as a Hugging Face Dataset
+    "accelerate>=1.10",  # needed by the Hugging Face trainer underneath sentence-transformers
+    "wandb>=0.22",  # experiment tracking: loss curves, settings, the run's link
+    "google-cloud-secret-manager>=2.24",  # reads the W&B key on Vertex AI
+    "rank-bm25>=0.2.2",  # evaluate's keyword baseline
+    "numpy>=2.0",  # evaluate's bootstrap
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import train.py

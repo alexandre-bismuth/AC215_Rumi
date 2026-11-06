@@ -75,6 +75,7 @@ src/
   api/                 FastAPI backend: the app's routes, /search and /context-search
   frontend/            Next.js web app
   pipeline/            Vertex AI training pipeline: prepare data → train → evaluate
+  train/               fine-tunes the embedding model on researchers' 👍/👎 and evaluates it (the pipeline's train and evaluate steps)
 templates/
   python-service/      starting point for a new Python service
 docs/

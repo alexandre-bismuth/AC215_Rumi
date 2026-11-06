@@ -22,6 +22,14 @@ def test_steps_and_paths(tmp_path):
     assert "gs://rumi-ac215-ml/training-data/run1/" in train["args"]
     assert "gs://rumi-ac215-ml/models/run1/" in train["args"]
     assert train["resources"]["accelerator"]["resourceCount"] == "1"
+    evaluate = next(e["container"] for name, e in executors.items() if "evaluate" in name)
+    assert evaluate["resources"]["accelerator"]["resourceCount"] == "1"
+
+
+def test_no_gpu_runs_both_steps_on_cpu(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, gpu=False)
+    for executor in spec["deploymentSpec"]["executors"].values():
+        assert "accelerator" not in executor["container"].get("resources", {})
 
 
 def test_existing_snapshot_skips_prepare(tmp_path):
