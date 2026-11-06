@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Build a Scholar Inbox training-data snapshot for fine-tuning and evaluation (ADR 0022)"
 requires-python = "==3.12.*"
 dependencies = [
+    "httpx>=0.28.1",
     "pandas>=3.1.1",
 ]
 

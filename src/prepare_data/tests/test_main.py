@@ -18,6 +18,8 @@ def test_out_is_required():
         main.parse_args([])
 
 
-def test_ratings_default_to_the_bucket_copy():
+def test_inputs_default_to_the_bucket():
     args = main.parse_args(["--out", "snapshot"])
     assert args.ratings == "gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv"
+    assert args.cache == "gs://rumi-ac215-ml/scholar_inbox/cache/"
+    assert args.sample is None

@@ -8,8 +8,10 @@ The Vertex AI pipeline (src/pipeline/) runs it with one argument: --out gs://...
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
+from metadata import ArxivApi, fetch_metadata
 from ratings import load_ratings
 from splits import check, sample, split
 
@@ -17,6 +19,8 @@ log = logging.getLogger("prepare_data")
 
 # The raw dataset, copied once into the ML bucket (ADR 0022). CC BY-NC-ND: never commit it.
 BUCKET_RATINGS = "gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv"
+# Titles and abstracts fetched from arXiv, kept between runs (ADR 0024).
+BUCKET_CACHE = "gs://rumi-ac215-ml/scholar_inbox/cache/"
 
 
 def local(uri: str) -> Path:
@@ -32,6 +36,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ratings",
         default=BUCKET_RATINGS,
         help="rated_papers.csv; outside Vertex, pass your local copy",
+    )
+    parser.add_argument(
+        "--cache",
+        default=BUCKET_CACHE,
+        help="folder of cached arXiv titles and abstracts; outside Vertex, a local folder",
     )
     parser.add_argument(
         "--sample",
@@ -62,7 +71,24 @@ def main(argv: list[str] | None = None) -> None:
             int(part["label"].sum()),
         )
 
+    # arXiv asks for a contact address in the User-Agent; it comes from the environment (.env).
+    email = os.environ.get("ARXIV_CONTACT_EMAIL")
+    if not email:
+        raise SystemExit("Set ARXIV_CONTACT_EMAIL: arXiv asks for a contact address.")
+    api = ArxivApi(email)
+    try:
+        ids = sorted(set(profiles["arxiv_id"]) | set(rows["arxiv_id"]))
+        papers, paper_stats = fetch_metadata(ids, local(args.cache) / "metadata.jsonl", api)
+    finally:
+        api.close()
+    log.info("titles and abstracts: %s", paper_stats)
+    unknown = [i for i, paper in papers.items() if paper is None]
+    if unknown:  # none expected; stop and decide rather than drop rows silently
+        raise SystemExit(f"{len(unknown)} papers unknown to arXiv, e.g. {unknown[:5]}")
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    # httpx logs every request with its full URL (100 paper ids each); keep only its warnings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     main()
