@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from metadata import ArxivApi, fetch_metadata
+from profiles import gemini_client, write_profiles
 from ratings import load_ratings
 from splits import check, sample, split
 
@@ -85,6 +86,15 @@ def main(argv: list[str] | None = None) -> None:
     unknown = [i for i, paper in papers.items() if paper is None]
     if unknown:  # none expected; stop and decide rather than drop rows silently
         raise SystemExit(f"{len(unknown)} papers unknown to arXiv, e.g. {unknown[:5]}")
+
+    # Gemini writes one profile per user; the key comes from the environment, as for /context-search.
+    key_file = os.environ.get("LLM_KEY_FILE", "/secrets/llm-service-account.json")
+    texts, profile_stats = write_profiles(
+        profiles, papers, local(args.cache) / "profiles.jsonl", gemini_client(key_file)
+    )
+    log.info("profiles: %s", profile_stats)
+    if set(texts) != set(rows["user_id"]):
+        raise SystemExit("every user with rows needs a profile")
 
 
 if __name__ == "__main__":
