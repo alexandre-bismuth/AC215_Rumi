@@ -58,6 +58,10 @@ elif step == "train":
     )
 elif step == "evaluate":
     assert (local(args.model).parent / "manifest.json").exists(), "no trained model"
-    local(args.out).write_text(json.dumps({**fake, "ndcg@5": None, "ndcg@10": None}))
+    zero = {"mean": 0.0, "ci95": [0.0, 0.0]}  # evaluate.py's shape, so register can read it
+    systems = ["random", "bm25", "base", "fine_tuned", "fine_tuned_minus_base"]
+    scores = dict.fromkeys(systems, zero)
+    result = {**fake, "data": args.data, "metrics": {"ndcg@5": scores, "ndcg@10": scores}}
+    local(args.out).write_text(json.dumps(result))
 
 print(f"placeholder {step}: done", vars(args))

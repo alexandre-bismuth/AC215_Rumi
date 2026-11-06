@@ -1,4 +1,4 @@
-"""The training pipeline on Vertex AI: prepare data -> train -> evaluate (ADR 0022).
+"""The training pipeline on Vertex AI: prepare data -> train -> evaluate -> register (ADRs 0022, 0026).
 
 Each step is a container that reads and writes gs://rumi-ac215-ml. Until the real images exist,
 a step runs placeholder.py in a plain Python image with the same arguments.
@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from kfp import compiler, dsl
+from register import register
 
 PROJECT = "rumi-ac215"
 REGION = "us-east4"  # ADR 0020
@@ -50,7 +51,12 @@ def step(name: str, args: list[str]):
 
 
 def build(
-    run_id: str, snapshot: str, prepare: bool, hparams: dict, gpu: bool = True
+    run_id: str,
+    snapshot: str,
+    prepare: bool,
+    hparams: dict,
+    gpu: bool = True,
+    serving_image: str = "",
 ) -> dsl.graph_component.GraphComponent:
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
@@ -94,7 +100,16 @@ def build(
             "--out",
             f"{model_dir}metrics.json",
         ]
-        step("evaluate", eval_args)().after(train_task)
+        eval_task = step("evaluate", eval_args)().after(train_task)
+
+        register(
+            metrics=f"{model_dir}metrics.json",
+            model=f"{model_dir}model/",
+            run_id=run_id,
+            serving_image=serving_image,
+            project=PROJECT,
+            region=REGION,
+        ).set_display_name("register").after(eval_task)
 
     return pipeline
 
@@ -113,12 +128,18 @@ def main() -> None:
     commit = subprocess.run(git, check=False, capture_output=True, text=True).stdout.strip()
     run_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{commit or 'unknown'}"
     hparams = {"epochs": args.epochs, "lr": args.lr, "batch_size": args.batch_size}
+    # The image embed serves now: the Model Registry needs one for each model it records.
+    describe = ["gcloud", "run", "services", "describe", "embed", f"--region={REGION}"]
+    describe += [f"--project={PROJECT}", "--format=value(spec.template.spec.containers[0].image)"]
+    found = subprocess.run(describe, check=True, capture_output=True, text=True)
+    serving_image = found.stdout.strip()
     pipeline = build(
         run_id,
         args.snapshot or run_id,
         prepare=not args.snapshot,
         hparams=hparams,
         gpu=not args.no_gpu,
+        serving_image=serving_image,
     )
     compiler.Compiler().compile(pipeline, "pipeline.yaml")
     print(f"run {run_id}: compiled pipeline.yaml")
