@@ -21,6 +21,7 @@ test:
 	cd src/embed && uv run pytest
 	cd src/api && uv run pytest
 	cd src/pipeline && uv run pytest
+	cd src/prepare_data && uv run pytest
 
 lint:
 	uvx ruff@0.17.0 check src templates
