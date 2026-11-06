@@ -91,6 +91,8 @@ def build(
         )()
         if gpu:
             on_l4(train_task)
+        else:  # fine-tuning 0.6B needs ~10 GB: more than the default machine has
+            train_task.set_cpu_limit("8").set_memory_limit("32G")
         if prepare_task:
             train_task.after(prepare_task)
 

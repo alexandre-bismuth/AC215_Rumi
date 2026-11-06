@@ -34,6 +34,9 @@ def test_no_gpu_runs_both_steps_on_cpu(tmp_path):
     spec = compile_spec(tmp_path, snapshot="run1", prepare=False, gpu=False)
     for executor in spec["deploymentSpec"]["executors"].values():
         assert "accelerator" not in executor["container"].get("resources", {})
+    executors = spec["deploymentSpec"]["executors"]
+    train = next(e["container"] for name, e in executors.items() if "train" in name)
+    assert train["resources"]["resourceMemoryLimit"] == "32G"  # enough to fine-tune on CPU
 
 
 def test_existing_snapshot_skips_prepare(tmp_path):
