@@ -22,6 +22,8 @@ Two alerts email the team. Each email says what to do.
 | Server errors | 3 or more 5xx responses from one Cloud Run service within 10 minutes |
 | Training pipeline failed | a Vertex AI pipeline run fails |
 
+Screenshots (last 7 days, 11/06): [traffic and latency](monitoring-dashboard/1-traffic-latency.jpg), [instances, GPU and Cloud SQL](monitoring-dashboard/2-instances-gpu-sql.jpg), [logs and alerts](monitoring-dashboard/3-logs-alerts.jpg).
+
 There is no latency alert: `embed` scales to zero, and a cold start takes 44–53 s, so it would fire on every cold start. Latency is on the dashboard.
 
 The dashboard and alerts are kept as code in [`src/monitoring/`](../src/monitoring/). A model's ranking quality is checked when it is trained, by the pipeline's `register` step ([`src/pipeline/`](../src/pipeline/)).

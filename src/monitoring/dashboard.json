@@ -107,7 +107,7 @@
         }
       },
       {
-        "title": "GPU use (p95, 0 to 1), by service",
+        "title": "GPU use (%, p95), by service",
         "xyChart": {
           "dataSets": [
             {
@@ -129,7 +129,7 @@
         }
       },
       {
-        "title": "Cloud SQL: CPU (0 to 1) and open connections",
+        "title": "Cloud SQL: CPU (%) and open connections",
         "xyChart": {
           "dataSets": [
             {
