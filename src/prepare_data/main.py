@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 from ratings import load_ratings
+from splits import check, sample, split
 
 log = logging.getLogger("prepare_data")
 
@@ -32,6 +33,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=BUCKET_RATINGS,
         help="rated_papers.csv; outside Vertex, pass your local copy",
     )
+    parser.add_argument(
+        "--sample",
+        type=int,
+        help="keep only N evaluation and N training users (a small snapshot); default: all",
+    )
     return parser.parse_args(argv)
 
 
@@ -42,6 +48,19 @@ def main(argv: list[str] | None = None) -> None:
     ratings, stats = load_ratings(ratings_file)
     when = ratings["rated_at"]
     log.info("loaded ratings: %s, rated %s to %s", stats, when.min(), when.max())
+
+    profiles, rows = split(ratings)
+    if args.sample is not None:
+        profiles, rows = sample(profiles, rows, args.sample, args.sample)
+    check(profiles, rows)  # stops the run if a leakage rule is broken
+    for name, part in rows.groupby("split"):
+        log.info(
+            "%s: %d users, %d rows (%d up)",
+            name,
+            part["user_id"].nunique(),
+            len(part),
+            int(part["label"].sum()),
+        )
 
 
 if __name__ == "__main__":
