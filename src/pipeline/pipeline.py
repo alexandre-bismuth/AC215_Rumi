@@ -36,7 +36,7 @@ PLACEHOLDER = (
     ["python", "-c", Path(__file__).with_name("placeholder.py").read_text()],
 )
 # src/train/: one image for both steps, tagged with the commit it was built from.
-TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:550332f"
+TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:6834f95"
 IMAGES = {
     "prepare-data": PLACEHOLDER,  # Rachel
     "train": (TRAIN_IMAGE, []),  # the image's entrypoint: python train.py

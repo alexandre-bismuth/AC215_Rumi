@@ -7,6 +7,7 @@ Fine-tunes Qwen3-Embedding-0.6B so that a researcher's profile text lands close 
 1. **Reads** `train.jsonl` and `val.jsonl` from a training-data snapshot: one row per (user, paper, rating), with the user's profile text and the paper's title and abstract.
 2. **Builds triplets:** for each 👍, (profile, liked paper, one of the same user's 👎). A 👎 is a "hard negative": a paper close enough to be shown to that user, and still rejected. Users with no 👎 are skipped and counted.
 3. **Trains** with `MultipleNegativesRankingLoss` (InfoNCE): the liked paper must score higher than the disliked one and than every other paper in the batch. Batches never hold two rows of the same user, which would otherwise teach the model that the user's own liked paper is wrong.
+   - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally (ADR 0028).
 4. **Writes** `<out>/model/` (sentence-transformers format, bfloat16 like the base model) and `<out>/manifest.json`: data snapshot, base model and revision, settings, losses, GPU, W&B link, code commit.
 
 The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instruct: Given a researcher's profile, retrieve papers they would want to read`. It is saved with the model as the `profile` prompt.
