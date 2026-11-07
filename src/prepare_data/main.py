@@ -81,16 +81,18 @@ def main(argv: list[str] | None = None) -> None:
     }
     log.info("splits: %s", split_counts)
 
-    # arXiv asks for a contact address in the User-Agent; it comes from the environment (.env).
+    # Calls to arXiv and Gemini happen only where their settings are given (a laptop's .env).
+    # On Vertex there are none, so the step reads the caches only and stops if they lack
+    # anything: a pipeline run never spends money or depends on arXiv.
+    # arXiv asks for a contact address in the User-Agent.
     email = os.environ.get("ARXIV_CONTACT_EMAIL")
-    if not email:
-        raise SystemExit("Set ARXIV_CONTACT_EMAIL: arXiv asks for a contact address.")
-    api = ArxivApi(email)
+    api = ArxivApi(email) if email else None
     try:
         ids = sorted(set(profiles["arxiv_id"]) | set(rows["arxiv_id"]))
         papers, paper_stats = fetch_metadata(ids, local(args.cache) / "metadata.jsonl", api)
     finally:
-        api.close()
+        if api:
+            api.close()
     log.info("titles and abstracts: %s", paper_stats)
     unknown = [i for i, paper in papers.items() if paper is None]
     if unknown:  # none expected; stop and decide rather than drop rows silently
@@ -98,8 +100,9 @@ def main(argv: list[str] | None = None) -> None:
 
     # Gemini writes one profile per user; the key comes from the environment, as for /context-search.
     key_file = os.environ.get("LLM_KEY_FILE", "/secrets/llm-service-account.json")
+    client = gemini_client(key_file) if Path(key_file).exists() else None
     texts, profile_stats = write_profiles(
-        profiles, papers, local(args.cache) / "profiles.jsonl", gemini_client(key_file)
+        profiles, papers, local(args.cache) / "profiles.jsonl", client
     )
     log.info("profiles: %s", profile_stats)
     if set(texts) != set(rows["user_id"]):

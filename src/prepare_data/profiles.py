@@ -81,7 +81,8 @@ def write_profiles(
     """({user_id: profile_text}, counts and cost) for every user in profile_papers.
 
     profile_papers: split()'s profiles (user_id, arxiv_id, in time order within each user);
-    papers: fetch_metadata()'s titles and abstracts.
+    papers: fetch_metadata()'s titles and abstracts;
+    client: gemini_client(), or None (no key, as on Vertex): the cache must hold every profile.
     """
     records = read_cache(cache)
     done = {
@@ -100,44 +101,54 @@ def write_profiles(
         spent,
     )
 
+    if todo and client is None:
+        raise SystemExit(
+            f"{len(todo)} profiles aren't in the cache {cache}: run this step with LLM_KEY_FILE "
+            "pointing to the Gemini key to write them, then upload the cache"
+        )
     tokens = {"input": 0, "output": 0}
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    with cache.open("a") as f:
-        for n, user_id in enumerate(todo, start=1):
-            # Checked before each call, so the budget can be passed by one profile (~$0.002).
-            if spent >= BUDGET_USD:
-                raise SystemExit(
-                    f"Profiles have cost ${spent:.2f}: over the ${BUDGET_USD:.0f} budget, ask first."
+    if todo:  # the cache is opened for writing only when there's something to add
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with cache.open("a") as f:
+            for n, user_id in enumerate(todo, start=1):
+                # Checked before each call, so the budget can be passed by one profile (~$0.002).
+                if spent >= BUDGET_USD:
+                    raise SystemExit(
+                        f"Profiles have cost ${spent:.2f}: over the ${BUDGET_USD:.0f} budget, "
+                        "ask first."
+                    )
+                prompt = prompt_for([papers[i] for i in by_user[user_id]])
+                config = types.GenerateContentConfig(
+                    temperature=TEMPERATURE,
+                    # No tools here; also stops a log line per call about automatic function
+                    # calling.
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                 )
-            prompt = prompt_for([papers[i] for i in by_user[user_id]])
-            config = types.GenerateContentConfig(
-                temperature=TEMPERATURE,
-                # No tools here; also stops a log line per call about automatic function calling.
-                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            )
-            response = client.models.generate_content(model=MODEL, contents=prompt, config=config)
-            text = (response.text or "").strip()
-            if not text:
-                raise RuntimeError(f"Gemini wrote an empty profile for user {user_id}")
-            usage = response.usage_metadata
-            record = {
-                "user_id": user_id,
-                "model": MODEL,
-                "prompt_version": PROMPT_VERSION,
-                "profile_text": text,
-                "input_tokens": usage.prompt_token_count or 0,
-                # Thinking tokens, if any, are billed as output.
-                "output_tokens": (usage.candidates_token_count or 0)
-                + (usage.thoughts_token_count or 0),
-            }
-            f.write(json.dumps(record) + "\n")
-            f.flush()  # an interrupted run keeps every profile it paid for
-            done[user_id] = record
-            tokens["input"] += record["input_tokens"]
-            tokens["output"] += record["output_tokens"]
-            spent += cost_usd(record["input_tokens"], record["output_tokens"])
-            if n % 50 == 0:
-                log.info("wrote %d of %d profiles", n, len(todo))
+                response = client.models.generate_content(
+                    model=MODEL, contents=prompt, config=config
+                )
+                text = (response.text or "").strip()
+                if not text:
+                    raise RuntimeError(f"Gemini wrote an empty profile for user {user_id}")
+                usage = response.usage_metadata
+                record = {
+                    "user_id": user_id,
+                    "model": MODEL,
+                    "prompt_version": PROMPT_VERSION,
+                    "profile_text": text,
+                    "input_tokens": usage.prompt_token_count or 0,
+                    # Thinking tokens, if any, are billed as output.
+                    "output_tokens": (usage.candidates_token_count or 0)
+                    + (usage.thoughts_token_count or 0),
+                }
+                f.write(json.dumps(record) + "\n")
+                f.flush()  # an interrupted run keeps every profile it paid for
+                done[user_id] = record
+                tokens["input"] += record["input_tokens"]
+                tokens["output"] += record["output_tokens"]
+                spent += cost_usd(record["input_tokens"], record["output_tokens"])
+                if n % 50 == 0:
+                    log.info("wrote %d of %d profiles", n, len(todo))
 
     stats = {
         "users": len(by_user),

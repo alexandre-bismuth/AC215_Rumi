@@ -71,6 +71,17 @@ def test_a_whole_batch_missing_stops_without_caching_it(tmp_path):
     assert not cache.exists() or cache.read_text() == ""
 
 
+def test_without_an_api_the_cache_must_hold_every_paper(tmp_path):
+    cache = tmp_path / "metadata.jsonl"
+    fetch_metadata(["2410.00001"], cache, FakeApi({"2410.00001"}))
+    cache.chmod(0o444)  # read-only: opening it for writing would fail
+    papers, stats = fetch_metadata(["2410.00001"], cache, None)
+    assert papers["2410.00001"]["title"] == "Title 2410.00001 part two"
+    assert stats["fetched"] == 0
+    with pytest.raises(SystemExit, match="1 papers aren't in the cache"):
+        fetch_metadata(["2410.00001", "2410.00002"], cache, None)
+
+
 def test_the_client_identifies_itself_waits_and_retries(no_sleeping):
     calls = []
 

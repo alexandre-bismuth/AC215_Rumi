@@ -98,31 +98,40 @@ def read_cache(cache: Path) -> dict[str, dict | None]:
     return {r["arxiv_id"]: (r if r["title"] is not None else None) for r in records}
 
 
-def fetch_metadata(ids: list[str], cache: Path, api: ArxivApi) -> tuple[dict, dict]:
-    """({arxiv_id: {"arxiv_id", "title", "abstract"} or None if arXiv doesn't know it}, counts)."""
+def fetch_metadata(ids: list[str], cache: Path, api: ArxivApi | None) -> tuple[dict, dict]:
+    """({arxiv_id: {"arxiv_id", "title", "abstract"} or None if arXiv doesn't know it}, counts).
+
+    api=None (no contact address, as on Vertex): the cache must hold every paper.
+    """
     known = read_cache(cache)
     wanted = sorted(set(ids))
     missing = [i for i in wanted if i not in known]
     log.info(
         "%d papers: %d cached, %d to fetch", len(wanted), len(wanted) - len(missing), len(missing)
     )
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    with cache.open("a") as f:
-        for n, start in enumerate(range(0, len(missing), BATCH), 1):
-            batch = missing[start : start + BATCH]
-            found = parse_feed(api.fetch(batch))
-            if not found and len(batch) > 1:
-                # More likely a hiccup at arXiv than a whole batch of unknown papers: don't
-                # cache them as unknown.
-                raise RuntimeError(f"arXiv returned none of {len(batch)} papers ({batch[0]}…)")
-            for arxiv_id in batch:
-                record = {"arxiv_id": arxiv_id, "title": None, "abstract": None}
-                record.update(found.get(arxiv_id, {}))
-                f.write(json.dumps(record) + "\n")
-                known[arxiv_id] = record if record["title"] is not None else None
-            f.flush()  # an interrupted run keeps every finished batch
-            if n % 10 == 0:
-                log.info("fetched %d of %d", min(start + BATCH, len(missing)), len(missing))
+    if missing and api is None:
+        raise SystemExit(
+            f"{len(missing)} papers aren't in the cache {cache} (e.g. {missing[:3]}): run this "
+            "step with ARXIV_CONTACT_EMAIL set to fetch them, then upload the cache"
+        )
+    if missing:  # the cache is opened for writing only when there's something to add
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with cache.open("a") as f:
+            for n, start in enumerate(range(0, len(missing), BATCH), 1):
+                batch = missing[start : start + BATCH]
+                found = parse_feed(api.fetch(batch))
+                if not found and len(batch) > 1:
+                    # More likely a hiccup at arXiv than a whole batch of unknown papers: don't
+                    # cache them as unknown.
+                    raise RuntimeError(f"arXiv returned none of {len(batch)} papers ({batch[0]}…)")
+                for arxiv_id in batch:
+                    record = {"arxiv_id": arxiv_id, "title": None, "abstract": None}
+                    record.update(found.get(arxiv_id, {}))
+                    f.write(json.dumps(record) + "\n")
+                    known[arxiv_id] = record if record["title"] is not None else None
+                f.flush()  # an interrupted run keeps every finished batch
+                if n % 10 == 0:
+                    log.info("fetched %d of %d", min(start + BATCH, len(missing)), len(missing))
     papers = {i: known[i] for i in wanted}
     stats = {
         "papers": len(wanted),

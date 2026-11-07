@@ -64,6 +64,18 @@ def test_one_call_per_user_then_the_cache(tmp_path):
     assert stats_again["cost_usd_all_profiles"] == pytest.approx(0.0008)
 
 
+def test_without_a_client_the_cache_must_hold_every_profile(tmp_path):
+    cache = tmp_path / "profiles.jsonl"
+    write_profiles(PROFILE_PAPERS, PAPERS, cache, FakeGemini())
+    cache.chmod(0o444)  # read-only: opening it for writing would fail
+    texts, stats = write_profiles(PROFILE_PAPERS, PAPERS, cache, None)
+    assert texts == {"u1": "I work on retrieval.", "u2": "I work on retrieval."}
+    assert stats["written"] == 0
+    one_more = pd.concat([PROFILE_PAPERS, pd.DataFrame({"user_id": ["u3"], "arxiv_id": ["p0"]})])
+    with pytest.raises(SystemExit, match="1 profiles aren't in the cache"):
+        write_profiles(one_more, PAPERS, cache, None)
+
+
 def test_a_new_prompt_version_writes_the_profiles_again(tmp_path, monkeypatch):
     cache = tmp_path / "profiles.jsonl"
     write_profiles(PROFILE_PAPERS, PAPERS, cache, FakeGemini())

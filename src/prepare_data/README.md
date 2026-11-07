@@ -22,7 +22,7 @@ ARXIV_CONTACT_EMAIL=<you@example.org> uv run python main.py --ratings <your copy
 ARXIV_CONTACT_EMAIL=<...> uv run python main.py --ratings <...> --cache <...> --out <...> --sample 100   # 100 evaluation + 100 training users
 ```
 
-On Vertex AI, the pipeline runs the image with `--out gs://rumi-ac215-ml/training-data/<snapshot>/`.
+On Vertex AI, the pipeline runs the image with `--out gs://rumi-ac215-ml/training-data/<snapshot>/`. There, without `ARXIV_CONTACT_EMAIL` or a Gemini key, the step reads the bucket's caches only (see "Calls only outside Vertex" below).
 
 The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commit it ([source](https://github.com/avg-dev/scholar_inbox_datasets)).
 
@@ -30,8 +30,8 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
 
 | Variable | Meaning |
 |---|---|
-| `ARXIV_CONTACT_EMAIL` | Contact address sent in the User-Agent, as arXiv asks (in `.env`, as for `ingest_papers`) |
-| `LLM_KEY_FILE` | The Gemini key, `llm-service-account.json` (default `/secrets/llm-service-account.json`, as for `/context-search`) |
+| `ARXIV_CONTACT_EMAIL` | Contact address sent in the User-Agent, as arXiv asks (in `.env`, as for `ingest_papers`). Unset: no arXiv requests, every paper must be cached |
+| `LLM_KEY_FILE` | The Gemini key, `llm-service-account.json` (default `/secrets/llm-service-account.json`, as for `/context-search`). No file there: no Gemini calls, every profile must be cached |
 | `GIT_COMMIT` | The code's commit, recorded in the manifest (a Docker build argument, as in the other services; set it by hand outside Docker) |
 
 ## Design choices
@@ -64,6 +64,12 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
   - rows sorted by user, time and paper, and written as ASCII-only JSON, so the same input gives the same bytes;
   - never overwritten: the run stops at the start if `--out` already holds a snapshot, and files are opened in exclusive mode; a new version gets a new name;
   - `manifest.json` is written last, so a folder without it is an incomplete snapshot.
+- **Calls only outside Vertex.** arXiv and Gemini are called only where their settings are given (a laptop's `.env` and key). On Vertex neither is set, so the step reads the bucket's caches and stops, saying what's missing, if they lack a paper or a profile. Why:
+  - a pipeline run never spends money, never waits for arXiv, and needs no key or personal address in the image or the pipeline;
+  - the data is fixed (dataset commit `92b0fac`), so the caches hold everything a run with the same parameters needs (checked 11/07: 159,493 papers and 5,171 profiles, none missing);
+  - several runs at once only read the caches, so they can't overwrite each other's lines;
+  - checked 11/07: with no address and no key, `--sample 100` rebuilt `20261106-200` byte for byte from today's larger caches in 1.6 s, and left the caches unchanged.
+  - Cost: changing the data (profile size, prompt, cutoff, a new dataset release) needs one run outside Vertex first, to fill the caches.
 - **No `rumi_common`.** This step writes to a GCS snapshot folder with its own manifest (ADR 0022), not under `/data/`, and its rows are not one of the shared schemas. Like `src/pipeline/`, it doesn't need the shared code (ADR 0017: nothing before it's used).
 - **`gs://` paths as files.** Vertex AI mounts the bucket at `/gcs/<bucket>/`, so the step reads and writes plain files there instead of using a storage client.
 - **`ENTRYPOINT`, not `CMD`, in the Dockerfile.** The pipeline passes only arguments, which are appended to the entrypoint.
