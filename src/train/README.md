@@ -8,6 +8,7 @@ Fine-tunes Qwen3-Embedding-0.6B so that a researcher's profile text lands close 
 2. **Builds triplets:** for each 👍, (profile, liked paper, one of the same user's 👎). A 👎 is a "hard negative": a paper close enough to be shown to that user, and still rejected. Users with no 👎 are skipped and counted.
 3. **Trains** with `MultipleNegativesRankingLoss` (InfoNCE): the liked paper must score higher than the disliked one and than every other paper in the batch. Batches never hold two rows of the same user, which would otherwise teach the model that the user's own liked paper is wrong.
    - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally (ADR 0028).
+   - **Compared (ADR 0029):** `--per-user` 16, 32 or 64, or no cap with each 👍 weighted by n^(power − 1) (`--user-weight-power` 0: every user counts the same; 0.5: square-root, as multilingual models weigh languages).
 4. **Writes** `<out>/model/` (sentence-transformers format, bfloat16 like the base model) and `<out>/manifest.json`: data snapshot, base model and revision, settings, losses, GPU, W&B link, code commit.
 
 The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instruct: Given a researcher's profile, retrieve papers they would want to read`. It is saved with the model as the `profile` prompt.
@@ -30,7 +31,7 @@ Uses `test.jsonl`: researchers who never trained, with the papers they rated aft
 | `base` | Qwen3-Embedding-0.6B as `embed` serves it today: cosine between the profile and each paper |
 | `fine_tuned` | The same, with the trained model |
 
-Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`.
+Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`, for `test` and `val`, each on all ratings, on fresh papers (on arXiv from the cutoff month on) and per month rated, to see drift. Runs are compared on `val`; `test` is only reported.
 
 Evaluation only runs the model forward, so the full 0.6B model fits on a laptop (~2.4 GB): `--model base` measures the base model and the baselines alone.
 

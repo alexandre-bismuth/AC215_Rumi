@@ -36,7 +36,7 @@ PLACEHOLDER = (
     ["python", "-c", Path(__file__).with_name("placeholder.py").read_text()],
 )
 # src/train/: one image for both steps, tagged with the commit it was built from.
-TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:6834f95"
+TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"
 IMAGES = {
     "prepare-data": PLACEHOLDER,  # Rachel
     "train": (TRAIN_IMAGE, []),  # the image's entrypoint: python train.py
@@ -91,15 +91,31 @@ def build(
     gpu: bool = True,
     serving_image: str = "",
     flex_start: bool = False,
+    steps: str = "all",
 ) -> dsl.graph_component.GraphComponent:
+    """steps: "all"; "no-register" to compare runs on val first (ADR 0029); "register" to
+    register an existing run alone, once it has been chosen."""
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
 
     # On an L4, train and evaluate stop if they can't see it instead of using the CPU (ADR 0027).
     device = ["--device", "cuda" if gpu else "cpu"]
 
+    def register_task():
+        return register(
+            metrics=f"{model_dir}metrics.json",
+            model=f"{model_dir}model/",
+            run_id=run_id,
+            serving_image=serving_image,
+            project=PROJECT,
+            region=REGION,
+        ).set_display_name("register")
+
     @dsl.pipeline(name="rumi-training")
     def pipeline():
+        if steps == "register":
+            register_task()
+            return
         prepare_task = step("prepare-data", ["--out", data])() if prepare else None
 
         train = step(
@@ -119,6 +135,10 @@ def build(
                 str(hparams["lr"]),
                 "--batch-size",
                 str(hparams["batch_size"]),
+                "--per-user",
+                str(hparams["per_user"]),
+                "--user-weight-power",
+                str(hparams["user_weight_power"]),
                 "--wandb-project",
                 "rumi",
                 *device,
@@ -143,14 +163,8 @@ def build(
         # embeds every test user's papers with two models: hours on a CPU at full size
         eval_task = (on_l4(evaluate, flex_start) if gpu else evaluate)().after(train_task)
 
-        register(
-            metrics=f"{model_dir}metrics.json",
-            model=f"{model_dir}model/",
-            run_id=run_id,
-            serving_image=serving_image,
-            project=PROJECT,
-            region=REGION,
-        ).set_display_name("register").after(eval_task)
+        if steps == "all":
+            register_task().after(eval_task)
 
     return pipeline
 
@@ -169,6 +183,13 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--per-user", type=int, default=32, help="cap on a user's 👍; 0: none")
+    parser.add_argument(
+        "--user-weight-power", type=float, default=1.0, help="each 👍 weighs n^(power-1)"
+    )
+    parser.add_argument("--label", help="added to the run id, e.g. cap16 (ADR 0029)")
+    parser.add_argument("--no-register", action="store_true", help="stop after evaluate")
+    parser.add_argument("--register", metavar="RUN_ID", help="register this existing run alone")
     args = parser.parse_args()
     if args.flex_start and args.no_gpu:
         parser.error("--flex-start waits for an L4: it makes no sense with --no-gpu")
@@ -176,7 +197,18 @@ def main() -> None:
     git = ["git", "rev-parse", "--short", "HEAD"]
     commit = subprocess.run(git, check=False, capture_output=True, text=True).stdout.strip()
     run_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{commit or 'unknown'}"
-    hparams = {"epochs": args.epochs, "lr": args.lr, "batch_size": args.batch_size}
+    if args.label:
+        run_id += f"-{args.label}"
+    steps = "no-register" if args.no_register else "all"
+    if args.register:
+        run_id, steps = args.register, "register"
+    hparams = {
+        "epochs": args.epochs,
+        "lr": args.lr,
+        "batch_size": args.batch_size,
+        "per_user": args.per_user,
+        "user_weight_power": args.user_weight_power,
+    }
     # The image embed serves now: the Model Registry needs one for each model it records.
     describe = ["gcloud", "run", "services", "describe", "embed", f"--region={REGION}"]
     describe += [f"--project={PROJECT}", "--format=value(spec.template.spec.containers[0].image)"]
@@ -190,6 +222,7 @@ def main() -> None:
         gpu=not args.no_gpu,
         flex_start=args.flex_start,
         serving_image=serving_image,
+        steps=steps,
     )
     compiler.Compiler().compile(pipeline, "pipeline.yaml")
     print(f"run {run_id}: compiled pipeline.yaml")
@@ -199,10 +232,10 @@ def main() -> None:
 
         aiplatform.init(project=PROJECT, location=args.region)  # every step runs there
         job = aiplatform.PipelineJob(
-            display_name=f"rumi-training-{run_id}",
+            display_name=f"rumi-register-{run_id}" if args.register else f"rumi-training-{run_id}",
             template_path="pipeline.yaml",
             pipeline_root=f"{BUCKET}/pipeline_root",
-            job_id=f"rumi-training-{run_id}",
+            job_id=f"rumi-register-{run_id}" if args.register else f"rumi-training-{run_id}",
             enable_caching=False,  # every run retrains; outputs are keyed by run_id anyway
         )
         job.submit(service_account=SERVICE_ACCOUNT)  # prints the run's console link

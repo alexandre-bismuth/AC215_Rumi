@@ -4,7 +4,7 @@ import pipeline
 
 
 def compile_spec(tmp_path, **kwargs):
-    hparams = {"epochs": 1, "lr": 2e-5, "batch_size": 32}
+    hparams = {"epochs": 1, "lr": 2e-5, "batch_size": 32, "per_user": 0, "user_weight_power": 0.5}
     path = tmp_path / "pipeline.yaml"
     pipeline.compiler.Compiler().compile(
         pipeline.build("run1", hparams=hparams, **kwargs), str(path)
@@ -58,3 +58,17 @@ def test_flex_start_waits_for_an_l4(tmp_path):
     assert "gs://rumi-ac215-ml/training-data/run1/" in pool["container_spec"]["args"]
     evaluate = spec["components"]["comp-evaluate"]["inputDefinitions"]["parameters"]
     assert evaluate["strategy"]["defaultValue"] == "FLEX_START"
+
+
+def test_comparison_runs_skip_register_and_pass_the_weighting(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, steps="no-register")
+    assert set(spec["root"]["dag"]["tasks"]) == {"train", "evaluate"}
+    executors = spec["deploymentSpec"]["executors"]
+    args = next(e["container"] for name, e in executors.items() if "train" in name)["args"]
+    assert args[args.index("--per-user") + 1] == "0"
+    assert args[args.index("--user-weight-power") + 1] == "0.5"
+
+
+def test_register_alone_for_a_chosen_run(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, steps="register")
+    assert set(spec["root"]["dag"]["tasks"]) == {"register"}
