@@ -24,6 +24,7 @@ log = logging.getLogger("prepare_data")
 BUCKET_RATINGS = "gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv"
 # Titles and abstracts from arXiv and Gemini's profiles, kept between runs (ADR 0024).
 BUCKET_CACHE = "gs://rumi-ac215-ml/scholar_inbox/cache/"
+METADATA_CACHE, PROFILES_CACHE = "metadata.jsonl", "profiles.jsonl"  # files in that folder
 DATASET = "https://github.com/avg-dev/scholar_inbox_datasets"
 # SHA-256 of rated_papers.csv -> the dataset repo's commit it came from (see SOURCE.txt).
 DATASET_COMMITS = {
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     api = ArxivApi(email) if email else None
     try:
         ids = sorted(set(profiles["arxiv_id"]) | set(rows["arxiv_id"]))
-        papers, paper_stats = fetch_metadata(ids, local(args.cache) / "metadata.jsonl", api)
+        papers, paper_stats = fetch_metadata(ids, local(args.cache) / METADATA_CACHE, api)
     finally:
         if api:
             api.close()
@@ -102,7 +103,7 @@ def main(argv: list[str] | None = None) -> None:
     key_file = os.environ.get("LLM_KEY_FILE", "/secrets/llm-service-account.json")
     client = gemini_client(key_file) if Path(key_file).exists() else None
     texts, profile_stats = write_profiles(
-        profiles, papers, local(args.cache) / "profiles.jsonl", client
+        profiles, papers, local(args.cache) / PROFILES_CACHE, client
     )
     log.info("profiles: %s", profile_stats)
     if set(texts) != set(rows["user_id"]):
@@ -122,6 +123,14 @@ def main(argv: list[str] | None = None) -> None:
                 "commit": DATASET_COMMITS.get(ratings_sha256, "unknown"),
                 "file": args.ratings,
                 "sha256": ratings_sha256,
+            },
+            # The caches as this run left them: with the source and params, they fix every row.
+            "caches": {
+                "folder": args.cache,
+                **{
+                    name: sha256(local(args.cache) / name)
+                    for name in (METADATA_CACHE, PROFILES_CACHE)
+                },
             },
             "params": {
                 "cutoff": CUTOFF.date().isoformat(),

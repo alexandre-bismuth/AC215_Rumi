@@ -63,7 +63,8 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
   - ids carry their source, as in the data model (ADR 0001): `item_id` `arxiv:2410.01234`, `profile_id` `scholar_inbox:7318`. Jackson's `train` and `evaluate` read `profile_id`, `profile_text`, `title`, `abstract` and `label`;
   - rows sorted by user, time and paper, and written as ASCII-only JSON, so the same input gives the same bytes;
   - never overwritten: the run stops at the start if `--out` already holds a snapshot, and files are opened in exclusive mode; a new version gets a new name;
-  - `manifest.json` is written last, so a folder without it is an incomplete snapshot.
+  - `manifest.json` is written last, so a folder without it is an incomplete snapshot;
+  - it records the SHA-256 of the ratings file and of both caches as the run left them: with the parameters and the code commit, they fix every row (since 11/07; for `20261106-full` they are the caches uploaded on 11/07, `metadata.jsonl` `cc900a35…`, `profiles.jsonl` `decd0d00…`).
 - **Calls only outside Vertex.** arXiv and Gemini are called only where their settings are given (a laptop's `.env` and key). On Vertex neither is set, so the step reads the bucket's caches and stops, saying what's missing, if they lack a paper or a profile. Why:
   - a pipeline run never spends money, never waits for arXiv, and needs no key or personal address in the image or the pipeline;
   - the data is fixed (dataset commit `92b0fac`), so the caches hold everything a run with the same parameters needs (checked 11/07: 159,493 papers and 5,171 profiles, none missing);
