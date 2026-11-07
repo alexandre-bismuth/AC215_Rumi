@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
-    # httpx logs every request with its full URL (100 paper ids each); keep only its warnings.
+    # httpx (arXiv) and httpx2 (google-genai's client) log every request, the arXiv ones with
+    # 100 paper ids each; keep only their warnings.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     main()
