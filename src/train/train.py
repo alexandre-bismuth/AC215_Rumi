@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import tempfile
 import time
 from collections import defaultdict
@@ -33,6 +34,11 @@ log = logging.getLogger("train")
 
 PROJECT = "rumi-ac215"
 MAX_TOKENS = 512  # same limit as embed
+# A batch holds at most one row per user (see BatchSamplers.NO_DUPLICATES below), so a user with
+# hundreds of 👍 ends up alone in tiny batches at the end of the epoch. Capping each user's 👍
+# keeps batches full and weighs users more equally, as evaluate does (ADR 0028).
+TRAIN_PER_USER = 32  # full snapshot: median user 17 👍, top 10% of users hold 43% of them
+VAL_PER_USER = 8  # validation only tracks the loss: a smaller, balanced set is enough
 # Qwen3-Embedding puts an instruction before each query (not before documents). Ours says what
 # the query is: a researcher's profile, looking for papers to read.
 PROFILE_PROMPT = (
@@ -56,13 +62,17 @@ def paper_text(row: dict) -> str:
     return f"{row['title']}\n{row['abstract']}"
 
 
-def build_triplets(rows: list[dict]) -> tuple[dict[str, list[str]], int]:
+def build_triplets(
+    rows: list[dict], per_user: int | None = None, seed: int = 0
+) -> tuple[dict[str, list[str]], int]:
     """One (profile, liked paper, disliked paper) triplet per 👍, using the same user's 👎.
 
     A user's 👎 are the "hard negatives": papers that looked close enough to be shown to them,
     and still got rejected. They are reused in turn if the user has fewer 👎 than 👍.
+    With per_user, a user with more 👍 keeps a random per_user of them (the same for a seed).
     Returns the triplets and how many 👍 were skipped because their user has no 👎 at all.
     """
+    rng = random.Random(seed)
     by_profile = defaultdict(lambda: {"text": "", "liked": [], "disliked": []})
     for row in rows:
         profile = by_profile[row["profile_id"]]
@@ -75,7 +85,11 @@ def build_triplets(rows: list[dict]) -> tuple[dict[str, list[str]], int]:
         if not profile["disliked"]:
             skipped += len(profile["liked"])
             continue
-        for i, liked in enumerate(profile["liked"]):
+        liked_papers = profile["liked"]
+        if per_user and len(liked_papers) > per_user:
+            kept = sorted(rng.sample(range(len(liked_papers)), per_user))
+            liked_papers = [liked_papers[i] for i in kept]
+        for i, liked in enumerate(liked_papers):
             triplets["profile"].append(profile["text"])
             triplets["liked"].append(liked)
             triplets["disliked"].append(profile["disliked"][i % len(profile["disliked"])])
@@ -130,8 +144,8 @@ def main() -> None:
     run_id = out.name
 
     # 1. Data: triplets from the train and validation users.
-    train, skipped = build_triplets(read_jsonl(data / "train.jsonl"))
-    val, _ = build_triplets(read_jsonl(data / "val.jsonl"))
+    train, skipped = build_triplets(read_jsonl(data / "train.jsonl"), TRAIN_PER_USER, args.seed)
+    val, _ = build_triplets(read_jsonl(data / "val.jsonl"), VAL_PER_USER, args.seed)
     log.info(
         "%d training triplets (%d 👍 skipped: user has no 👎), %d validation",
         len(train["profile"]),
@@ -180,7 +194,7 @@ def main() -> None:
         gradient_checkpointing=gpu,
         use_cpu=not gpu,  # without a CUDA GPU, the CPU (a Mac's MPS GPU runs out of memory)
         eval_strategy="steps" if val["profile"] else "no",
-        eval_steps=0.1,  # validation loss 10 times per run
+        eval_steps=0.25,  # validation loss 4 times per run: each pass costs minutes
         logging_steps=0.02,  # training loss 50 times per run
         save_strategy="no",
         report_to="wandb" if args.wandb_project else "none",
@@ -233,6 +247,8 @@ def main() -> None:
             "seed": args.seed,
             "max_tokens": MAX_TOKENS,
             "warmup": 0.1,
+            "train_per_user": TRAIN_PER_USER,
+            "val_per_user": VAL_PER_USER,
         },
         "profile_prompt": PROFILE_PROMPT,
         "triplets": {"train": len(train["profile"]), "val": len(val["profile"])},

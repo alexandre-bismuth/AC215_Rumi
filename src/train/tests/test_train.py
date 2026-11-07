@@ -95,3 +95,12 @@ def test_cuda_requested_without_a_gpu_stops(monkeypatch):
     with pytest.raises(SystemExit, match="no usable GPU: no driver"):
         train.pick_device("cuda")
     assert train.pick_device("cpu") == "cpu"
+
+
+def test_cap_keeps_a_random_few_liked_papers_per_user():
+    rows = [row("a", 1, f"A{i}") for i in range(10)] + [row("a", 0, "Ax")]
+    rows += [row("b", 1, "B1"), row("b", 0, "Bx")]
+    triplets, _ = train.build_triplets(rows, per_user=3, seed=1)
+    assert triplets["profile"] == ["profile of a"] * 3 + ["profile of b"]
+    assert triplets == train.build_triplets(rows, per_user=3, seed=1)[0]  # same seed, same rows
+    assert triplets != train.build_triplets(rows, per_user=3, seed=2)[0]
