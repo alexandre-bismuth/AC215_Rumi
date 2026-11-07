@@ -4,6 +4,7 @@ Each step is a container that reads and writes gs://rumi-ac215-ml. Until the rea
 a step runs placeholder.py in a plain Python image with the same arguments.
 
     uv run python pipeline.py --run --no-gpu   # train on CPU: tests the wiring when no L4 is free
+    uv run python pipeline.py --run --flex-start   # wait up to a day for an L4 (ADR 0027)
     uv run python pipeline.py                  # compile to pipeline.yaml only
     uv run python pipeline.py --run            # compile and submit to Vertex AI
     uv run python pipeline.py --run --snapshot 20261105-200   # reuse a snapshot, skip prepare
@@ -14,6 +15,9 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from google_cloud_pipeline_components.v1.custom_job import (
+    create_custom_training_job_from_component,
+)
 from kfp import compiler, dsl
 from register import register
 
@@ -51,6 +55,31 @@ def step(name: str, args: list[str]):
     return dsl.container_component(component)
 
 
+def on_l4(component, flex_start: bool = False):
+    """The step on one L4 (g2-standard-8), our Vertex training quota in us-central1 (ADR 0027).
+
+    Flex-start waits up to a day for a free L4 instead of failing after ~30 minutes. It needs
+    preemptible L4 quota and runs the step as a separate custom job, so it names our account.
+    """
+    if flex_start:
+        return create_custom_training_job_from_component(
+            component,
+            machine_type="g2-standard-8",
+            accelerator_type="NVIDIA_L4",
+            accelerator_count=1,
+            service_account=SERVICE_ACCOUNT,
+            strategy="FLEX_START",
+            max_wait_duration="86400s",
+        )
+
+    def task():
+        t = component()
+        t.set_accelerator_type("NVIDIA_L4").set_accelerator_limit(1)
+        return t.set_cpu_limit("8").set_memory_limit("32G")
+
+    return task
+
+
 def build(
     run_id: str,
     snapshot: str,
@@ -58,6 +87,7 @@ def build(
     hparams: dict,
     gpu: bool = True,
     serving_image: str = "",
+    flex_start: bool = False,
 ) -> dsl.graph_component.GraphComponent:
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
@@ -66,7 +96,7 @@ def build(
     def pipeline():
         prepare_task = step("prepare-data", ["--out", data])() if prepare else None
 
-        train_task = step(
+        train = step(
             "train",
             [
                 "--data",
@@ -86,10 +116,8 @@ def build(
                 "--wandb-project",
                 "rumi",
             ],
-        )()
-        if gpu:  # one L4 (g2-standard-8), the Vertex training quota in us-central1 (ADR 0027)
-            train_task.set_accelerator_type("NVIDIA_L4").set_accelerator_limit(1)
-            train_task.set_cpu_limit("8").set_memory_limit("32G")
+        )
+        train_task = (on_l4(train, flex_start) if gpu else train)()
         if prepare_task:
             train_task.after(prepare_task)
 
@@ -120,10 +148,15 @@ def main() -> None:
     parser.add_argument("--run", action="store_true", help="submit to Vertex AI after compiling")
     parser.add_argument("--snapshot", help="an existing training-data snapshot; skips prepare")
     parser.add_argument("--no-gpu", action="store_true", help="train on CPU (wiring tests)")
+    parser.add_argument(
+        "--flex-start", action="store_true", help="wait up to a day for an L4 (ADR 0027)"
+    )
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
+    if args.flex_start and args.no_gpu:
+        parser.error("--flex-start waits for an L4: it makes no sense with --no-gpu")
 
     git = ["git", "rev-parse", "--short", "HEAD"]
     commit = subprocess.run(git, check=False, capture_output=True, text=True).stdout.strip()
@@ -140,6 +173,7 @@ def main() -> None:
         prepare=not args.snapshot,
         hparams=hparams,
         gpu=not args.no_gpu,
+        flex_start=args.flex_start,
         serving_image=serving_image,
     )
     compiler.Compiler().compile(pipeline, "pipeline.yaml")

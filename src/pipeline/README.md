@@ -26,9 +26,12 @@ cd src/pipeline
 uv run python pipeline.py --run                        # all three steps
 uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, skip prepare-data
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
+uv run python pipeline.py --run --flex-start           # wait up to a day for an L4
 ```
 
-Follow a run in the console under **Vertex AI > Pipelines**. Runs go to us-central1, where we have one L4 for training: us-east4 had none free (ADR 0027).
+Follow a run in the console under **Vertex AI > Pipelines** (us-central1). Runs go there because us-east4 had no free L4 (ADR 0027).
+
+Without `--flex-start`, a GPU step fails if no L4 frees up within ~30 minutes. With it, Vertex waits up to a day; it needs the preemptible L4 quota.
 
 ## Test
 
