@@ -18,7 +18,8 @@ from kfp import compiler, dsl
 from register import register
 
 PROJECT = "rumi-ac215"
-REGION = "us-east4"  # ADR 0020
+REGION = "us-east4"  # ADR 0020: the bucket, images, embed and the Model Registry
+TRAINING_REGION = "us-central1"  # ADR 0027: the pipeline runs here; us-east4 had no free L4
 BUCKET = "gs://rumi-ac215-ml"
 SERVICE_ACCOUNT = f"rumi-pipeline@{PROJECT}.iam.gserviceaccount.com"
 BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
@@ -86,7 +87,7 @@ def build(
                 "rumi",
             ],
         )()
-        if gpu:  # one L4 (g2-standard-8), the Vertex training quota in us-east4 (ADR 0023)
+        if gpu:  # one L4 (g2-standard-8), the Vertex training quota in us-central1 (ADR 0027)
             train_task.set_accelerator_type("NVIDIA_L4").set_accelerator_limit(1)
             train_task.set_cpu_limit("8").set_memory_limit("32G")
         if prepare_task:
@@ -147,7 +148,7 @@ def main() -> None:
     if args.run:
         from google.cloud import aiplatform  # only needed to submit
 
-        aiplatform.init(project=PROJECT, location=REGION)
+        aiplatform.init(project=PROJECT, location=TRAINING_REGION)  # every step runs there
         job = aiplatform.PipelineJob(
             display_name=f"rumi-training-{run_id}",
             template_path="pipeline.yaml",

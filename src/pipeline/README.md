@@ -28,7 +28,7 @@ uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, sk
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
 ```
 
-Follow a run in the console under **Vertex AI > Pipelines**. Getting an L4 can take a while: the first run waited ~45 minutes for one (nothing is billed while waiting).
+Follow a run in the console under **Vertex AI > Pipelines**. Runs go to us-central1, where we have one L4 for training: us-east4 had none free (ADR 0027).
 
 ## Test
 
