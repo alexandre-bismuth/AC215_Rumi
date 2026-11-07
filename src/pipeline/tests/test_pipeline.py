@@ -45,3 +45,16 @@ def test_existing_snapshot_skips_prepare(tmp_path):
     tasks = spec["root"]["dag"]["tasks"]
     assert "prepare-data" not in tasks
     assert "dependentTasks" not in tasks["train"]
+
+
+def test_flex_start_waits_for_an_l4(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, flex_start=True)
+    assert set(spec["root"]["dag"]["tasks"]) == {"train", "evaluate", "register"}
+    job = spec["components"]["comp-train"]["inputDefinitions"]["parameters"]
+    assert job["strategy"]["defaultValue"] == "FLEX_START"
+    assert job["service_account"]["defaultValue"] == pipeline.SERVICE_ACCOUNT
+    pool = job["worker_pool_specs"]["defaultValue"][0]
+    assert pool["machine_spec"]["accelerator_type"] == "NVIDIA_L4"
+    assert "gs://rumi-ac215-ml/training-data/run1/" in pool["container_spec"]["args"]
+    evaluate = spec["components"]["comp-evaluate"]["inputDefinitions"]["parameters"]
+    assert evaluate["strategy"]["defaultValue"] == "FLEX_START"
