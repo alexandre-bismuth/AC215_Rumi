@@ -151,6 +151,9 @@ def main() -> None:
     parser.add_argument(
         "--flex-start", action="store_true", help="wait up to a day for an L4 (ADR 0027)"
     )
+    parser.add_argument(
+        "--region", default=TRAINING_REGION, help="where the run goes; us-east4 has an L4 too"
+    )
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -182,7 +185,7 @@ def main() -> None:
     if args.run:
         from google.cloud import aiplatform  # only needed to submit
 
-        aiplatform.init(project=PROJECT, location=TRAINING_REGION)  # every step runs there
+        aiplatform.init(project=PROJECT, location=args.region)  # every step runs there
         job = aiplatform.PipelineJob(
             display_name=f"rumi-training-{run_id}",
             template_path="pipeline.yaml",

@@ -27,6 +27,7 @@ uv run python pipeline.py --run                        # all three steps
 uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, skip prepare-data
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
 uv run python pipeline.py --run --flex-start           # wait up to a day for an L4
+uv run python pipeline.py --run --region us-east4      # our other L4 region
 ```
 
 Follow a run in the console under **Vertex AI > Pipelines** (us-central1). Runs go there because us-east4 had no free L4 (ADR 0027).
