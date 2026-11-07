@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 import train
 
 
@@ -83,3 +85,13 @@ def test_accepts_the_pipelines_arguments():
     )
     assert (args.epochs, args.lr, args.batch_size) == (1, 2e-5, 32)
     assert args.wandb_project == "rumi"
+
+
+def test_cuda_requested_without_a_gpu_stops(monkeypatch):
+    def no_driver():
+        raise RuntimeError("no driver")
+
+    monkeypatch.setattr(train.torch.cuda, "init", no_driver)
+    with pytest.raises(SystemExit, match="no usable GPU: no driver"):
+        train.pick_device("cuda")
+    assert train.pick_device("cpu") == "cpu"

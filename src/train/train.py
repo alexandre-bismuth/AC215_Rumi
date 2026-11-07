@@ -93,6 +93,20 @@ def wandb_key() -> str:
     return response.payload.data.decode().strip()
 
 
+def pick_device(wanted: str) -> str:
+    """The device to run on. With "cuda" (the pipeline's L4 steps), stop at once if no GPU is
+    usable instead of falling back to the CPU: one run trained on the CPU unnoticed (ADR 0027)."""
+    if wanted == "cpu" or (wanted == "auto" and not torch.cuda.is_available()):
+        return "cpu"
+    try:
+        torch.cuda.init()  # raises with the reason: no driver found, driver too old, ...
+    except Exception as e:
+        cuda = torch.version.cuda
+        raise SystemExit(f"no usable GPU: {e} (torch {torch.__version__}, CUDA {cuda})") from e
+    log.info("GPU: %s", torch.cuda.get_device_name())
+    return "cuda"
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """The arguments the training pipeline passes (src/pipeline/pipeline.py), plus --seed."""
     parser = argparse.ArgumentParser()
@@ -105,6 +119,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--wandb-project", help="log the run to W&B (omit to skip)")
+    parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     return parser.parse_args(argv)
 
 
@@ -129,7 +144,7 @@ def main() -> None:
     # 2. Model. On the GPU: float32 weights with bfloat16 math (mixed precision), the stable way
     # to fine-tune; gradient checkpointing recomputes activations instead of storing them, so
     # batches of 32 long texts fit in the L4's 24 GB. On CPU (local tests): plain float32.
-    gpu = torch.cuda.is_available()
+    gpu = pick_device(args.device) == "cuda"
     # The weights are stored in bfloat16, so float32 must be asked for explicitly.
     model = SentenceTransformer(
         args.base_model,

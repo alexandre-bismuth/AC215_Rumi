@@ -5,6 +5,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 
 # Print logs immediately; put the dependencies in /opt/venv and use them by default.
 ENV PYTHONUNBUFFERED=1 UV_PROJECT_ENVIRONMENT=/opt/venv PATH="/opt/venv/bin:$PATH"
+# Vertex AI mounts the GPU driver in /usr/local/nvidia; without this, torch can't find the GPU
+# (ADR 0027).
+ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib
 
 RUN useradd --create-home --uid 1000 app
 WORKDIR /app/train

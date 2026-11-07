@@ -27,7 +27,7 @@ import torch
 from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
 
-from train import MAX_TOKENS, PROFILE_PROMPT, local_path, paper_text, read_jsonl
+from train import MAX_TOKENS, PROFILE_PROMPT, local_path, paper_text, pick_device, read_jsonl
 
 log = logging.getLogger("evaluate")
 
@@ -86,10 +86,9 @@ def bm25_scores(users: list[dict]) -> list[list[float]]:
 
 
 def embedding_scores(
-    model_path: str, revision: str | None, users: list[dict], batch_size: int
+    model_path: str, revision: str | None, users: list[dict], batch_size: int, gpu: bool
 ) -> list[list[float]]:
     """Cosine similarity between each profile (with the training instruction) and each paper."""
-    gpu = torch.cuda.is_available()
     model = SentenceTransformer(
         model_path,
         revision=revision,
@@ -136,6 +135,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--bootstrap", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     return parser.parse_args(argv)
 
 
@@ -157,10 +157,13 @@ def main() -> None:
 
     # Every system's score for every candidate of every user.
     scores = {"bm25": bm25_scores(users)}
-    scores["base"] = embedding_scores(args.base_model, args.base_revision, users, args.batch_size)
+    gpu = pick_device(args.device) == "cuda"
+    scores["base"] = embedding_scores(
+        args.base_model, args.base_revision, users, args.batch_size, gpu
+    )
     if args.model != "base":
         model = str(local_path(args.model))
-        scores["fine_tuned"] = embedding_scores(model, None, users, args.batch_size)
+        scores["fine_tuned"] = embedding_scores(model, None, users, args.batch_size, gpu)
 
     # The same user resamples for every system, so their intervals and the gain are comparable.
     resamples = rng.integers(0, len(users), size=(args.bootstrap, len(users)))

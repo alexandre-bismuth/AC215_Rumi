@@ -95,6 +95,9 @@ def build(
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
 
+    # On an L4, train and evaluate stop if they can't see it instead of using the CPU (ADR 0027).
+    device = ["--device", "cuda" if gpu else "cpu"]
+
     @dsl.pipeline(name="rumi-training")
     def pipeline():
         prepare_task = step("prepare-data", ["--out", data])() if prepare else None
@@ -118,6 +121,7 @@ def build(
                 str(hparams["batch_size"]),
                 "--wandb-project",
                 "rumi",
+                *device,
             ],
         )
         train_task = (on_l4(train, flex_start) if gpu else train)()
@@ -133,6 +137,7 @@ def build(
             f"{model_dir}model/",
             "--out",
             f"{model_dir}metrics.json",
+            *device,
         ]
         evaluate = step("evaluate", eval_args)
         # embeds every test user's papers with two models: hours on a CPU at full size
