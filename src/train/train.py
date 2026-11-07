@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import torch
+import torch.nn.functional as F
 from datasets import Dataset
 from sentence_transformers import SentenceTransformer
 from sentence_transformers.sentence_transformer.losses import MultipleNegativesRankingLoss
@@ -39,6 +40,8 @@ MAX_TOKENS = 512  # same limit as embed
 # keeps batches full and weighs users more equally, as evaluate does (ADR 0028).
 TRAIN_PER_USER = 32  # full snapshot: median user 17 👍, top 10% of users hold 43% of them
 VAL_PER_USER = 8  # validation only tracks the loss: a smaller, balanced set is enough
+# ADR 0029 compares this cap (16, 32, 64) with weighting every 👍 by n^(power - 1), n being its
+# user's 👍: power 0 gives every user the same total weight, 0.5 a user's total grows as sqrt(n).
 # Qwen3-Embedding puts an instruction before each query (not before documents). Ours says what
 # the query is: a researcher's profile, looking for papers to read.
 PROFILE_PROMPT = (
@@ -79,7 +82,7 @@ def build_triplets(
         profile["text"] = row["profile_text"]
         profile["liked" if row["label"] == 1 else "disliked"].append(paper_text(row))
 
-    triplets = {"profile": [], "liked": [], "disliked": []}
+    triplets = {"profile": [], "liked": [], "disliked": [], "label": []}
     skipped = 0
     for profile in by_profile.values():
         if not profile["disliked"]:
@@ -90,10 +93,35 @@ def build_triplets(
             kept = sorted(rng.sample(range(len(liked_papers)), per_user))
             liked_papers = [liked_papers[i] for i in kept]
         for i, liked in enumerate(liked_papers):
+            triplets["label"].append(float(len(liked_papers)))  # the user's 👍, for user_weights
             triplets["profile"].append(profile["text"])
             triplets["liked"].append(liked)
             triplets["disliked"].append(profile["disliked"][i % len(profile["disliked"])])
     return triplets, skipped
+
+
+def user_weights(triplets: dict[str, list], power: float) -> None:
+    """Weights each triplet by n^(power - 1), n being its user's 👍, scaled to average 1 so the
+    learning rate means the same. power 1: every 👍 counts the same (no weighting); 0: every user
+    counts the same (1/n); 0.5: in between, as temperature sampling does for languages of very
+    different sizes (Arivazhagan et al. 2019, XLM). The weight goes in the "label" column."""
+    weights = [n ** (power - 1) for n in triplets["label"]]
+    mean = sum(weights) / len(weights) if weights else 1.0
+    triplets["label"] = [w / mean for w in weights]
+
+
+class WeightedRankingLoss(MultipleNegativesRankingLoss):
+    """MultipleNegativesRankingLoss (InfoNCE) with each row's term multiplied by its weight.
+
+    For each profile: cross-entropy of its liked paper against every paper in the batch (all
+    liked and disliked ones), as the library computes it with its default settings."""
+
+    def compute_loss_from_embeddings(self, embeddings: list[torch.Tensor], labels: torch.Tensor):
+        profiles, papers = embeddings[0], torch.cat(embeddings[1:])
+        scores = self.similarity_fct(profiles, papers) * self.scale
+        own = torch.arange(len(profiles), device=scores.device)  # row i's liked paper is paper i
+        per_row = F.cross_entropy(scores, own, reduction="none")
+        return (per_row * labels.to(per_row.dtype)).mean()
 
 
 def wandb_key() -> str:
@@ -132,6 +160,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--per-user", type=int, default=TRAIN_PER_USER, help="0: no cap")
+    parser.add_argument("--user-weight-power", type=float, default=1.0, help="1: no weighting")
     parser.add_argument("--wandb-project", help="log the run to W&B (omit to skip)")
     parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     return parser.parse_args(argv)
@@ -144,8 +174,11 @@ def main() -> None:
     run_id = out.name
 
     # 1. Data: triplets from the train and validation users.
-    train, skipped = build_triplets(read_jsonl(data / "train.jsonl"), TRAIN_PER_USER, args.seed)
+    cap = args.per_user or None
+    train, skipped = build_triplets(read_jsonl(data / "train.jsonl"), cap, args.seed)
     val, _ = build_triplets(read_jsonl(data / "val.jsonl"), VAL_PER_USER, args.seed)
+    user_weights(train, args.user_weight_power)
+    user_weights(val, 1.0)  # validation stays unweighted, so every run's loss is comparable
     log.info(
         "%d training triplets (%d 👍 skipped: user has no 👎), %d validation",
         len(train["profile"]),
@@ -171,7 +204,7 @@ def main() -> None:
 
     # InfoNCE: for each profile, the liked paper must score higher than its disliked paper and
     # than every other paper in the batch (the other users' papers: "in-batch negatives").
-    loss = MultipleNegativesRankingLoss(model)
+    loss = WeightedRankingLoss(model)
 
     if args.wandb_project:
         import wandb
@@ -247,7 +280,8 @@ def main() -> None:
             "seed": args.seed,
             "max_tokens": MAX_TOKENS,
             "warmup": 0.1,
-            "train_per_user": TRAIN_PER_USER,
+            "train_per_user": cap,
+            "user_weight_power": args.user_weight_power,
             "val_per_user": VAL_PER_USER,
         },
         "profile_prompt": PROFILE_PROMPT,

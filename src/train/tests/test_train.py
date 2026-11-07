@@ -52,7 +52,7 @@ def test_user_without_dislikes_is_skipped_and_counted():
 
 def test_user_with_only_dislikes_gives_nothing():
     triplets, skipped = train.build_triplets([row("a", 0, "Ax")])
-    assert triplets == {"profile": [], "liked": [], "disliked": []}
+    assert triplets == {"profile": [], "liked": [], "disliked": [], "label": []}
     assert skipped == 0
 
 
@@ -104,3 +104,40 @@ def test_cap_keeps_a_random_few_liked_papers_per_user():
     assert triplets["profile"] == ["profile of a"] * 3 + ["profile of b"]
     assert triplets == train.build_triplets(rows, per_user=3, seed=1)[0]  # same seed, same rows
     assert triplets != train.build_triplets(rows, per_user=3, seed=2)[0]
+
+
+def test_user_weights_from_one_per_like_to_one_per_user():
+    triplets = {"label": [4.0] * 4 + [1.0]}  # a user with 4 👍, another with 1
+    train.user_weights(triplets, 1.0)
+    assert triplets["label"] == [1.0] * 5
+    triplets = {"label": [4.0] * 4 + [1.0]}
+    train.user_weights(triplets, 0.0)  # each user's total is the same
+    assert sum(triplets["label"][:4]) == pytest.approx(triplets["label"][4])
+    assert sum(triplets["label"]) == pytest.approx(5)  # weights average 1
+    triplets = {"label": [4.0] * 4 + [1.0]}
+    train.user_weights(triplets, 0.5)  # in between: the 4-👍 user counts sqrt(4) = 2 times more
+    assert sum(triplets["label"][:4]) == pytest.approx(2 * triplets["label"][4])
+
+
+def test_weighted_loss_matches_the_library_with_equal_weights():
+    import torch
+    from sentence_transformers import util
+    from sentence_transformers.sentence_transformer.losses import MultipleNegativesRankingLoss
+
+    torch.manual_seed(0)
+    embeddings = [torch.randn(4, 8), torch.randn(4, 8), torch.randn(4, 8)]
+    ours = train.WeightedRankingLoss.compute_loss_from_embeddings
+    library = MultipleNegativesRankingLoss.compute_loss_from_embeddings
+    loss = train.WeightedRankingLoss.__new__(train.WeightedRankingLoss)
+    torch.nn.Module.__init__(loss)
+    defaults = MultipleNegativesRankingLoss.__new__(MultipleNegativesRankingLoss)
+    torch.nn.Module.__init__(defaults)
+    for module in (loss, defaults):  # the library's defaults, without loading a model
+        module.scale, module.similarity_fct = 20.0, util.cos_sim
+        module.gather_across_devices, module.directions = False, ("query_to_doc",)
+        module.partition_mode, module.hardness_mode, module.hardness_strength = "joint", None, 0.0
+    ones = torch.ones(4)
+    assert ours(loss, embeddings, ones) == pytest.approx(library(defaults, embeddings, ones).item())
+    # a row with weight 0 no longer counts
+    weights = torch.tensor([2.0, 0.0, 1.0, 1.0])
+    assert ours(loss, embeddings, weights) != pytest.approx(ours(loss, embeddings, ones).item())

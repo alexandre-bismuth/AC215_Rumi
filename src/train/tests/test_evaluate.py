@@ -32,6 +32,8 @@ def row(profile_id, label, title):
         "title": title,
         "abstract": "abstract",
         "label": label,
+        "rated_at": "2024-10-03T10:00:00",
+        "item_id": "arxiv:2409.01234",
     }
 
 
@@ -40,7 +42,13 @@ def test_users_need_a_liked_and_a_disliked_paper():
     users, dropped = evaluate.group_users(rows)
     assert dropped == 2
     assert users == [
-        {"profile": "profile a", "papers": ["A1\nabstract", "A2\nabstract"], "labels": [1, 0]}
+        {
+            "profile": "profile a",
+            "papers": ["A1\nabstract", "A2\nabstract"],
+            "labels": [1, 0],
+            "rated": ["2024-10", "2024-10"],
+            "arxiv": ["2024-09", "2024-09"],
+        }
     ]
 
 
@@ -80,3 +88,24 @@ def test_accepts_the_pipelines_arguments():
         ]
     )
     assert args.model == "gs://b/models/r1/model/"
+
+
+def test_arxiv_month_from_new_style_ids_only():
+    assert evaluate.arxiv_month("arxiv:2411.07650") == "2024-11"
+    assert evaluate.arxiv_month("arxiv:2411.07650v2") == "2024-11"
+    assert evaluate.arxiv_month("arxiv:cs/0501001") == ""
+
+
+def test_subset_keeps_only_users_with_both_labels_left():
+    users = [
+        {"labels": [1, 0, 1], "rated": ["2024-09", "2024-09", "2024-10"]},
+        {"labels": [1, 0], "rated": ["2024-09", "2024-10"]},  # one label per month: dropped
+    ]
+    scores = {"base": [[0.9, 0.1, 0.5], [0.2, 0.8]], "fine_tuned": [[0.1, 0.9, 0.5], [0.8, 0.2]]}
+    rng = np.random.default_rng(0)
+    result = evaluate.score_subset(users, scores, lambda u, i: u["rated"][i] == "2024-09", 50, rng)
+    assert result["users"] == 1
+    ndcg5 = result["metrics"]["ndcg@5"]
+    assert ndcg5["base"]["mean"] == 1.0 and ndcg5["fine_tuned"]["mean"] < 1.0
+    assert ndcg5["fine_tuned_minus_base"]["mean"] < 0
+    assert evaluate.score_subset(users, scores, lambda u, i: False, 50, rng) is None
