@@ -87,7 +87,22 @@ def test_the_client_identifies_itself_waits_and_retries(no_sleeping):
     assert len(calls) == 2
     assert "me@example.org" in calls[0].headers["User-Agent"]
     assert dict(calls[0].url.params) == {"id_list": "2004.12909", "max_results": "1"}
-    assert 15.0 in no_sleeping  # backed off after the 429
+    assert 60.0 in no_sleeping  # backed off a minute after the 429
+
+
+def test_the_client_waits_longer_each_time_then_gives_up(no_sleeping):
+    calls = []
+
+    def arxiv(request):
+        calls.append(request)
+        return httpx.Response(429, text="Rate exceeded.")
+
+    api = ArxivApi("me@example.org", transport=httpx.MockTransport(arxiv))
+    with pytest.raises(RuntimeError, match="giving up after 6 attempts"):
+        api.fetch(["2004.12909"])
+    assert len(calls) == 6
+    # The ~5 s between requests are shorter; the backoff waits are a minute and up.
+    assert [w for w in no_sleeping if w >= 60] == [60.0, 120.0, 240.0, 480.0, 960.0]
 
 
 def test_cache_lines_are_plain_json(tmp_path):

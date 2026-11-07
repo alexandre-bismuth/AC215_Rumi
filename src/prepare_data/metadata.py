@@ -6,6 +6,10 @@ only asks arXiv for the papers it doesn't have yet.
 arXiv's rules for its API, as in src/ingest_papers/arxiv_client.py (copied, not imported: steps
 never import each other, ADR 0009): at most one request every 3 s, and a User-Agent with a
 contact address.
+
+We go slower and wait longer than those rules, because arXiv rate-limits below them: on 11/06,
+at one request every ~3.9 s, it answered 429 after 110 and again after 199 requests (no
+Retry-After), and three retries within 45 s were not enough.
 """
 
 import json
@@ -20,14 +24,14 @@ log = logging.getLogger(__name__)
 
 API_URL = "https://export.arxiv.org/api/query"
 BATCH = 100  # ids per request
-API_INTERVAL_S = 3.0  # 3 s between requests
-RETRY_BACKOFF_S = 15.0  # without a Retry-After: wait 15 s, then 30 s
-MAX_ATTEMPTS = 3
+API_INTERVAL_S = 5.0  # arXiv asks for 3 s at least; 5 s to trigger its rate limit less often
+RETRY_BACKOFF_S = 60.0  # without a Retry-After: 1, 2, 4, 8, then 16 min (31 min in all)
+MAX_ATTEMPTS = 6
 ATOM = {"atom": "http://www.w3.org/2005/Atom"}
 
 
 def retry_wait(error: httpx.HTTPError, attempt: int) -> float:
-    """arXiv's Retry-After if it sent one, else 15 s, then 30 s."""
+    """arXiv's Retry-After if it sent one, else 1 min, doubling after each failure."""
     response = getattr(error, "response", None)  # timeouts have no response
     retry_after = response.headers.get("Retry-After", "") if response is not None else ""
     return float(retry_after) if retry_after.isdigit() else RETRY_BACKOFF_S * 2 ** (attempt - 1)
