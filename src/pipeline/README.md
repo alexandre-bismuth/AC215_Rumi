@@ -15,7 +15,7 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 
 Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`; the champion carries the `champion` alias. Nothing is deployed automatically: `embed` switches models by hand.
 
-**Status:** the first three steps are placeholders ([`placeholder.py`](placeholder.py)) that take the real arguments and write small fake files, so the pipeline can be tested before the real steps exist. A real step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
+**Status:** `train` and `evaluate` run the real code ([`src/train/`](../train/), one image for both), and `register` is real. `prepare-data` is still a placeholder ([`placeholder.py`](placeholder.py)) that takes the real arguments and writes small fake files; until it is real, run with `--snapshot` on an existing data set. A step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
 
 ## Run
 
@@ -26,9 +26,13 @@ cd src/pipeline
 uv run python pipeline.py --run                        # all three steps
 uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, skip prepare-data
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
+uv run python pipeline.py --run --flex-start           # wait up to a day for an L4
+uv run python pipeline.py --run --region us-east4      # our other L4 region
 ```
 
-Follow a run in the console under **Vertex AI > Pipelines**. Getting an L4 can take a while: the first run waited ~45 minutes for one (nothing is billed while waiting).
+Follow a run in the console under **Vertex AI > Pipelines** (us-central1). Runs go there because us-east4 had no free L4 (ADR 0027).
+
+Without `--flex-start`, a GPU step fails if no L4 frees up within ~30 minutes. With it, Vertex waits up to a day; it needs the preemptible L4 quota.
 
 ## Test
 
