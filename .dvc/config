@@ -1,0 +1,5 @@
+[core]
+    analytics = false
+    remote = gcs
+['remote "gcs"']
+    url = gs://rumi-ac215-ml/dvc_store

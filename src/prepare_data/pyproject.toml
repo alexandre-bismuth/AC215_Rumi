@@ -1,0 +1,19 @@
+[project]
+name = "prepare-data"
+version = "0.1.0"
+description = "Build a Scholar Inbox training-data snapshot for fine-tuning and evaluation (ADR 0022)"
+requires-python = "==3.12.*"
+dependencies = [
+    "google-genai>=2.31",
+    "httpx>=0.28.1",
+    "pandas>=3.1.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import the modules next to main.py

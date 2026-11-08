@@ -37,8 +37,9 @@ PLACEHOLDER = (
 )
 # src/train/: one image for both steps, tagged with the commit it was built from.
 TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"
+PREPARE_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/prepare-data:b187f58"  # src/prepare_data/
 IMAGES = {
-    "prepare-data": PLACEHOLDER,  # Rachel
+    "prepare-data": (PREPARE_IMAGE, []),  # the image's entrypoint: python main.py
     "train": (TRAIN_IMAGE, []),  # the image's entrypoint: python train.py
     "evaluate": (TRAIN_IMAGE, ["python", "evaluate.py"]),
 }
