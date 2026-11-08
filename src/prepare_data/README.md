@@ -26,6 +26,23 @@ On Vertex AI, the pipeline runs the image with `--out gs://rumi-ac215-ml/trainin
 
 The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commit it ([source](https://github.com/avg-dev/scholar_inbox_datasets)).
 
+## Versions (DVC)
+
+Snapshots are versioned with DVC (ADR 0014). Git holds only `training-data/<snapshot>.dvc`, a pointer with the folder's hash; the files are in `gs://rumi-ac215-ml/dvc_store/` (remote `gcs` in `.dvc/config`) and never in git (`training-data/.gitignore`). Versions are named by git tags `dataset_vNN`.
+
+| Snapshot | DVC hash | Size | Used by |
+|---|---|---|---|
+| `20261106-full` | `60f47583…` | 450 MB | the ADR 0029 training runs |
+| `20261106-200` | `cfa006e8…` | 23 MB | quick tests, the first GPU run |
+
+To get a snapshot back, from the repo root (after `gcloud auth application-default login`, with read access to the bucket):
+
+```bash
+uvx --from 'dvc[gs]==3.67.1' dvc pull training-data/20261106-full.dvc   # or check out a dataset_vNN tag first
+```
+
+On 11/08 this rebuilt both snapshots in a fresh clone in 29 s, every file matching its manifest's SHA-256. To add a snapshot: copy its folder into `training-data/`, then `dvc add training-data/<snapshot>`, `dvc push`, and commit the `.dvc` file.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -74,3 +91,4 @@ The raw data is CC BY-NC-ND 4.0: keep your copy outside the repo and never commi
 - **No `rumi_common`.** This step writes to a GCS snapshot folder with its own manifest (ADR 0022), not under `/data/`, and its rows are not one of the shared schemas. Like `src/pipeline/`, it doesn't need the shared code (ADR 0017: nothing before it's used).
 - **`gs://` paths as files.** Vertex AI mounts the bucket at `/gcs/<bucket>/`, so the step reads and writes plain files there instead of using a storage client.
 - **`ENTRYPOINT`, not `CMD`, in the Dockerfile.** The pipeline passes only arguments, which are appended to the entrypoint.
+- **DVC at the repo root, in `training-data/`** (named like the bucket folder): not under `/data/`, which git ignores, so the `.dvc` files couldn't be committed; not under `src/`, the Docker build context, so every image build would send 450 MB to Docker. DVC runs through `uvx` at a pinned version, so nothing is installed, and its usage analytics are off in `.dvc/config`.
