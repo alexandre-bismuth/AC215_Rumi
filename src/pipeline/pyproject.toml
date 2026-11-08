@@ -5,7 +5,8 @@ description = "The training pipeline on Vertex AI: prepare data, train, evaluate
 requires-python = "==3.12.*"
 dependencies = [
     "kfp>=2.18",
-    "google-cloud-aiplatform>=2.7",
+    "google-cloud-aiplatform>=1.14,<2",  # submits the run; gcpc needs < 2 (register pins its own)
+    "google-cloud-pipeline-components>=2.22",  # Flex-start for the L4 steps (ADR 0027)
 ]
 
 [dependency-groups]

@@ -4,7 +4,7 @@ import pipeline
 
 
 def compile_spec(tmp_path, **kwargs):
-    hparams = {"epochs": 1, "lr": 2e-5, "batch_size": 32}
+    hparams = {"epochs": 1, "lr": 2e-5, "batch_size": 32, "per_user": 0, "user_weight_power": 0.5}
     path = tmp_path / "pipeline.yaml"
     pipeline.compiler.Compiler().compile(
         pipeline.build("run1", hparams=hparams, **kwargs), str(path)
@@ -15,13 +15,29 @@ def compile_spec(tmp_path, **kwargs):
 def test_steps_and_paths(tmp_path):
     spec = compile_spec(tmp_path, snapshot="run1", prepare=True)
     tasks = spec["root"]["dag"]["tasks"]
-    assert set(tasks) == {"prepare-data", "train", "evaluate"}
+    assert set(tasks) == {"prepare-data", "train", "evaluate", "register"}
     assert tasks["evaluate"]["dependentTasks"] == ["train"]
+    assert tasks["register"]["dependentTasks"] == ["evaluate"]
     executors = spec["deploymentSpec"]["executors"]
     train = next(e["container"] for name, e in executors.items() if "train" in name)
     assert "gs://rumi-ac215-ml/training-data/run1/" in train["args"]
     assert "gs://rumi-ac215-ml/models/run1/" in train["args"]
     assert train["resources"]["accelerator"]["resourceCount"] == "1"
+    evaluate = next(e["container"] for name, e in executors.items() if "evaluate" in name)
+    assert evaluate["resources"]["accelerator"]["resourceCount"] == "1"
+    # One image for both steps: train uses its entrypoint, evaluate runs evaluate.py.
+    assert train["image"] == evaluate["image"] == pipeline.TRAIN_IMAGE
+    assert "command" not in train
+    assert evaluate["command"] == ["python", "evaluate.py"]
+
+
+def test_no_gpu_runs_both_steps_on_cpu(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, gpu=False)
+    for executor in spec["deploymentSpec"]["executors"].values():
+        assert "accelerator" not in executor["container"].get("resources", {})
+    executors = spec["deploymentSpec"]["executors"]
+    train = next(e["container"] for name, e in executors.items() if "train" in name)
+    assert train["resources"]["resourceMemoryLimit"] == "32G"  # enough to fine-tune on CPU
 
 
 def test_existing_snapshot_skips_prepare(tmp_path):
@@ -29,3 +45,30 @@ def test_existing_snapshot_skips_prepare(tmp_path):
     tasks = spec["root"]["dag"]["tasks"]
     assert "prepare-data" not in tasks
     assert "dependentTasks" not in tasks["train"]
+
+
+def test_flex_start_waits_for_an_l4(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, flex_start=True)
+    assert set(spec["root"]["dag"]["tasks"]) == {"train", "evaluate", "register"}
+    job = spec["components"]["comp-train"]["inputDefinitions"]["parameters"]
+    assert job["strategy"]["defaultValue"] == "FLEX_START"
+    assert job["service_account"]["defaultValue"] == pipeline.SERVICE_ACCOUNT
+    pool = job["worker_pool_specs"]["defaultValue"][0]
+    assert pool["machine_spec"]["accelerator_type"] == "NVIDIA_L4"
+    assert "gs://rumi-ac215-ml/training-data/run1/" in pool["container_spec"]["args"]
+    evaluate = spec["components"]["comp-evaluate"]["inputDefinitions"]["parameters"]
+    assert evaluate["strategy"]["defaultValue"] == "FLEX_START"
+
+
+def test_comparison_runs_skip_register_and_pass_the_weighting(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, steps="no-register")
+    assert set(spec["root"]["dag"]["tasks"]) == {"train", "evaluate"}
+    executors = spec["deploymentSpec"]["executors"]
+    args = next(e["container"] for name, e in executors.items() if "train" in name)["args"]
+    assert args[args.index("--per-user") + 1] == "0"
+    assert args[args.index("--user-weight-power") + 1] == "0.5"
+
+
+def test_register_alone_for_a_chosen_run(tmp_path):
+    spec = compile_spec(tmp_path, snapshot="run1", prepare=False, steps="register")
+    assert set(spec["root"]["dag"]["tasks"]) == {"register"}

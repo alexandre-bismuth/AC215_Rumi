@@ -1,0 +1,68 @@
+# train
+
+Fine-tunes Qwen3-Embedding-0.6B so that a researcher's profile text lands close to the papers they liked and far from the ones they rejected (`train.py`), then measures whether it ranks held-out researchers' papers better than the base model (`evaluate.py`). They are the `train` and `evaluate` steps of the training pipeline ([`src/pipeline/`](../pipeline/)), run on Vertex AI with one L4 GPU each, from the same image.
+
+## Training (`train.py`)
+
+1. **Reads** `train.jsonl` and `val.jsonl` from a training-data snapshot: one row per (user, paper, rating), with the user's profile text and the paper's title and abstract.
+2. **Builds triplets:** for each 👍, (profile, liked paper, one of the same user's 👎). A 👎 is a "hard negative": a paper close enough to be shown to that user, and still rejected. Users with no 👎 are skipped and counted.
+3. **Trains** with `MultipleNegativesRankingLoss` (InfoNCE): the liked paper must score higher than the disliked one and than every other paper in the batch. Batches never hold two rows of the same user, which would otherwise teach the model that the user's own liked paper is wrong.
+   - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally (ADR 0028).
+   - **Compared (ADR 0029):** `--per-user` 16, 32 or 64, or no cap with each 👍 weighted by n^(power − 1) (`--user-weight-power` 0: every user counts the same; 0.5: square-root, as multilingual models weigh languages).
+4. **Writes** `<out>/model/` (sentence-transformers format, bfloat16 like the base model) and `<out>/manifest.json`: data snapshot, base model and revision, settings, losses, GPU, W&B link, code commit.
+
+The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instruct: Given a researcher's profile, retrieve papers they would want to read`. It is saved with the model as the `profile` prompt.
+
+| Setting | Why |
+|---|---|
+| float32 weights, bfloat16 math on the GPU | Mixed precision: fast on the L4, stable updates |
+| Gradient checkpointing on the GPU | Recomputes activations instead of storing them, so batches of 32 long texts fit in 24 GB |
+| 512 tokens | Same limit as `embed` |
+| Learning rate warmup over 10% of steps | Avoids large early updates that undo the pretraining |
+
+## Evaluation (`evaluate.py`)
+
+Uses `test.jsonl`: researchers who never trained, with the papers they rated after the ones their profile was written from. For each of them, every system orders the same candidates (their rated papers), and **NDCG@5 and @10** score the order: each 👍 in the top k counts, less the lower it sits (1 / log2(rank + 1)), divided by the best possible score. 1 means every 👍 came first. Researchers without both a 👍 and a 👎 are left out (every order would score the same).
+
+| System | What it is |
+|---|---|
+| `random` | The average of 100 random orders. Researchers rate mostly papers they were already shown, so many candidates are 👍 and even this scores high: it is the floor to beat |
+| `bm25` | Keyword match (BM25) between the profile and each paper's title and abstract |
+| `base` | Qwen3-Embedding-0.6B as `embed` serves it today: cosine between the profile and each paper |
+| `fine_tuned` | The same, with the trained model |
+
+Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`, for `test` and `val`, each on all ratings, on fresh papers (on arXiv from the cutoff month on) and per month rated, to see drift. Runs are compared on `val`; `test` is only reported.
+
+Evaluation only runs the model forward, so the full 0.6B model fits on a laptop (~2.4 GB): `--model base` measures the base model and the baselines alone.
+
+## Run
+
+```bash
+cd src/train
+uv run python train.py --data <snapshot dir> --out <run dir>                 # without W&B
+WANDB_API_KEY=... uv run python train.py --data ... --out ... --wandb-project rumi
+uv run python evaluate.py --data <snapshot dir> --model <run dir>/model --out <run dir>/metrics.json
+uv run pytest
+```
+
+Paths can be local folders or `gs://` paths (on Vertex AI, which mounts buckets at `/gcs/`). On Vertex the W&B key comes from Secret Manager (`wandb-api-key`), never from the image.
+
+**On a laptop**, the full model doesn't fit: fine-tuning 0.6B parameters needs ~10 GB (weights, gradients and optimizer state). To test the code on a CPU, use a tiny model, which runs the same code in under a minute:
+
+```bash
+uv run python train.py --data <snapshot dir> --out /tmp/run1 --epochs 3 --lr 1e-4 \
+  --base-model sentence-transformers-testing/stsb-bert-tiny-safetensors --base-revision main
+```
+
+On a synthetic snapshot (40 users, 6 topics, each disliking papers from a neighbouring topic), the validation loss fell from 1.83 to 1.00.
+
+## Build and push
+
+```bash
+SHA=$(git rev-parse --short HEAD)
+IMG=us-east4-docker.pkg.dev/rumi-ac215/rumi/train
+docker buildx build --platform linux/amd64 -f src/train/Dockerfile \
+  --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA --provenance=false --push src
+```
+
+Then set the image in `IMAGES` in [`src/pipeline/pipeline.py`](../pipeline/pipeline.py).
