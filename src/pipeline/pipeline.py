@@ -29,8 +29,9 @@ PLACEHOLDER = (
     "python:3.12-slim-bookworm",
     ["python", "-c", Path(__file__).with_name("placeholder.py").read_text()],
 )
+PREPARE_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/prepare-data:b187f58"  # src/prepare_data/
 IMAGES = {
-    "prepare-data": PLACEHOLDER,  # Rachel
+    "prepare-data": (PREPARE_IMAGE, []),  # Rachel; the image's entrypoint: python main.py
     "train": PLACEHOLDER,  # Jackson, src/train/
     "evaluate": PLACEHOLDER,  # Jackson
 }
