@@ -24,5 +24,6 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.0 # this action publishes exact tags only
         with:
           version: "0.12.5"
+          enable-cache: false # train's PyTorch + CUDA filled the runner's disk when saving it
       - run: make lint
       - run: make test
