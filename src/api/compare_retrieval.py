@@ -11,7 +11,7 @@ rated 👍 or 👎. For each user, both approaches get the same job the daily di
 NDCG@5 and @10 score each ranking: high when the 👍 papers come first. Only what an approach
 returns counts, as only that reaches the digest.
 
-Pool size (--pool N, ADR 0031): every user gets exactly N candidates, to see how each approach
+Pool size (--pool N): every user gets exactly N candidates, to see how each approach
 holds up as the day grows. /context-search reads every candidate's abstract, so its cost and
 difficulty grow with N; /search's don't.
 - A user with more rated papers than N keeps N of them, at random, with both labels.
@@ -300,7 +300,9 @@ def score(users: list[dict], records: list[dict], seed: int) -> dict:
     resamples = [[rng.randrange(len(scored)) for _ in scored] for _ in range(BOOTSTRAP)]
     metrics = {}
     for k in CUTOFFS:
-        # "rated_only": the papers the user never rated are taken out of every ranking first.
+        # "rated_only": the papers the user never rated are taken out of every ranking first,
+        # after each is cut to the CONTEXT_LIMIT papers a digest shows: /search returns 50, so
+        # without the cut it would get 5 times more chances to reach a rated paper.
         for name, rated_only in ((f"ndcg@{k}", False), (f"ndcg@{k}_rated_only", True)):
             per_user = {system: [] for system in ("random", *systems)}
             for user, record in scored:
@@ -308,7 +310,7 @@ def score(users: list[dict], records: list[dict], seed: int) -> dict:
                           if p["rated"] or not rated_only}  # fmt: skip
                 per_user["random"].append(random_ndcg(labels, k, rng))
                 for system in systems:
-                    ranked = [i for i in record[system]["ranked"] if i in labels]
+                    ranked = [i for i in record[system]["ranked"][:CONTEXT_LIMIT] if i in labels]
                     per_user[system].append(ndcg(ranked, labels, k))
             metrics[name] = {system: summary(v, resamples) for system, v in per_user.items()}
             if pairs:

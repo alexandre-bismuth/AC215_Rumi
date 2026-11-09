@@ -148,6 +148,11 @@ def test_score_reports_rated_only_and_survives_context_search_failing(monkeypatc
     assert result["metrics"]["ndcg@5_rated_only"]["search"]["mean"] == 1.0
     assert result["metrics"]["ndcg@5"]["context_search"]["mean"] == 1.0
 
+    # Rated papers that /search ranks past the digest's length don't count, rated only or not.
+    deep = record | {"search": {"ranked": [*"x" * cr.CONTEXT_LIMIT, "a", "b"], "seconds": 0.2}}
+    result = cr.score([user], [deep], seed=0)
+    assert result["metrics"]["ndcg@5_rated_only"]["search"]["mean"] == 0.0
+
     failed = record | {"context_search": None}
     result = cr.score([user], [failed], seed=0)
     assert result["users_failed"] == 1
