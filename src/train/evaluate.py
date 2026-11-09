@@ -6,7 +6,7 @@ Reads:  <data>/test.jsonl and val.jsonl: users who never trained, with the paper
 Writes: <out> (metrics.json): NDCG@5 and @10 per system with 95% bootstrap intervals, and the
         fine-tuned model's gain over the base model with its own interval. For each split: on
         every rating, on fresh papers only (arXiv month at or after the cutoff), and per month
-        rated (to see drift). Runs are compared on val; test is reported (ADR 0029).
+        rated (to see drift). Runs are compared on val; test is reported.
 
     python evaluate.py --data <dir> --model <run dir>/model/ --out <run dir>/metrics.json
     python evaluate.py --data <dir> --model base --out base.json   # base model and baselines only

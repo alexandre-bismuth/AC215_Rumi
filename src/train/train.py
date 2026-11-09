@@ -37,10 +37,10 @@ PROJECT = "rumi-ac215"
 MAX_TOKENS = 512  # same limit as embed
 # A batch holds at most one row per user (see BatchSamplers.NO_DUPLICATES below), so a user with
 # hundreds of 👍 ends up alone in tiny batches at the end of the epoch. Capping each user's 👍
-# keeps batches full and weighs users more equally, as evaluate does (ADR 0028).
+# keeps batches full and weighs users more equally, as evaluate does.
 TRAIN_PER_USER = 32  # full snapshot: median user 17 👍, top 10% of users hold 43% of them
 VAL_PER_USER = 8  # validation only tracks the loss: a smaller, balanced set is enough
-# ADR 0029 compares this cap (16, 32, 64) with weighting every 👍 by n^(power - 1), n being its
+# We compared this cap (16, 32, 64) with weighting every 👍 by n^(power - 1), n being its
 # user's 👍: power 0 gives every user the same total weight, 0.5 a user's total grows as sqrt(n).
 # Qwen3-Embedding puts an instruction before each query (not before documents). Ours says what
 # the query is: a researcher's profile, looking for papers to read.
@@ -137,7 +137,7 @@ def wandb_key() -> str:
 
 def pick_device(wanted: str) -> str:
     """The device to run on. With "cuda" (the pipeline's L4 steps), stop at once if no GPU is
-    usable instead of falling back to the CPU: one run trained on the CPU unnoticed (ADR 0027)."""
+    usable instead of falling back to the CPU: one run trained on the CPU unnoticed."""
     if wanted == "cpu" or (wanted == "auto" and not torch.cuda.is_available()):
         return "cpu"
     try:

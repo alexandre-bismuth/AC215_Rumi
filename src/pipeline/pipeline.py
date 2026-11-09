@@ -1,10 +1,9 @@
-"""The training pipeline on Vertex AI: prepare data -> train -> evaluate -> register (ADRs 0022, 0026).
+"""The training pipeline on Vertex AI: prepare data -> train -> evaluate -> register.
 
-Each step is a container that reads and writes gs://rumi-ac215-ml. Until the real images exist,
-a step runs placeholder.py in a plain Python image with the same arguments.
+Each step is a container that reads and writes gs://rumi-ac215-ml.
 
     uv run python pipeline.py --run --no-gpu   # train on CPU: tests the wiring when no L4 is free
-    uv run python pipeline.py --run --flex-start   # wait up to a day for an L4 (ADR 0027)
+    uv run python pipeline.py --run --flex-start   # wait up to a day for an L4
     uv run python pipeline.py                  # compile to pipeline.yaml only
     uv run python pipeline.py --run            # compile and submit to Vertex AI
     uv run python pipeline.py --run --snapshot 20261105-200   # reuse a snapshot, skip prepare
@@ -22,8 +21,8 @@ from kfp import compiler, dsl
 from register import register
 
 PROJECT = "rumi-ac215"
-REGION = "us-east4"  # ADR 0020: the bucket, images, embed and the Model Registry
-TRAINING_REGION = "us-central1"  # ADR 0027: the pipeline runs here; us-east4 had no free L4
+REGION = "us-east4"  # the bucket, images, embed and the Model Registry
+TRAINING_REGION = "us-central1"  # the pipeline runs here: us-east4 rarely has a free L4
 BUCKET = "gs://rumi-ac215-ml"
 SERVICE_ACCOUNT = f"rumi-pipeline@{PROJECT}.iam.gserviceaccount.com"
 BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
@@ -59,7 +58,7 @@ def step(name: str, args: list[str]):
 
 
 def on_l4(component, flex_start: bool = False):
-    """The step on one L4 (g2-standard-8), our Vertex training quota in us-central1 (ADR 0027).
+    """The step on one L4 (g2-standard-8), our Vertex training quota in us-central1.
     Train and evaluate run one after the other, so they never need two at once.
 
     Flex-start waits up to a day for a free L4 instead of failing after ~30 minutes. It needs
@@ -94,12 +93,12 @@ def build(
     flex_start: bool = False,
     steps: str = "all",
 ) -> dsl.graph_component.GraphComponent:
-    """steps: "all"; "no-register" to compare runs on val first (ADR 0029); "register" to
+    """steps: "all"; "no-register" to compare runs on val first; "register" to
     register an existing run alone, once it has been chosen."""
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
 
-    # On an L4, train and evaluate stop if they can't see it instead of using the CPU (ADR 0027).
+    # On an L4, train and evaluate stop if they can't see it instead of using the CPU.
     device = ["--device", "cuda" if gpu else "cpu"]
 
     def register_task():
@@ -175,9 +174,7 @@ def main() -> None:
     parser.add_argument("--run", action="store_true", help="submit to Vertex AI after compiling")
     parser.add_argument("--snapshot", help="an existing training-data snapshot; skips prepare")
     parser.add_argument("--no-gpu", action="store_true", help="train on CPU (wiring tests)")
-    parser.add_argument(
-        "--flex-start", action="store_true", help="wait up to a day for an L4 (ADR 0027)"
-    )
+    parser.add_argument("--flex-start", action="store_true", help="wait up to a day for an L4")
     parser.add_argument(
         "--region", default=TRAINING_REGION, help="where the run goes; us-east4 has an L4 too"
     )
@@ -188,7 +185,7 @@ def main() -> None:
     parser.add_argument(
         "--user-weight-power", type=float, default=1.0, help="each 👍 weighs n^(power-1)"
     )
-    parser.add_argument("--label", help="added to the run id, e.g. cap16 (ADR 0029)")
+    parser.add_argument("--label", help="added to the run id, e.g. cap16")
     parser.add_argument("--no-register", action="store_true", help="stop after evaluate")
     parser.add_argument("--register", metavar="RUN_ID", help="register this existing run alone")
     args = parser.parse_args()
