@@ -59,6 +59,11 @@ Validation: 556 held-out researchers, a median of 20 rated papers each. The base
 ![Training charts of the cap64 run in W&B: loss, learning rate, gradient norm](../../docs/training-run/wandb-cap64-train.png)
 ![Validation charts of the cap64 run in W&B: loss and evaluation speed](../../docs/training-run/wandb-cap64-eval.png)
 
+W&B also records how to reproduce the run: the exact command (data snapshot, base model pinned to a revision, every setting), the machine (one NVIDIA L4 on Vertex AI) and the full configuration.
+
+![Overview of the cap64 run in W&B: command, runtime, hardware](../../docs/training-run/wandb-cap64-overview.png)
+![Configuration and final metrics of the cap64 run in W&B](../../docs/training-run/wandb-cap64-config.png)
+
 ## Run
 
 ```bash
