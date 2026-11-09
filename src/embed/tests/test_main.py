@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import main
 import numpy as np
 import pytest
@@ -42,9 +44,14 @@ def test_documents_are_embedded_without_a_prompt(client, stub):
     assert stub.prompt_names == [None]
 
 
-def test_queries_get_the_query_prompt(client, stub):
-    client.post("/embed", json={"texts": ["what is RRF?"], "kind": "query"})
-    assert stub.prompt_names == ["query"]
+def test_profiles_get_the_profile_prompt(client, stub):
+    client.post("/embed", json={"texts": ["I study accents."], "kind": "profile"})
+    assert stub.prompt_names == ["profile"]
+
+
+def test_the_profile_prompt_is_the_one_training_uses():
+    train = Path(__file__).parents[2] / "train" / "train.py"
+    assert repr(main.PROFILE_PROMPT)[1:-1] in train.read_text()
 
 
 @pytest.mark.parametrize("texts", [[], ["x"] * (main.MAX_TEXTS + 1)])

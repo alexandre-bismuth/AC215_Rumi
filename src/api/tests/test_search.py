@@ -19,8 +19,7 @@ RESULT = search.Result(
     published_at="2026-10-09T00:00:00Z",
     section_path=["2 Related Work"],
     text="Accent classification ...",
-    score=0.0325,
-    found_by=["keyword", "vector"],
+    score=0.62,
 )
 
 
@@ -48,7 +47,7 @@ def test_search_route_takes_no_query_in_the_url():
     assert client.get("/search", params={"q": "x"}).status_code == 405
 
 
-def test_a_query_is_embedded_with_the_query_instruction(monkeypatch):
+def test_a_profile_is_embedded_with_the_profile_instruction(monkeypatch):
     sent = []
 
     def post(url, json, headers, timeout):
@@ -60,16 +59,16 @@ def test_a_query_is_embedded_with_the_query_instruction(monkeypatch):
     monkeypatch.setattr(search, "EMBED_URL", "https://embed.test")
     monkeypatch.setattr(search, "embed_token", lambda: "token")
     monkeypatch.setattr(search.httpx, "post", post)
-    assert search.embed_query("accent classification") == [0.1, 0.2]
+    assert search.embed_profile("accent classification") == [0.1, 0.2]
     assert sent == [
-        ("https://embed.test/embed", {"texts": ["accent classification"], "kind": "query"})
+        ("https://embed.test/embed", {"texts": ["accent classification"], "kind": "profile"})
     ]
 
 
-def test_a_query_needs_the_embed_service(monkeypatch):
+def test_a_search_needs_the_embed_service(monkeypatch):
     monkeypatch.setattr(search, "EMBED_URL", "")
     with pytest.raises(search.Unavailable, match="EMBED_URL"):
-        search.embed_query("x")
+        search.embed_profile("x")
     # The route says what is missing, with a 503 rather than a bare 500.
     response = client.post("/search", json={"q": "x"})
     assert response.status_code == 503 and "EMBED_URL" in response.json()["detail"]

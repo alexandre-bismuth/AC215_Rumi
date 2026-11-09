@@ -19,13 +19,12 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 
 ## How `/search` works (`search.py`, Retrieval)
 
-1. **Embed the query** on the GPU service ([`embed`](../embed/README.md)) with the same model as the chunks, plus the model's instruction for queries. The first query after the service has scaled to zero waits ~45 s for it to wake; later ones took 0.2–0.7 s in our runs.
-2. **Two searches in Postgres** over one pipeline day's papers (the latest indexed, as the digest and `/context-search` use, unless the request gives `day`), 50 candidates each:
-   - *vector*: the chunks whose vectors are closest to the query's (cosine distance, HNSW index);
-   - *keyword*: the chunks that contain any of the query's words, after stemming (full-text search, GIN index), those with more of the words first.
-3. **Fuse them with reciprocal rank fusion (RRF):** each chunk scores 1 / (60 + its rank) in each list it appears in, and the two add up. A chunk that both searches found comes first; no score scales need to match.
+1. **Embed the user's profile** on the GPU service ([`embed`](../embed/README.md)) with the same model as the chunks, plus the instruction the model was trained with ("Given a researcher's profile, retrieve papers they would want to read"). The first request after the service has scaled to zero waits ~45 s for it to wake; later ones took 0.2–0.7 s in our runs.
+2. **Find the closest chunks in Postgres** over one pipeline day's papers (the latest indexed, as the digest and `/context-search` use, unless the request gives `day`): cosine distance, HNSW index. `score` is the cosine similarity.
 
-The vector side finds passages that mean the same thing in other words; the keyword side finds rare names and terms (a model name, a dataset) that embeddings can miss. Both run in one SQL statement, ~0.1–0.3 s on a whole day (~10,000 chunks). Logs give the query's length (not its text), the time of each part and the chunks returned.
+**Why vector only:** until MS3, a keyword search (any of the query's words, Postgres full-text search) was fused in with reciprocal rank fusion. On 556 held-out Scholar Inbox users, it ranked their papers worse: NDCG@5 0.856 with it, 0.869 without (paired 95% interval of the gain +0.005 to +0.023). A profile is a paragraph, and matching any of its words finds papers that share common ones. Either instruction, Qwen3's default or the training one, scored the same; we use the training one, which fine-tuned models need.
+
+One SQL statement, ~0.1 s on a whole day (~10,000 chunks). Logs give the profile's length (not its text), the time of each part and the chunks returned.
 
 Search from the command line, with db running and the day indexed (`src/index/`), using your own Google login:
 
@@ -34,7 +33,7 @@ cd src/api
 DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
   POSTGRES_PASSWORD_FILE=../../../secrets/postgres_password \
   EMBED_URL=https://embed-924630456969.us-east4.run.app \
-  uv run python search.py "does accent classification generalize across corpora when speakers are held out?"
+  uv run python search.py "I study accent classification, and whether it generalizes across corpora when speakers are held out."
 ```
 
 ## How `/context-search` works (`context_search.py`)

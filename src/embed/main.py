@@ -1,10 +1,10 @@
 """embed: an HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B.
 
 Runs on Cloud Run with one NVIDIA L4 in us-east4, or locally on CPU for tests and the
-fallback. index sends it the day's chunks in batches; the API sends it each search query.
+fallback. index sends it the day's chunks in batches; the API sends it each user's profile.
 
     GET  /health -> the model, revision, device and dtype in use
-    POST /embed  -> {"texts": [...], "kind": "document" | "query"} -> {"vectors": [[...], ...]}
+    POST /embed  -> {"texts": [...], "kind": "document" | "profile"} -> {"vectors": [[...], ...]}
 """
 
 import logging
@@ -27,6 +27,12 @@ MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))  # to tune on the L4
 MAX_TEXTS = 256  # per request: 256 vectors are ~5 MB of JSON, well under Cloud Run's 32 MB
+# The instruction put before a profile: the text src/train/train.py trains with (PROFILE_PROMPT;
+# a test checks they match). Fine-tuned models save it as their "profile" prompt; the base model
+# has none, so load_model adds it.
+PROFILE_PROMPT = (
+    "Instruct: Given a researcher's profile, retrieve papers they would want to read\nQuery: "
+)
 
 model = None  # loaded once at startup (lifespan), replaced by a stub in tests
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -42,6 +48,7 @@ def load_model() -> SentenceTransformer:
         MODEL, revision=MODEL_REVISION, device=device, model_kwargs={"dtype": dtype}
     )
     loaded.max_seq_length = MAX_TOKENS
+    loaded.prompts.setdefault("profile", PROFILE_PROMPT)
     log.info("loaded %s on %s (%s) in %.0f s", MODEL, device, dtype, time.perf_counter() - start)
     return loaded
 
@@ -59,8 +66,8 @@ app = FastAPI(title="embed", lifespan=lifespan)
 
 class EmbedRequest(BaseModel):
     texts: list[str] = Field(min_length=1, max_length=MAX_TEXTS)
-    # Documents are embedded as they are; queries get Qwen3's instruction prompt.
-    kind: Literal["document", "query"] = "document"
+    # Documents are embedded as they are; profiles get the instruction training used.
+    kind: Literal["document", "profile"] = "document"
 
 
 class EmbedResponse(BaseModel):
@@ -88,7 +95,7 @@ def embed(request: EmbedRequest) -> EmbedResponse:
     with lock:
         vectors = model.encode(
             request.texts,
-            prompt_name="query" if request.kind == "query" else None,
+            prompt_name="profile" if request.kind == "profile" else None,
             batch_size=BATCH_SIZE,
             normalize_embeddings=True,  # unit length, so cosine distance = 1 - dot product
             show_progress_bar=False,  # one log line per request instead (below)

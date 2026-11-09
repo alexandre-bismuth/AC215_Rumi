@@ -35,8 +35,7 @@ def chunk(item_id: str, n: int, section_path: list[str]) -> retrieval.Result:
     return retrieval.Result(
         chunk_id=f"{item_id}#c{n:04d}", item_id=item_id, title=paper["title"], url="",
         authors=paper["details"]["authors"], published_at=paper["published_at"],
-        section_path=section_path, text=f"Passage {n} of {item_id}.", score=1 / (60 + n),
-        found_by=["vector"],
+        section_path=section_path, text=f"Passage {n} of {item_id}.", score=1 - n / 100,
     )  # fmt: skip
 
 

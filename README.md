@@ -35,7 +35,7 @@ flowchart LR
 ```
 
 - **Pipeline:** each step runs in its own container, once per day of papers, and passes data to the next only through files in `data/`.
-- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. `/search` combines semantic and keyword search ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead ([In-context retrieval](#in-context-retrieval-like-skills)).
+- **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. `/search` returns the chunks closest to the user's profile ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead ([In-context retrieval](#in-context-retrieval-like-skills)).
 - **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. By default (`SEARCH_MODE=mock`) it shows example papers, so it runs without the database or keys; with `SEARCH_MODE=live`, "Relevant to you" comes from `/search` over the indexed day.
 - **Placeholders in Milestone 2:** summaries and reasons (the start of the abstract, the passage that matched) until an LLM writes them, and "Must see" (example papers) until Milestone 4.
 
@@ -148,13 +148,9 @@ While `db` runs, Postgres is reachable from this laptop at `localhost:5432` (use
 
 ## Retrieval example
 
-Once `index` has loaded a day, the API's `/search` finds the passages that best match a question. It embeds the question on the GPU service, runs two searches over the chunks in Postgres, and merges them:
+Once `index` has loaded a day, the API's `/search` finds the passages closest to a user's research profile: it embeds the profile on the GPU service, then Postgres returns the chunks nearest to it by cosine distance.
 
-1. **Vector search:** the 50 chunks closest to the question by cosine distance. It finds passages that say the same thing in other words.
-2. **Keyword search:** the 50 best chunks containing any of the question's words, after stemming (Postgres full-text search), ranked by `ts_rank_cd` (how many of the words appear and how close together; rare and common words weigh the same). It finds exact names and terms that embeddings can miss.
-3. **Reciprocal rank fusion:** each chunk scores 1 / (60 + its rank) in each list, and the scores add up, so chunks found by both searches come first.
-
-Details: [`src/api/README.md`](src/api/README.md#how-search-works-searchpy-retrieval).
+**Milestone 3 change:** `/search` is now vector only. In Milestone 2 it also ran a keyword search and fused the two with reciprocal rank fusion; on 556 held-out users that ranked their papers worse (NDCG@5 0.856 vs 0.869). The example below is from Milestone 2, with the hybrid search: its keyword-only results (6, 8 and 10) are gone now. Details: [`src/api/README.md`](src/api/README.md#how-search-works-searchpy-retrieval).
 
 **Example:** a question worded differently from the paper it should find (*Vision Transformers Learn Word Meaning from Images Alone*), with `db` running and the day indexed:
 

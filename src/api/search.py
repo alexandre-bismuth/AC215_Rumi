@@ -1,14 +1,15 @@
-"""/search: hybrid retrieval over the indexed chunks (Retrieval's router).
+"""/search: the chunks closest to a user's research profile (Retrieval's router).
 
-A query is embedded by the embed service (src/embed), then two searches run in Postgres, over one
-pipeline day's chunks (the latest indexed, unless the request names another):
-- vector: the chunks whose vectors are closest to the query's (pgvector, cosine distance);
-- keyword: the chunks that contain the query's words (Postgres full-text search).
-Their rankings are fused with reciprocal rank fusion (RRF): a chunk scores 1 / (60 + rank)
-in each list it appears in, and the scores add up, so a chunk both searches found comes first.
+The profile is embedded by the embed service (src/embed) with the instruction the model was
+trained with, then Postgres returns the chunks of one pipeline day (the latest indexed, unless the
+request names another) whose vectors are closest to it (pgvector, cosine distance).
+
+Vector only: on 556 held-out users, adding keyword search (fused with RRF) ranked their papers
+worse (NDCG@5 0.856 vs 0.869). A profile is a paragraph, and matching its every word finds papers
+that share common ones.
 
 Run as a script to search from the command line, with logs:
-    uv run python search.py "how do language models handle long contexts?"
+    uv run python search.py "I study how language models handle long contexts."
 """
 
 import logging
@@ -35,50 +36,24 @@ EMBED_URL = os.environ.get("EMBED_URL", "").rstrip("/")
 EMBED_TIMEOUT = 120  # s: waking the service after it has scaled to zero takes ~45 s
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
 PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
-CANDIDATES = 50  # chunks each search passes to the fusion
-RRF_K = 60  # RRF's usual constant: the higher, the less the very top ranks dominate
+CANDIDATES = 50  # the most chunks one request can ask for
 
-# Both searches and the fusion in one statement, over one day's papers.
+# One day's chunks, closest first.
 # - day: the requested one, or the latest indexed (as /context-search and the digest use).
-# - vector: <=> is cosine distance. At one day (~10k chunks) Postgres finds it faster to compare
-#   every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms) than to use the HNSW index on
-#   chunks.embedding; the index takes over as the table grows. With the index, the day filter
-#   applies after the approximate search, which could leave fewer than 50 chunks of that day:
-#   search() turns on pgvector's iterative scan, which keeps searching until it has enough.
-# - keyword: plainto_tsquery stems the query's words and joins them with AND; replacing the ANDs
-#   with ORs finds chunks with any of the words, and ts_rank_cd ranks those with more of them,
-#   closer together, first. It has no IDF: frequent words count as much as rare ones.
+# - <=> is cosine distance, so 1 - distance is the cosine similarity. At one day (~10k chunks)
+#   Postgres finds it faster to compare every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms)
+#   than to use the HNSW index on chunks.embedding; the index takes over as the table grows. With
+#   the index, the day filter applies after the approximate search, which could leave fewer chunks
+#   of that day than asked: search() turns on pgvector's iterative scan, which keeps searching
+#   until it has enough.
 SQL = """
-WITH day_items AS (
-    SELECT item_id FROM items
-    WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items)
-),
-vector AS (
-    SELECT chunk_id, RANK() OVER (ORDER BY embedding <=> %(vector)s::vector, chunk_id) AS r
-    FROM chunks
-    WHERE item_id IN (SELECT item_id FROM day_items)
-    ORDER BY embedding <=> %(vector)s::vector, chunk_id
-    LIMIT %(candidates)s
-),
-keyword AS (
-    SELECT chunk_id, RANK() OVER (ORDER BY ts_rank_cd(tsv, q) DESC, chunk_id) AS r
-    FROM chunks,
-         CAST(replace(plainto_tsquery('english', %(text)s)::text, ' & ', ' | ') AS tsquery) q
-    WHERE tsv @@ q AND item_id IN (SELECT item_id FROM day_items)
-    ORDER BY ts_rank_cd(tsv, q) DESC, chunk_id
-    LIMIT %(candidates)s
-),
-fused AS (
-    SELECT chunk_id, sum(1.0 / (%(rrf_k)s + r)) AS score, array_agg(found_by ORDER BY found_by) AS found_by
-    FROM (SELECT chunk_id, r, 'vector' AS found_by FROM vector
-          UNION ALL
-          SELECT chunk_id, r, 'keyword' FROM keyword) AS both_lists
-    GROUP BY chunk_id
-)
 SELECT c.chunk_id, c.item_id, i.title, i.url, i.details -> 'authors' AS authors,
-       i.published_at, c.section_path, c.text, f.score::float AS score, f.found_by
-FROM fused f JOIN chunks c USING (chunk_id) JOIN items i USING (item_id)
-ORDER BY f.score DESC, c.chunk_id
+       i.published_at, c.section_path, c.text,
+       (1 - (c.embedding <=> %(vector)s::vector))::float AS score
+FROM chunks c JOIN items i USING (item_id)
+WHERE c.item_id IN (SELECT item_id FROM items
+                    WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items))
+ORDER BY c.embedding <=> %(vector)s::vector, c.chunk_id
 LIMIT %(limit)s
 """
 
@@ -91,9 +66,9 @@ class Unavailable(Exception):
 
 class SearchRequest(BaseModel):
     """What to search for. Sent in the body, not the URL: URLs land in access logs (uvicorn's, and
-    Cloud Run's once deployed), and a query can hold a user's own words."""
+    Cloud Run's once deployed), and a profile holds a user's own words."""
 
-    q: str = Field(min_length=1, max_length=2000, description="What to search for")
+    q: str = Field(min_length=1, max_length=2000, description="A user's research profile")
     limit: int = Field(10, ge=1, le=CANDIDATES, description="At most this many chunks")
     day: date | None = Field(None, description="The pipeline day to search; default: the latest")
 
@@ -109,11 +84,10 @@ class Result(BaseModel):
     published_at: datetime
     section_path: list[str]  # e.g. ["6 Experiments", "6.2 Main results"]
     text: str  # the passage, as shown to users
-    score: float  # the RRF score: higher is better
-    found_by: list[str]  # ["keyword"], ["vector"] or ["keyword", "vector"]
+    score: float  # cosine similarity to the profile: higher is better
 
 
-# An identity token for embed lasts 1 h; fetching one per query would add a call to Google.
+# An identity token for embed lasts 1 h; fetching one per search would add a call to Google.
 _token = {"value": "", "expires": 0.0}
 
 
@@ -135,13 +109,13 @@ def embed_token() -> str:
     return token
 
 
-def embed_query(text: str) -> list[float]:
-    """The query's vector, with Qwen3's query instruction (chunks were embedded without it)."""
+def embed_profile(text: str) -> list[float]:
+    """The profile's vector, with the training instruction (chunks were embedded without one)."""
     if not EMBED_URL:
         raise Unavailable("EMBED_URL is not set: /search needs the embed service (README, Setup)")
     response = httpx.post(
         f"{EMBED_URL}/embed",
-        json={"texts": [text], "kind": "query"},
+        json={"texts": [text], "kind": "profile"},
         headers={"Authorization": f"Bearer {embed_token()}"},
         timeout=EMBED_TIMEOUT,
     )
@@ -160,26 +134,25 @@ def connect() -> psycopg.Connection:
 
 
 def search(text: str, limit: int = 10, day: date | None = None) -> list[Result]:
-    """The chunks of one day's papers that best match the query, best first.
+    """The chunks of one day's papers closest to the profile, best first.
 
     day: the pipeline day to search; None means the latest indexed one.
     """
     start = time.perf_counter()
-    vector = embed_query(text)
+    vector = embed_profile(text)
     embedded = time.perf_counter()
 
     with connect() as conn:
         # When Postgres uses the HNSW index, it returns at most ef_search rows (default 40):
-        # raise it above CANDIDATES.
+        # raise it above CANDIDATES, the largest limit.
         conn.execute("SET hnsw.ef_search = 100")
         # And when the day filter leaves fewer, keep searching the index, in exact order.
         conn.execute("SET hnsw.iterative_scan = strict_order")
-        params = {"vector": str(vector), "text": text, "day": day, "candidates": CANDIDATES,
-                  "rrf_k": RRF_K, "limit": limit}  # fmt: skip
+        params = {"vector": str(vector), "day": day, "limit": limit}
         results = [Result(**row) for row in conn.execute(SQL, params)]
 
-    # The query's length, not its text: queries can hold a user's own words.
-    log.info("query of %d characters: embedded in %.2f s, searched in %.3f s, %d results: %s",
+    # The profile's length, not its text: it holds a user's own words.
+    log.info("profile of %d characters: embedded in %.2f s, searched in %.3f s, %d results: %s",
              len(text), embedded - start, time.perf_counter() - embedded, len(results),
              [r.chunk_id for r in results])  # fmt: skip
     return results
@@ -187,17 +160,16 @@ def search(text: str, limit: int = 10, day: date | None = None) -> list[Result]:
 
 @router.post("/search")
 def search_route(request: SearchRequest) -> list[Result]:
-    """The chunks of one day's papers that best match q, best first: vector and keyword search,
-    fused with RRF."""
+    """The chunks of one day's papers closest to the profile q, best first."""
     return search(request.q, request.limit, request.day)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    query = sys.argv[1]
-    print(f"query: {query}\n")
-    for rank, r in enumerate(search(query), start=1):
-        print(f"{rank}. {r.score:.4f} ({' + '.join(r.found_by)}) {r.item_id}: {r.title}")
+    profile = sys.argv[1]
+    print(f"profile: {profile}\n")
+    for rank, r in enumerate(search(profile), start=1):
+        print(f"{rank}. {r.score:.4f} {r.item_id}: {r.title}")
         print(f"   {' > '.join(r.section_path)}")
         print(f"   {r.text[:300]}{'...' if len(r.text) > 300 else ''}\n")

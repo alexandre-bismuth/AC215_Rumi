@@ -1,4 +1,4 @@
-"""Tests for /search's SQL (the two searches and their fusion) on a real Postgres with pgvector.
+"""Tests for /search's SQL (one day's chunks, closest first) on a real Postgres with pgvector.
 
 They need a database: CI starts one (.github/workflows/ci.yml). Locally, they are skipped unless
 TEST_DATABASE_URL is set, e.g. with a throwaway container:
@@ -43,14 +43,10 @@ CREATE TABLE chunks (
 );
 """
 
-# The query's vector is [1, 0, 0] and its text "accent classification". With 2 candidates per
-# search:
-# - c0001 is closest to the query and has both words: first in both lists;
-# - c0002 is second closest but has neither word: vector only, rank 2;
-# - c0003 is far from the query but has one of the words: keyword only, rank 2;
-# - c0004 is far and has neither: in no list.
-# All four are from paper arxiv:1, of the latest day. Paper arxiv:0, of the day before, has a chunk
-# that matches the query perfectly, but a search covers one day only.
+# The profile's vector is [1, 0, 0]. c0001 points the same way, c0002 almost, c0003 and c0004 are
+# at right angles (similarity 0, a tie the chunk id breaks). All four are from paper arxiv:1, of
+# the latest day. Paper arxiv:0, of the day before, has a chunk that matches the profile perfectly,
+# but a search covers one day only.
 CHUNKS = [
     ("arxiv:1#c0001", [1, 0, 0], "Accent classification with DistilHuBERT"),
     ("arxiv:1#c0002", [0.9, 0.1, 0], "Speaker diarization benchmarks"),
@@ -58,7 +54,7 @@ CHUNKS = [
     ("arxiv:1#c0004", [0, 0, 1], "Robots that fold laundry"),
     ("arxiv:0#c0001", [1, 0, 0], "Accent classification"),
 ]
-QUERY = [1.0, 0.0, 0.0]
+PROFILE = [1.0, 0.0, 0.0]
 
 
 def connect() -> psycopg.Connection:
@@ -83,37 +79,23 @@ def database(monkeypatch):
                 "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
                 (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
             )
-    monkeypatch.setattr(search, "embed_query", lambda text: QUERY)
-    monkeypatch.setattr(search, "CANDIDATES", 2)
+    monkeypatch.setattr(search, "embed_profile", lambda text: PROFILE)
     monkeypatch.setattr(search, "connect", connect)
     yield
     with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
         conn.execute("DROP SCHEMA search_test CASCADE")
 
 
-def test_fusion_puts_what_both_searches_found_first(database):
-    results = search.search("accent classification")
-    # c0002 and c0003 tie at 1 / (60 + 2): the chunk id breaks the tie. c0004 is in no list.
-    assert [r.chunk_id for r in results] == ["arxiv:1#c0001", "arxiv:1#c0002", "arxiv:1#c0003"]
-    assert [r.found_by for r in results] == [["keyword", "vector"], ["vector"], ["keyword"]]
-    assert [r.score for r in results] == pytest.approx([2 / 61, 1 / 62, 1 / 62])
+def test_closest_chunks_come_first_with_their_cosine_similarity(database):
+    results = search.search("I study accents.")
+    assert [r.chunk_id for r in results] == [
+        "arxiv:1#c0001", "arxiv:1#c0002", "arxiv:1#c0003", "arxiv:1#c0004"
+    ]  # fmt: skip
+    assert [r.score for r in results] == pytest.approx([1, 0.9 / (0.82**0.5), 0, 0])
 
 
-def test_keyword_search_finds_any_of_the_words_after_stemming(database):
-    # "accents" stems to "accent"; c0001 has it, and c0003 has neither word of this query.
-    found_by = {r.chunk_id: r.found_by for r in search.search("accents")}
-    assert found_by == {"arxiv:1#c0001": ["keyword", "vector"], "arxiv:1#c0002": ["vector"]}
-
-
-def test_a_query_of_stop_words_only_still_gets_vector_results(database):
-    # plainto_tsquery drops "the" and "of", leaving an empty query that matches nothing.
-    results = search.search("the of")
-    assert [r.chunk_id for r in results] == ["arxiv:1#c0001", "arxiv:1#c0002"]
-    assert all(r.found_by == ["vector"] for r in results)
-
-
-def test_limit_cuts_the_fused_list_and_results_carry_their_paper(database):
-    [result] = search.search("accent classification", limit=1)
+def test_limit_cuts_the_list_and_results_carry_their_paper(database):
+    [result] = search.search("I study accents.", limit=1)
     assert result.chunk_id == "arxiv:1#c0001"
     assert (result.item_id, result.title, result.url) == (
         "arxiv:1",
@@ -125,8 +107,8 @@ def test_limit_cuts_the_fused_list_and_results_carry_their_paper(database):
 
 
 def test_a_search_covers_one_day_the_latest_by_default(database):
-    latest = search.search("accent classification")
+    latest = search.search("I study accents.")
     assert all(r.item_id == "arxiv:1" for r in latest)
-    [older] = search.search("accent classification", day=date(2026, 10, 8))
-    assert (older.chunk_id, older.found_by) == ("arxiv:0#c0001", ["keyword", "vector"])
-    assert search.search("accent classification", day=date(2026, 10, 7)) == []
+    [older] = search.search("I study accents.", day=date(2026, 10, 8))
+    assert (older.chunk_id, older.score) == ("arxiv:0#c0001", pytest.approx(1))
+    assert search.search("I study accents.", day=date(2026, 10, 7)) == []
