@@ -13,7 +13,7 @@ VERSION = r"v\d+$"  # e.g. the "v2" in 2410.01234v2
 def load_ratings(path: Path) -> tuple[pd.DataFrame, dict]:
     """The ratings as (user_id, arxiv_id, label, rated_at), plus counts of what was dropped and why.
 
-    label is 1 for 👍 and 0 for 👎 (ADR 0022); rated_at has no time zone (the source gives none).
+    label is 1 for 👍 and 0 for 👎; rated_at has no time zone (the source gives none).
     """
     # Every column as text: a file holding only new-style ids would otherwise be read as
     # numbers, turning 2410.10000 into 2410.1. Empty cells stay "" instead of becoming NaN.
@@ -27,8 +27,9 @@ def load_ratings(path: Path) -> tuple[pd.DataFrame, dict]:
 
     if not rows["rating"].isin(["1", "-1"]).all():
         raise ValueError(f"unexpected ratings: {sorted(set(rows['rating']) - {'1', '-1'})}")
-    # ADR 0006 deduplicates before splitting. The source has no repeated (user, paper) pair, so
-    # we fail loudly rather than silently pick one if a new version of the data adds some.
+    # Duplicates must go before splitting, or one rating could be both in a profile and in its
+    # rows. The source has no repeated (user, paper) pair, so we fail loudly rather than
+    # silently pick one if a new version of the data adds some.
     repeated = rows.duplicated(["user_id", "arxiv_id"], keep=False)
     if repeated.any():
         raise ValueError(f"{repeated.sum()} rows repeat a (user, paper) pair")

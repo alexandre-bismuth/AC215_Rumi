@@ -1,7 +1,7 @@
 [project]
 name = "prepare-data"
 version = "0.1.0"
-description = "Build a Scholar Inbox training-data snapshot for fine-tuning and evaluation (ADR 0022)"
+description = "Build a Scholar Inbox training-data snapshot for fine-tuning and evaluation"
 requires-python = "==3.12.*"
 dependencies = [
     "google-genai>=2.31",
