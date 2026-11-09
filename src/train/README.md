@@ -54,6 +54,11 @@ Validation: 556 held-out researchers, a median of 20 rated papers each. The base
 - **So `cap64` was registered but not promoted:** its test gain isn't clearly above 0, and `embed` keeps serving the base Qwen3-Embedding-0.6B.
 - **What we take from it:** the options differ by at most ~0.006 on validation, and the best one's gain doesn't hold on new researchers. How users are weighted isn't what limits fine-tuning; the training data and the profile text are the next things to improve.
 
+**The `cap64` run in W&B** (project `rumi`, run `20261107-190003-42c3ecd-cap64`): 93,075 triplets in 2,909 steps of 32. The training loss falls from 2.45 to about 1.72, and the validation loss, checked every ~730 steps, from 2.67 to 2.25. The learning rate warms up to 2e-5 over the first 10% of steps, then decays linearly to 0.
+
+![Training charts of the cap64 run in W&B: loss, learning rate, gradient norm](../../docs/training-run/wandb-cap64-train.png)
+![Validation charts of the cap64 run in W&B: loss and evaluation speed](../../docs/training-run/wandb-cap64-eval.png)
+
 ## Run
 
 ```bash
