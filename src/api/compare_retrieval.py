@@ -11,11 +11,20 @@ rated 👍 or 👎. For each user, both approaches get the same job the daily di
 NDCG@5 and @10 score each ranking: high when the 👍 papers come first. Only what an approach
 returns counts, as only that reaches the digest.
 
+Pool size (--pool N, ADR 0031): every user gets exactly N candidates, to see how each approach
+holds up as the day grows. /context-search reads every candidate's abstract, so its cost and
+difficulty grow with N; /search's don't.
+- A user with more rated papers than N keeps N of them, at random, with both labels.
+- A user with fewer gets papers they never rated, from the same file, scored as 👎: Scholar Inbox
+  showed users papers it expected them to like, so other papers are the rest of the day.
+- Pools are nested: a user's 25 papers are among their 50, and so on, so sizes differ only by
+  the papers added. Every user fills from the same shuffled list, as everyone sees the same day.
+- Each NDCG is also reported "rated only": the papers the user never rated are removed from the
+  ranking before scoring, to show how much the 👎 assumption matters.
+
 Differences from production, the same for both approaches:
 - Scholar Inbox gives titles and abstracts, not full text, so each paper is one chunk and
   /context-search's outlines are empty: it judges from abstracts alone.
-- A user's candidates are capped at 112 (one day of cs.CL papers on 10/09; 42 of 561 test users
-  have more), picked at random with both labels kept.
 
 Also measured: latency per request and Gemini's cost per request (one request per user per day,
 for the digest). /search pays no per-request API cost: one profile embedding on the shared GPU.
@@ -28,6 +37,8 @@ Run outside Docker, with the database up (make run, or docker compose up -d db),
     EMBED_URL=https://embed-924630456969.us-east4.run.app \\
     uv run python compare_retrieval.py --data <snapshot>/test.jsonl --out compare.json --users 20
 
+One run per pool size, e.g. for N in 25 50 100: ... --pool $N --out compare-$N.json
+
 After a change that only affects /search (e.g. embed serving a new model), add
 --reuse compare.json to keep that run's /context-search results: no Gemini calls, ~2 minutes.
 
@@ -35,6 +46,7 @@ Writes no profile or paper text: only ids, labels, ranks, times and token counts
 """
 
 import argparse
+import itertools
 import json
 import logging
 import math
@@ -52,7 +64,7 @@ import search
 log = logging.getLogger("compare")
 
 SCHEMA_NAME = "compare_retrieval"  # dropped and recreated on every run; never the real tables
-MAX_CANDIDATES = 112  # one day of cs.CL papers on 10/09
+POOL = 112  # candidates per user by default: one day of cs.CL papers on 10/09
 SEARCH_LIMIT = search.CANDIDATES  # /search's maximum: 50 chunks, here 50 papers
 CONTEXT_LIMIT = 10  # /context-search's maximum
 EMBED_BATCH = 256  # texts per embed request, as index sends them
@@ -90,41 +102,46 @@ CREATE TABLE chunks (
 """
 
 
-def read_users(path: str, max_candidates: int, seed: int) -> list[dict]:
-    """Each user's profile and candidate papers, with labels (1 = 👍, 0 = 👎).
+def read_users(path: str, pool: int, seed: int) -> list[dict]:
+    """Each user's profile and exactly `pool` candidate papers, with labels (1 = 👍, 0 = 👎) and
+    whether the user rated them.
 
     Users need a 👍 and a 👎, as in evaluate (with no 👍 there is nothing to find; with no 👎,
-    every order is perfect). Users with more candidates than the cap keep a random subset that
-    still has both labels.
+    every order is perfect). Their rated papers come first, in a random order that starts with a
+    👍 and a 👎 (so no pool loses a label), cut at `pool`; papers they never rated fill the rest.
+    The random draws don't depend on `pool`, so a smaller pool is always inside a larger one.
     """
     users: dict[str, dict] = {}
+    papers: dict[str, dict] = {}  # every paper in the file: title and abstract
     with open(path) as f:
         for line in f:
             row = json.loads(line)
             user = users.setdefault(
                 row["profile_id"],
-                {"profile_id": row["profile_id"], "profile": row["profile_text"], "papers": {}},
+                {"profile_id": row["profile_id"], "profile": row["profile_text"], "rated": {}},
             )
-            # A paper rated twice keeps its last label.
-            user["papers"][row["item_id"]] = {
-                "title": row["title"], "abstract": row["abstract"], "label": row["label"]
-            }  # fmt: skip
+            user["rated"][row["item_id"]] = row["label"]  # a paper rated twice keeps its last label
+            papers[row["item_id"]] = {"title": row["title"], "abstract": row["abstract"]}
 
     rng = random.Random(seed)
+    day = sorted(papers)
+    rng.shuffle(day)  # the shared list every pool is filled from
     kept = []
     for user in users.values():
-        ids = sorted(user["papers"])
-        if len(ids) > max_candidates:
-            likes = [i for i in ids if user["papers"][i]["label"] == 1]
-            dislikes = [i for i in ids if user["papers"][i]["label"] == 0]
-            # One of each first, so the subset can't lose a label; the rest at random.
-            first = [rng.choice(likes), rng.choice(dislikes)] if likes and dislikes else []
-            rest = rng.sample([i for i in ids if i not in first], max_candidates - len(first))
-            ids = sorted(first + rest)
-        user["papers"] = {i: user["papers"][i] for i in ids}
-        labels = [p["label"] for p in user["papers"].values()]
-        if 0 < sum(labels) < len(labels):
-            kept.append(user)
+        rated = user.pop("rated")
+        likes = sorted(i for i, label in rated.items() if label == 1)
+        dislikes = sorted(i for i, label in rated.items() if label == 0)
+        if not likes or not dislikes:
+            continue
+        first = [rng.choice(likes), rng.choice(dislikes)]
+        rest = sorted(set(rated) - set(first))
+        rng.shuffle(rest)
+        own = (first + rest)[:pool]
+        others = itertools.islice((i for i in day if i not in rated), pool - len(own))
+        user["papers"] = {
+            i: {**papers[i], "label": rated.get(i, 0), "rated": i in rated} for i in [*own, *others]
+        }
+        kept.append(user)
     return kept
 
 
@@ -189,17 +206,19 @@ def load_user(conn, user: dict, vectors: dict[str, list[float]]) -> None:
     """Replace the scratch tables' content with this user's candidates, as one pipeline day."""
     conn.execute("DELETE FROM items")
     day = datetime(2026, 10, 9, tzinfo=UTC)  # any date: every row has the same one
-    for item_id, paper in user["papers"].items():
-        conn.execute(
+    with conn.cursor() as cur:  # one batch per table: a pool can hold thousands of papers
+        cur.executemany(
             "INSERT INTO items VALUES (%s, %s, %s, %s, %s, %s, '{\"authors\": []}')",
-            (item_id, day.date(), paper["title"], paper["abstract"],
-             f"https://arxiv.org/abs/{item_id.removeprefix('arxiv:')}", day),
+            [(item_id, day.date(), paper["title"], paper["abstract"],
+              f"https://arxiv.org/abs/{item_id.removeprefix('arxiv:')}", day)
+             for item_id, paper in user["papers"].items()],
         )  # fmt: skip
         # No section path: /context-search's outline then says only the abstract is available.
-        conn.execute(
+        cur.executemany(
             "INSERT INTO chunks VALUES (%s, %s, 0, '{}', %s, %s)",
-            (f"{item_id}#c0000", item_id, paper["abstract"], str(vectors[item_id])),
-        )
+            [(f"{item_id}#c0000", item_id, paper["abstract"], str(vectors[item_id]))
+             for item_id, paper in user["papers"].items()],
+        )  # fmt: skip
 
 
 def reusable(path: str, args: argparse.Namespace) -> dict[str, dict]:
@@ -207,12 +226,12 @@ def reusable(path: str, args: argparse.Namespace) -> dict[str, dict]:
 
     /context-search never uses the embedding model, so its results stay valid when only /search
     changes (e.g. a new model in embed). Kept only if that run picked the same candidates (same
-    cap and seed, so the same papers per user) and used the same LLM.
+    pool and seed, so the same papers per user) and used the same LLM.
     """
     with open(path) as f:
         previous = json.load(f)
     same = {
-        "max_candidates": args.max_candidates,
+        "pool": args.pool,
         "seed": args.seed,
         "llm_model": os.environ.get("LLM_MODEL"),
     }
@@ -226,6 +245,7 @@ def run_user(user: dict, reused: dict | None = None) -> dict:
     """Both approaches on one user's candidates (already loaded): rankings, times and cost.
     reused: this user's record from an earlier run, whose /context-search part is kept."""
     record = {"profile_id": user["profile_id"], "candidates": len(user["papers"]),
+              "rated": sum(p["rated"] for p in user["papers"].values()),
               "likes": sum(p["label"] for p in user["papers"].values())}  # fmt: skip
 
     start = time.perf_counter()
@@ -249,9 +269,10 @@ def run_user(user: dict, reused: dict | None = None) -> dict:
         except Exception as error:  # noqa: BLE001 - recorded, and the user is left out
             log.warning("%s: context_search failed (attempt %d): %s",
                         user["profile_id"], attempt, error)  # fmt: skip
-            answer = None
+            answer, failure = None, str(error)
     if answer is None:
         record["context_search"] = None
+        record["context_search_error"] = failure[:300]  # e.g. the pool didn't fit its context
         return record
     record["context_search"] = {
         "ranked": [p.item_id for p in answer.results],
@@ -267,44 +288,60 @@ def run_user(user: dict, reused: dict | None = None) -> dict:
 
 
 def score(users: list[dict], records: list[dict], seed: int) -> dict:
-    """NDCG per approach with intervals, the paired gain, latency and cost."""
+    """NDCG per approach with intervals, the paired gain, latency and cost.
+
+    Scored on the users both approaches answered. If /context-search answered none (e.g. the
+    pool never fit its context), /search alone is scored, on every user.
+    """
     rng = random.Random(seed)
-    pairs = [(u, r) for u, r in zip(users, records, strict=True) if r["context_search"]]
-    resamples = [[rng.randrange(len(pairs)) for _ in pairs] for _ in range(BOOTSTRAP)]
+    rows = list(zip(users, records, strict=True))
+    pairs = [(u, r) for u, r in rows if r["context_search"]]
+    scored, systems = (pairs, ("search", "context_search")) if pairs else (rows, ("search",))
+    resamples = [[rng.randrange(len(scored)) for _ in scored] for _ in range(BOOTSTRAP)]
     metrics = {}
     for k in CUTOFFS:
-        per_user = {"random": [], "search": [], "context_search": []}
-        for user, record in pairs:
-            labels = {i: p["label"] for i, p in user["papers"].items()}
-            per_user["random"].append(random_ndcg(labels, k, rng))
-            for name in ("search", "context_search"):
-                per_user[name].append(ndcg(record[name]["ranked"], labels, k))
-        metrics[f"ndcg@{k}"] = {name: summary(v, resamples) for name, v in per_user.items()}
-        # The gain per user, then its interval: if it excludes 0, the difference isn't luck.
-        gain = [c - s for c, s in zip(per_user["context_search"], per_user["search"], strict=True)]
-        metrics[f"ndcg@{k}"]["context_search_minus_search"] = summary(gain, resamples)
+        # "rated_only": the papers the user never rated are taken out of every ranking first.
+        for name, rated_only in ((f"ndcg@{k}", False), (f"ndcg@{k}_rated_only", True)):
+            per_user = {system: [] for system in ("random", *systems)}
+            for user, record in scored:
+                labels = {i: p["label"] for i, p in user["papers"].items()
+                          if p["rated"] or not rated_only}  # fmt: skip
+                per_user["random"].append(random_ndcg(labels, k, rng))
+                for system in systems:
+                    ranked = [i for i in record[system]["ranked"] if i in labels]
+                    per_user[system].append(ndcg(ranked, labels, k))
+            metrics[name] = {system: summary(v, resamples) for system, v in per_user.items()}
+            if pairs:
+                # The gain per user, then its interval: if it excludes 0, the difference isn't luck.
+                gain = [c - s for c, s in
+                        zip(per_user["context_search"], per_user["search"], strict=True)]  # fmt: skip
+                metrics[name]["context_search_minus_search"] = summary(gain, resamples)
 
-    def timing(name: str) -> dict:
-        seconds = [r[name]["seconds"] for _, r in pairs]
+    def timing(system: str) -> dict:
+        seconds = [r[system]["seconds"] for _, r in scored]
         return {"median": round(statistics.median(seconds), 2),
                 "p95": round(percentile(seconds, 95), 2)}  # fmt: skip
 
-    costs = [r["context_search"]["cost"] for _, r in pairs]
-    returned = [len(r["context_search"]["ranked"]) for _, r in pairs]
-    return {
-        "users": len(pairs),
+    result = {
+        "users": len(scored),
         "users_failed": len(records) - len(pairs),
         "metrics": metrics,
-        "seconds": {"search": timing("search"), "context_search": timing("context_search")},
-        "context_search": {
+        "seconds": {system: timing(system) for system in systems},
+    }
+    if pairs:
+        costs = [r["context_search"]["cost"] for _, r in pairs]
+        tokens = [r["context_search"]["input_tokens"] for _, r in pairs]
+        returned = [len(r["context_search"]["ranked"]) for _, r in pairs]
+        result["context_search"] = {
             "cost_per_request": {
                 "mean": round(statistics.fmean(costs), 4),
                 "p95": round(percentile(costs, 95), 4),
             },
+            "input_tokens_median": statistics.median(tokens),
             "papers_returned_median": statistics.median(returned),
             "returned_none": sum(n == 0 for n in returned),
-        },
-    }
+        }
+    return result
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -312,7 +349,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data", required=True, help="test.jsonl (or val.jsonl) of a snapshot")
     parser.add_argument("--out", required=True, help="the JSON file to write")
     parser.add_argument("--users", type=int, default=0, help="a random sample of N users; 0: all")
-    parser.add_argument("--max-candidates", type=int, default=MAX_CANDIDATES)
+    parser.add_argument("--pool", type=int, default=POOL, help="candidates per user (at least 2)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--reuse", help="an earlier output: keep its /context-search results, rerun only /search"
@@ -323,7 +360,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     started = datetime.now(UTC)
-    users = read_users(args.data, args.max_candidates, args.seed)
+    if args.pool < 2:
+        raise SystemExit("--pool needs at least 2 papers: a 👍 and a 👎")
+    users = read_users(args.data, args.pool, args.seed)
     if args.users:
         users = sorted(random.Random(args.seed).sample(users, min(args.users, len(users))),
                        key=lambda u: u["profile_id"])  # fmt: skip
@@ -359,7 +398,7 @@ def main() -> None:
     result = {
         "started": started.isoformat(),
         "data": args.data,
-        "max_candidates": args.max_candidates,
+        "pool": args.pool,
         "seed": args.seed,
         "llm_model": os.environ.get("LLM_MODEL"),
         "context_search_reused_from": args.reuse,
@@ -372,9 +411,10 @@ def main() -> None:
 
     for name, value in result["metrics"].items():
         print(name, {system: v["mean"] for system, v in value.items()})
-        print("   gain interval:", value["context_search_minus_search"]["ci95"])
+        if "context_search_minus_search" in value:
+            print("   gain interval:", value["context_search_minus_search"]["ci95"])
     print("seconds:", result["seconds"])
-    print("context_search:", result["context_search"])
+    print("context_search:", result.get("context_search"), "failed:", result["users_failed"])
     log.info("wrote %s", args.out)
 
 
