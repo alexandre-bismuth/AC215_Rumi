@@ -9,7 +9,7 @@ An HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B. It runs
 | Request | Response |
 |---|---|
 | `GET /health` | `status`, `model`, `model_revision`, `device`, `dtype`, `cuda`, `gpu`, `git_commit` |
-| `POST /embed` | `{"texts": [...], "kind": "document" \| "query"}` (1–256 texts) → `{"vectors": [[...], ...]}`, 1024 normalized floats each |
+| `POST /embed` | `{"texts": [...], "kind": "document" \| "profile"}` (1–256 texts) → `{"vectors": [[...], ...]}`, 1024 normalized floats each |
 
 ## Run
 

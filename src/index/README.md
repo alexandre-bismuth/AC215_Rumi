@@ -1,6 +1,6 @@
 # index
 
-Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors) and by keywords (full-text search).
+Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors). Postgres also keeps a full-text index of the chunks, unused since `/search` went vector only.
 
 The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Run, when `EMBED_URL` is set (the default in Compose), and on this machine's CPU otherwise.
 
