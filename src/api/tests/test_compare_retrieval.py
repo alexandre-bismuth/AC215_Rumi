@@ -23,19 +23,41 @@ def test_read_users_keeps_users_with_both_labels(tmp_path):
     write_rows(data, [row("u1", "a", 1), row("u1", "b", 0),  # both labels: kept
                       row("u2", "a", 1), row("u2", "c", 1),  # no 👎: dropped
                       row("u3", "d", 0), row("u3", "d", 1), row("u3", "e", 0)])  # fmt: skip
-    users = cr.read_users(str(data), max_candidates=112, seed=0)
+    users = cr.read_users(str(data), pool=2, seed=0)
     assert [u["profile_id"] for u in users] == ["u1", "u3"]
     assert users[1]["papers"]["d"]["label"] == 1  # a paper rated twice keeps its last label
 
 
-def test_read_users_caps_candidates_and_keeps_both_labels(tmp_path):
+def test_read_users_cuts_a_large_pool_and_keeps_both_labels(tmp_path):
     data = tmp_path / "test.jsonl"
-    # One 👍 among 200 papers: the cap must not drop it.
+    # One 👍 among 200 papers: the cut must not drop it.
     write_rows(data, [row("u1", f"p{i:03d}", int(i == 137)) for i in range(200)])
     for seed in range(20):
-        (user,) = cr.read_users(str(data), max_candidates=10, seed=seed)
+        (user,) = cr.read_users(str(data), pool=10, seed=seed)
         assert len(user["papers"]) == 10
         assert user["papers"]["p137"]["label"] == 1
+        assert all(p["rated"] for p in user["papers"].values())
+
+
+def test_read_users_fills_a_small_pool_with_unrated_papers_as_dislikes(tmp_path):
+    data = tmp_path / "test.jsonl"
+    others = [row("u2", f"q{i}", i % 2) for i in range(20)]  # papers u1 never rated
+    write_rows(data, [row("u1", "a", 1), row("u1", "b", 0), row("u2", "a", 0), *others])
+    user = next(u for u in cr.read_users(str(data), pool=8, seed=0) if u["profile_id"] == "u1")
+    assert len(user["papers"]) == 8
+    assert {"a", "b"} <= set(user["papers"])  # all of u1's own papers
+    added = [p for i, p in user["papers"].items() if i not in ("a", "b")]
+    assert all(not p["rated"] and p["label"] == 0 for p in added)  # 👎, even if u2 liked them
+
+
+def test_read_users_pools_are_nested(tmp_path):
+    data = tmp_path / "test.jsonl"
+    rows = [row(f"u{u}", f"p{(u * 7 + i) % 90}", int(i < 3)) for u in range(5) for i in range(12)]
+    write_rows(data, rows)
+    for small, large in ((5, 10), (10, 40), (40, 80)):
+        by_user = {u["profile_id"]: set(u["papers"]) for u in cr.read_users(str(data), large, 3)}
+        for user in cr.read_users(str(data), small, 3):
+            assert set(user["papers"]) <= by_user[user["profile_id"]]
 
 
 def test_ndcg():
@@ -76,7 +98,7 @@ def previous_run(tmp_path, **changes):
     """An earlier output with one user's /context-search record."""
     record = {"profile_id": "u1", "candidates": 2, "likes": 1,
               "context_search": {"ranked": ["a"], "seconds": 9.0, "cost": 0.02}}  # fmt: skip
-    run = {"max_candidates": 112, "seed": 42, "llm_model": "gemini-x", "per_user": [record]}
+    run = {"pool": 112, "seed": 42, "llm_model": "gemini-x", "per_user": [record]}
     path = tmp_path / "previous.json"
     path.write_text(json.dumps(run | changes))
     return str(path)
@@ -97,7 +119,7 @@ def test_reuse_keeps_context_search_and_reruns_search(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cr.context_search, "context_search", no_gemini)
     user = {"profile_id": "u1", "profile": "p",
-            "papers": {"a": {"label": 1}, "b": {"label": 0}}}  # fmt: skip
+            "papers": {"a": {"label": 1, "rated": True}, "b": {"label": 0, "rated": True}}}  # fmt: skip
     record = cr.run_user(user, reused["u1"])
     assert record["search"]["ranked"] == ["b"]  # rerun
     assert record["context_search"]["ranked"] == ["a"]  # kept
@@ -105,9 +127,34 @@ def test_reuse_keeps_context_search_and_reruns_search(tmp_path, monkeypatch):
 
 def test_reuse_refuses_a_run_with_other_candidates_or_llm(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "gemini-x")
-    for change in ({"seed": 7}, {"max_candidates": 50}, {"llm_model": "gemini-y"}):
+    for change in ({"seed": 7}, {"pool": 50}, {"llm_model": "gemini-y"}):
         args = cr.parse_args(
             ["--data", "d", "--out", "o", "--reuse", previous_run(tmp_path, **change)]
         )
         with pytest.raises(SystemExit, match="can't reuse"):
             cr.reusable(args.reuse, args)
+
+
+def test_score_reports_rated_only_and_survives_context_search_failing(monkeypatch):
+    user = {"profile_id": "u1", "papers": {
+        "a": {"label": 1, "rated": True}, "b": {"label": 0, "rated": True},
+        "x": {"label": 0, "rated": False}}}  # fmt: skip
+    record = {"search": {"ranked": ["x", "a", "b"], "seconds": 0.2},
+              "context_search": {"ranked": ["a"], "seconds": 9.0, "cost": 0.02,
+                                 "input_tokens": 1000}}  # fmt: skip
+    result = cr.score([user], [record], seed=0)
+    # The unrated paper first costs /search a 👎 in the main score, and nothing once removed.
+    assert result["metrics"]["ndcg@5"]["search"]["mean"] < 1.0
+    assert result["metrics"]["ndcg@5_rated_only"]["search"]["mean"] == 1.0
+    assert result["metrics"]["ndcg@5"]["context_search"]["mean"] == 1.0
+
+    # Rated papers that /search ranks past the digest's length don't count, rated only or not.
+    deep = record | {"search": {"ranked": [*"x" * cr.CONTEXT_LIMIT, "a", "b"], "seconds": 0.2}}
+    result = cr.score([user], [deep], seed=0)
+    assert result["metrics"]["ndcg@5_rated_only"]["search"]["mean"] == 0.0
+
+    failed = record | {"context_search": None}
+    result = cr.score([user], [failed], seed=0)
+    assert result["users_failed"] == 1
+    assert set(result["metrics"]["ndcg@5"]) == {"random", "search"}
+    assert "context_search" not in result
