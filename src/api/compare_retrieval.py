@@ -275,11 +275,10 @@ def run_user(user: dict, reused: dict | None = None, systems: tuple[str, ...] = 
     }
 
     for name in (s for s in systems if s in LLMS):
-        same = reused and (reused["candidates"], reused["likes"]) == (
-            record["candidates"],
-            record["likes"],
-        )
-        if name == "context_search" and same:
+        if name == "context_search" and reused:
+            if (reused["candidates"], reused["likes"]) != (record["candidates"], record["likes"]):
+                # Rerunning would spend Gemini on what --reuse was meant to keep.
+                raise SystemExit(f"{user['profile_id']}: other candidates than the reused run")
             record[name] = reused[name]  # no Gemini call
             continue
         answer, failure = ask(name, user)
@@ -402,6 +401,8 @@ def main() -> None:
     if "context_search" in systems:
         log.info("/context-search: %d users reused from %s, %d to run",
                  len(users) - gemini_users, args.reuse, gemini_users)  # fmt: skip
+        if args.reuse and gemini_users:  # --reuse never calls /context-search
+            raise SystemExit(f"{gemini_users} users have no /context-search result in {args.reuse}")
     needs_gemini = "grep_search" in systems or ("context_search" in systems and gemini_users)
     if needs_gemini and (problem := context_search.missing_setup()):
         raise SystemExit(f"{args.systems} needs Gemini: {problem}")

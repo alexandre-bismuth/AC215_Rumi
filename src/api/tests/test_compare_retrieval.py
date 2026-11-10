@@ -189,3 +189,14 @@ def test_grep_search_runs_with_the_other_systems_and_gets_its_own_gains(monkeypa
     # /context-search answering no one (10,000 papers never fit) leaves grep scored on everyone.
     result = cr.score([user], [record | {"context_search": None}], seed=0, systems=systems)
     assert result["users"] == 1 and "context_search" not in result["metrics"]["ndcg@5"]
+
+
+def test_reuse_never_reruns_context_search_on_other_candidates(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "gemini-x")
+    args = cr.parse_args(["--data", "d", "--out", "o", "--reuse", previous_run(tmp_path)])
+    reused = cr.reusable(args.reuse, args)
+    monkeypatch.setattr(cr.search, "search", lambda q, limit: [])
+    user = {"profile_id": "u1", "profile": "p",
+            "papers": {"a": {"label": 1, "rated": True}, "c": {"label": 1, "rated": True}}}  # fmt: skip
+    with pytest.raises(SystemExit, match="other candidates"):
+        cr.run_user(user, reused["u1"])
