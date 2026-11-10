@@ -1,0 +1,63 @@
+# Build the api and frontend images and deploy both to Cloud Run when they change on main
+# (or by hand). Same setup as deploy-embed.yml.
+name: Deploy app
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/api/**", "src/frontend/**", ".github/workflows/deploy-app.yml"]
+  workflow_dispatch:
+
+concurrency: deploy-app # one deploy at a time; a newer push waits for the running one
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    env:
+      REPO: us-east4-docker.pkg.dev/rumi-ac215/rumi
+      # Cloud Run URLs are fixed: https://<service>-<project number>.<region>.run.app
+      API_URL: https://api-924630456969.us-east4.run.app
+      APP_URL: https://frontend-924630456969.us-east4.run.app
+      EMBED_URL: https://embed-924630456969.us-east4.run.app
+      DB_SECRET: rumi-db-password # the Secret Manager secret holding the database password
+    steps:
+      - uses: actions/checkout@v7
+      # Workload Identity Federation: GCP only trusts this repository's main branch.
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+      - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      - name: Build and push
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          docker build -f src/api/Dockerfile --build-arg GIT_COMMIT=$SHA -t $REPO/api:$SHA src
+          docker build -t $REPO/frontend:$SHA src/frontend
+          docker push $REPO/api:$SHA
+          docker push $REPO/frontend:$SHA
+          echo "SHA=$SHA" >> $GITHUB_ENV
+      # Private: only the frontend's service account may call it. Live search over Cloud SQL,
+      # embedding queries on embed. One instance at most, since profiles and feedback are still
+      # kept in memory: a second instance wouldn't see them. The database password is a Secret
+      # Manager secret, mounted as a file where search.py reads it.
+      - name: Deploy api
+        run: |
+          gcloud run deploy api --image $REPO/api:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-api@rumi-ac215.iam.gserviceaccount.com \
+            --no-allow-unauthenticated --port 9000 --cpu 1 --memory 1Gi \
+            --min-instances 0 --max-instances 1 --timeout 300 \
+            --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
+            --set-secrets "/secrets/postgres_password=${DB_SECRET}:latest" \
+            --set-env-vars "^;^SEARCH_MODE=live;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"
+      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
+      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js).
+      - name: Deploy frontend
+        run: |
+          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
+            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
+            --set-env-vars API_URL=$API_URL,API_AUTH=google
