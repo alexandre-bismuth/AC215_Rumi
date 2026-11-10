@@ -19,6 +19,7 @@ The footer shows whether the API answers on `GET /health`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `API_URL` | `http://localhost:9000` | Base URL of the Rumi API. It is read when each page is rendered, so the same image works anywhere. |
+| `API_AUTH` | none | `google` on Cloud Run: each call to the private API carries an identity token for the frontend's service account, from Cloud Run's metadata server, in the `X-Serverless-Authorization` header. Unset locally and in Compose. |
 
 ## Run with Docker
 
@@ -47,7 +48,9 @@ npm run lint    # ESLint with Next.js's recommended rules
 - `components/NavLinks.js`: the top-bar links, hidden on sign-in and onboarding.
 - `app/**/page.js`: one file per URL; the folder path is the URL.
 - `app/globals.css`: all styles.
-- `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`).
+- `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`), and adds the identity token on Cloud Run.
+
+**Deployed** on Cloud Run at https://frontend-924630456969.us-east4.run.app, with the API, by `.github/workflows/deploy-app.yml` ([`src/api/README.md`](../api/README.md#deployment-cloud-run)).
 - `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address. If the API refuses or can't be reached, the onboarding form comes back with a message.
 - `components/`: the parts several pages share (`ItemCard`, `FeedbackButtons`, `TimezoneField`, `NavLinks`).
 - `lib/format.js`: text helpers (the first three authors, then "et al.").

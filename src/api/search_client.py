@@ -74,8 +74,8 @@ def _to_item(row: dict) -> Item:
         description=textwrap.shorten(abstract, 600, placeholder=" ..."),
         abstract=abstract,
         submitted_date=row["published_at"].date().isoformat(),
-        # Figures aren't in the database yet; the detail page shows none (ADR 0019: from MS3
-        # a pipeline step stores the chosen 1–3).
+        # Figures aren't in the database yet, so the detail page shows none. A later pipeline
+        # step will pick 1–3 per paper and store them.
     )
 
 

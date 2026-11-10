@@ -17,6 +17,83 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}` (kept in memory in MS2) | Done |
 | `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview | Done |
 
+## Example requests
+
+Locally, with the API on port 9000 (`make app`, or `uv run python main.py` below). The responses shown are from mock mode (`SEARCH_MODE=mock`, the default); live mode returns the same shapes with the day's real papers.
+
+```bash
+API=http://localhost:9000
+
+curl $API/health
+# {"status":"ok"}
+
+curl $API/me
+# {"id":"dev-user","email":"dev@rumi.local"}
+
+# Onboarding: save the research description (1–2,000 characters), the weekly-email choice and
+# the browser's time zone. An empty description is refused with 422.
+curl -X POST $API/profile -H 'Content-Type: application/json' \
+  -d '{"interests": "I study accent classification and whether it generalizes across corpora.", "weekly_email": true, "timezone": "America/New_York"}'
+# {"interests":"I study accent classification ...","weekly_email":true,"timezone":"America/New_York"}
+
+# The digest: "Must see" and "Relevant to you" (empty until a profile is saved).
+curl $API/digest
+# {"date": "2026-11-10",
+#  "must_see": [{"id": "arxiv:2501.12948", "section": "must_see", ...}, {"id": "arxiv:2505.09388", ...}],
+#  "relevant": [{"id": "arxiv:2506.05176", "section": "relevant", "category": "cs.CL",
+#                "title": "Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models",
+#                "authors": ["Yanzhao Zhang", "Mingxin Li", ...], "summary": "Introduces a family of ...",
+#                "submitted_date": "2025-06-05", "reason_short": "Placeholder: ...", ...},
+#               ... 4 more]}
+
+# One paper: also its description, abstract, figures and reason_long. Unknown ids: 404.
+curl $API/items/arxiv:2506.05176
+curl $API/items/arxiv:0000.00000
+# {"detail":"No such paper"}
+
+# A 👍 or 👎 ("up" or "down"; anything else: 422).
+curl -X POST $API/feedback -H 'Content-Type: application/json' \
+  -d '{"item_id": "arxiv:2506.05176", "vote": "up"}'
+# {"saved":true}
+
+# The weekly email, as HTML.
+curl $API/email/preview
+
+# Search: needs the database and embed (/search), or Gemini (/context-search); otherwise
+# they answer 503 and say what is missing.
+curl -X POST $API/search -H 'Content-Type: application/json' \
+  -d '{"q": "I study accent classification and whether it generalizes across corpora.", "limit": 3}'
+curl -X POST $API/context-search -H 'Content-Type: application/json' \
+  -d '{"q": "I study accent classification and whether it generalizes across corpora."}'
+# Without them: {"detail":"Service unavailable: EMBED_URL is not set: ..."} (503)
+```
+
+In live mode on 2026-10-09, `GET /digest` took 0.37 s with `embed` awake (16.6 s when it had to wake up). Its `date` is the papers' day, and each relevant paper's `reason_short` names the section of its best passage, e.g. `"Matched: Abstract"`.
+
+**The deployed API** is private (below): call it with your own Google login, which has the Invoker role.
+
+```bash
+API=https://api-924630456969.us-east4.run.app
+curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" $API/health
+```
+
+## Deployment (Cloud Run)
+
+`.github/workflows/deploy-app.yml` deploys `api` and `frontend` on every push to `main` that changes `src/api/` or `src/frontend/`, or by hand (Actions > Deploy app > Run workflow). It builds both images, pushes them to Artifact Registry and deploys them to Cloud Run in us-east4, like `embed`.
+
+| | `api` | `frontend` |
+|---|---|---|
+| URL | https://api-924630456969.us-east4.run.app | https://frontend-924630456969.us-east4.run.app |
+| Who can call it | Only the frontend's service account and teammates (private) | Anyone |
+| Runs as | `rumi-api`: connects to Cloud SQL, reads the database password, calls `embed` | `rumi-frontend`: calls `api` |
+| Data | Live search over Cloud SQL `rumi-db` (the 2026-10-09 papers), queries embedded on `embed` | Gets everything from `api` |
+
+- **Why private:** without sign-in, a public API would let anyone run `/search` (our GPU) and `/context-search` (paid Gemini calls). Each page the frontend renders gets an identity token for its service account from Cloud Run's metadata server and sends it to the API (`src/frontend/lib/api.js`, `API_AUTH=google`).
+- **No key files:** the API calls `embed` as `rumi-api`, with an identity token from the same metadata server (`search.py`). The database password comes from Secret Manager (`rumi-db-password`), mounted as `/secrets/postgres_password`. The connection goes through Cloud Run's Cloud SQL connector (a Unix socket under `/cloudsql/`).
+- **One API instance at most:** profiles and feedback are still kept in memory, so a second instance wouldn't see them. They are also lost when the instance scales to zero after being idle; the digest then asks the user to describe their research again. Storing them in Cloud SQL comes with real sign-in.
+- **Not deployed with Gemini:** `/context-search` answers 503 on Cloud Run (no `llm-service-account` key there). The digest doesn't use it.
+- **Logs should hold no profile text:** profiles are sent in request bodies, which Cloud Run's request log doesn't record, and the API logs only their length. To check after a deploy: save a profile with a made-up word, open the digest, then search Logs Explorer for that word.
+
 ## How `/search` works (`search.py`, Retrieval)
 
 1. **Embed the user's profile** on the GPU service ([`embed`](../embed/README.md)) with the same model as the chunks, plus the instruction the model was trained with ("Given a researcher's profile, retrieve papers they would want to read"). The first request after the service has scaled to zero waits ~45 s for it to wake; later ones took 0.2–0.7 s in our runs.
@@ -81,11 +158,11 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEARCH_MODE` | `mock` | Where the digest's papers come from. `mock`: `mock_items.json`. `live`: the real search (needs the database and `embed`, below). Set it in `.env` |
-| `DATABASE_URL` | `postgresql://rumi@db:5432/rumi` | The Postgres `/search` reads, without the password; set in `docker-compose.yml` |
+| `DATABASE_URL` | `postgresql://rumi@db:5432/rumi` | The Postgres `/search` reads, without the password; set in `docker-compose.yml`, and on Cloud Run to Cloud SQL's socket (`deploy-app.yml`) |
 | `POSTGRES_PASSWORD_FILE` | `/secrets/postgres_password` | The database password |
 | `EMBED_URL` | none | The `embed` service; set in `docker-compose.yml`. `/search` answers 503 without it |
 | `APP_URL` | `http://localhost:3000` | Where the weekly email's links point |
-| `GOOGLE_APPLICATION_CREDENTIALS` | none | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`); outside Docker, your own login (`gcloud auth application-default login`) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | none | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`); outside Docker, your own login (`gcloud auth application-default login`); on Cloud Run, unset: the service's own account |
 | `LLM_KEY_FILE` | `/secrets/llm-service-account.json` | The key `/context-search` uses to call Gemini on Vertex AI (a service account allowed only that); the project is the key's |
 | `LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING` | none | The Gemini model, where it is served, and its thinking level (`low`, `medium` or `high`); set in `.env` (`.env.example`: `gemini-3.8-flash`, `us`, `low`). `/context-search` answers 503 without them |
 
