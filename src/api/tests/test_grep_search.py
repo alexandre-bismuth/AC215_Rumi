@@ -94,6 +94,7 @@ def test_tools_refuse_bad_calls_with_a_message(monkeypatch):
     for call, message in [
         (lambda: s.grep("("), "invalid pattern"),
         (lambda: s.grep("x" * (gs.MAX_PATTERN + 1)), "longer than"),
+        (lambda: s.grep("(a+)+b"), "nested quantifiers"),
         (lambda: s.read(["zzz"]), "unknown paper ids: zzz"),
         (lambda: s.read(["a"] * (gs.READ_AT_ONCE + 1)), "at most"),
     ]:

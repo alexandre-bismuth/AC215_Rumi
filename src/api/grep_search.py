@@ -33,6 +33,9 @@ MAX_READS = 50  # papers read in all
 READ_AT_ONCE = 10
 MAX_PATTERN = 200  # characters
 CONTEXT = 60  # characters shown on each side of a match
+# A quantified group holding a quantifier, e.g. (a+)+: Python's re has no timeout, and these can
+# take exponential time.
+NESTED = re.compile(r"\([^)]*[+*][^)]*\)[+*{]")
 
 TOOLS = types.Tool(
     function_declarations=[
@@ -40,7 +43,8 @@ TOOLS = types.Tool(
             name="grep",
             description="Find the papers whose title or abstract match a regular expression "
             "(Python syntax, case-insensitive). Lists each paper's id and title with the matched "
-            f"text, at most {MAX_MATCHES} papers, and how many more matched.",
+            f"text, at most {MAX_MATCHES} papers, in id order (not by relevance), and how many "
+            "more matched.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -131,6 +135,8 @@ class Searcher:
     def grep(self, pattern: str) -> tuple[str, str]:
         if len(pattern) > MAX_PATTERN:
             raise ValueError(f"pattern longer than {MAX_PATTERN} characters")
+        if NESTED.search(pattern):
+            raise ValueError("nested quantifiers like (a+)+ are not allowed")
         if self.greps >= MAX_GREPS:
             raise ValueError(f"limit reached: {MAX_GREPS} greps")
         try:
