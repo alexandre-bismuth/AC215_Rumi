@@ -9,8 +9,8 @@ from google.cloud import aiplatform
 from register import register
 
 
-def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", placeholder: bool = False):
-    result = {
+def metrics(gain_low: float, fine_tuned: float, data: str = "snap/"):
+    return {
         "data": data,
         "metrics": {
             "ndcg@5": {
@@ -19,9 +19,6 @@ def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", placeholder
             }
         },
     }
-    if placeholder:
-        result["placeholder"] = True
-    return result
 
 
 class FakeModel:
@@ -94,12 +91,6 @@ def test_gain_that_could_be_noise_is_recorded_not_promoted(run):
     decision = run(metrics(gain_low=-0.01, fine_tuned=0.40))
     assert not decision["promoted"] and "not clearly above 0" in decision["reason"]
     assert len(FakeModel.uploads) == 1 and not FakeRegistry.aliases
-
-
-def test_placeholder_is_not_registered(run):
-    decision = run(metrics(gain_low=0.01, fine_tuned=0.40, placeholder=True))
-    assert not decision["promoted"] and decision["version"] is None
-    assert not FakeModel.uploads
 
 
 def test_must_match_or_beat_the_champion(run):

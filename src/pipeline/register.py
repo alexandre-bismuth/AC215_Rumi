@@ -38,9 +38,7 @@ def register(
             pass
 
     # The rule, in order.
-    if result.get("placeholder"):
-        promoted, reason = False, "placeholder run: no real model to register"
-    elif (low := ndcg5(result)["fine_tuned_minus_base"]["ci95"][0]) <= 0:
+    if (low := ndcg5(result)["fine_tuned_minus_base"]["ci95"][0]) <= 0:
         promoted, reason = False, f"gain over base not clearly above 0 (95% interval from {low})"
     elif champion is None:
         promoted, reason = True, f"beats the base model (gain's 95% interval from {low})"
@@ -57,21 +55,20 @@ def register(
             promoted, reason = True, f"NDCG@5 {ours} >= champion's {theirs}"
 
     decision = {"run_id": run_id, "promoted": promoted, "reason": reason, "version": None}
-    if not result.get("placeholder"):
-        version = aiplatform.Model.upload(
-            display_name="rumi-embedder",
-            parent_model=parents[0].resource_name if parents else None,
-            artifact_uri=model,
-            serving_container_image_uri=serving_image,  # required; we serve with embed, no endpoint
-            is_default_version=promoted,
-            labels={"run_id": run_id},
-            description=reason,
+    version = aiplatform.Model.upload(
+        display_name="rumi-embedder",
+        parent_model=parents[0].resource_name if parents else None,
+        artifact_uri=model,
+        serving_container_image_uri=serving_image,  # required; we serve with embed, no endpoint
+        is_default_version=promoted,
+        labels={"run_id": run_id},
+        description=reason,
+    )
+    if promoted:
+        aiplatform.models.ModelRegistry(version.resource_name).add_version_aliases(
+            ["champion"], version=version.version_id
         )
-        if promoted:
-            aiplatform.models.ModelRegistry(version.resource_name).add_version_aliases(
-                ["champion"], version=version.version_id
-            )
-        decision["version"] = version.version_id
+    decision["version"] = version.version_id
     local(model).parent.joinpath("decision.json").write_text(json.dumps(decision, indent=2))
     print(decision)
     return reason
