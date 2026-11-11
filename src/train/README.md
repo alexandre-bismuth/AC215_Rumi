@@ -7,8 +7,8 @@ Fine-tunes Qwen3-Embedding-0.6B so that a researcher's profile text lands close 
 1. **Reads** `train.jsonl` and `val.jsonl` from a training-data snapshot: one row per (user, paper, rating), with the user's profile text and the paper's title and abstract.
 2. **Builds triplets:** for each 👍, (profile, liked paper, one of the same user's 👎). A 👎 is a "hard negative": a paper close enough to be shown to that user, and still rejected. Users with no 👎 are skipped and counted.
 3. **Trains** with `MultipleNegativesRankingLoss` (InfoNCE): the liked paper must score higher than the disliked one and than every other paper in the batch. Batches never hold two rows of the same user, which would otherwise teach the model that the user's own liked paper is wrong.
-   - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally (ADR 0028).
-   - **Compared (ADR 0029):** `--per-user` 16, 32 or 64, or no cap with each 👍 weighted by n^(power − 1) (`--user-weight-power` 0: every user counts the same; 0.5: square-root, as multilingual models weigh languages).
+   - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally.
+   - **Compared** (see [Results](#results)): `--per-user` 16, 32 or 64, or no cap with each 👍 weighted by n^(power − 1) (`--user-weight-power` 0: every user counts the same; 0.5: square-root, as multilingual models weigh languages).
 4. **Writes** `<out>/model/` (sentence-transformers format, bfloat16 like the base model) and `<out>/manifest.json`: data snapshot, base model and revision, settings, losses, GPU, W&B link, code commit.
 
 The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instruct: Given a researcher's profile, retrieve papers they would want to read`. It is saved with the model as the `profile` prompt.
@@ -34,6 +34,35 @@ Uses `test.jsonl`: researchers who never trained, with the papers they rated aft
 Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`, for `test` and `val`, each on all ratings, on fresh papers (on arXiv from the cutoff month on) and per month rated, to see drift. Runs are compared on `val`; `test` is only reported.
 
 Evaluation only runs the model forward, so the full 0.6B model fits on a laptop (~2.4 GB): `--model base` measures the base model and the baselines alone.
+
+## Results
+
+Five ways of handling users who rate far more than others, each trained once on the full snapshot (4,054 training users, seed 42, one epoch, one L4). In the training data the median user has 17 👍, the top 10% of users hold 43% of them, and one has 948.
+
+| Option | How | Val NDCG@5 | Gain over base [95%] | Gain on fresh papers | Training |
+|---|---|---|---|---|---|
+| **`cap64`** | ≤64 random 👍 per user | **0.8840** | **+0.0145 [+0.003, +0.027]** | +0.004 [−0.008, +0.017] | 7.1 h |
+| `w05` | every 👍 weighs 1/√n | 0.8808 | +0.0113 [−0.001, +0.023] | +0.006 [−0.007, +0.019] | 8.9 h |
+| `cap32` | ≤32 per user | 0.8795 | +0.0100 [−0.001, +0.023] | +0.005 [−0.008, +0.018] | 5.7 h |
+| `w0` | every 👍 weighs 1/n (each user counts the same) | 0.8781 | +0.0086 [−0.003, +0.020] | +0.000 [−0.013, +0.013] | 9.0 h |
+| `cap16` | ≤16 per user | 0.8778 | +0.0083 [−0.004, +0.020] | +0.004 [−0.010, +0.017] | 3.9 h |
+
+Validation: 556 held-out researchers, a median of 20 rated papers each. The base model scores 0.8695 (BM25 0.8125, random 0.7276). Evaluation adds ~0.6 h per run; the five cost about $37 of GPU time.
+
+- **The winner, picked on validation alone: `cap64`**, the only option whose gain stays clearly above 0.
+- **On test** (561 other researchers), checked once and only for the winner: base 0.8751, `cap64` 0.8802, gain **+0.0051 [−0.0069, +0.0173]**. On fresh papers (78% of test ratings) the gain is +0.000 [−0.013, +0.014]. By month rated, it's largest just after the cutoff (Sep 2024: +0.015) and around 0 from December, with every interval containing 0.
+- **So `cap64` was registered but not promoted:** its test gain isn't clearly above 0, and `embed` keeps serving the base Qwen3-Embedding-0.6B.
+- **What we take from it:** the options differ by at most ~0.006 on validation, and the best one's gain doesn't hold on new researchers. How users are weighted isn't what limits fine-tuning; the training data and the profile text are the next things to improve.
+
+**The `cap64` run in W&B** (project `rumi`, run `20261107-190003-42c3ecd-cap64`): 93,075 triplets in 2,909 steps of 32. The training loss falls from 2.45 to about 1.72, and the validation loss, checked every ~730 steps, from 2.67 to 2.25. The learning rate warms up to 2e-5 over the first 10% of steps, then decays linearly to 0.
+
+![Training charts of the cap64 run in W&B: loss, learning rate, gradient norm](../../docs/training-run/wandb-cap64-train.png)
+![Validation charts of the cap64 run in W&B: loss and evaluation speed](../../docs/training-run/wandb-cap64-eval.png)
+
+W&B also records how to reproduce the run: the exact command (data snapshot, base model pinned to a revision, every setting), the machine (one NVIDIA L4 on Vertex AI) and the full configuration.
+
+![Overview of the cap64 run in W&B: command, runtime, hardware](../../docs/training-run/wandb-cap64-overview.png)
+![Configuration and final metrics of the cap64 run in W&B](../../docs/training-run/wandb-cap64-config.png)
 
 ## Run
 

@@ -1,4 +1,4 @@
-"""The register step (ADR 0026): a new model becomes the champion only if it beats the current one.
+"""The register step: a new model becomes the champion only if it beats the current one.
 
 Every real model is recorded as a version of `rumi-embedder` in the Vertex AI Model Registry; the
 `champion` alias moves only when the rule passes. The decision is written next to the model.
@@ -37,7 +37,7 @@ def register(
         except NotFound:  # no fine-tuned champion yet: the base model is the one to beat
             pass
 
-    # The rule, in order (ADR 0026).
+    # The rule, in order.
     if result.get("placeholder"):
         promoted, reason = False, "placeholder run: no real model to register"
     elif (low := ndcg5(result)["fine_tuned_minus_base"]["ci95"][0]) <= 0:

@@ -15,24 +15,34 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 
 Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`; the champion carries the `champion` alias. Nothing is deployed automatically: `embed` switches models by hand.
 
-**Status:** `train` and `evaluate` run the real code ([`src/train/`](../train/), one image for both), and `register` is real. `prepare-data` is still a placeholder ([`placeholder.py`](placeholder.py)) that takes the real arguments and writes small fake files; until it is real, run with `--snapshot` on an existing data set. A step is plugged in by setting its image in `IMAGES` in [`pipeline.py`](pipeline.py).
+**Status:** all four steps run real code: `prepare-data` from [`src/prepare_data/`](../prepare_data/), `train` and `evaluate` from [`src/train/`](../train/) (one image for both), and `register` here. A step's image is set in `IMAGES` in [`pipeline.py`](pipeline.py).
 
 ## Run
 
-Needs `gcloud auth application-default login`.
+Needs both logins: `gcloud auth application-default login` (the Python SDK submits the run) and `gcloud auth login` (`pipeline.py` asks the `gcloud` CLI which image `embed` serves, which the Model Registry records).
 
 ```bash
 cd src/pipeline
-uv run python pipeline.py --run                        # all three steps
+uv run python pipeline.py --run                        # all four steps
 uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, skip prepare-data
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
 uv run python pipeline.py --run --flex-start           # wait up to a day for an L4
 uv run python pipeline.py --run --region us-east4      # our other L4 region
 ```
 
-Follow a run in the console under **Vertex AI > Pipelines** (us-central1). Runs go there because us-east4 had no free L4 (ADR 0027).
+Follow a run in the console under **Vertex AI > Pipelines** (us-central1 by default: us-east4 rarely has a free L4).
 
 Without `--flex-start`, a GPU step fails if no L4 frees up within ~30 minutes. With it, Vertex waits up to a day; it needs the preemptible L4 quota.
+
+**Comparing training settings.** Run each option without registering, pick the best on the validation set, then register that one alone. Choosing on validation keeps the test score an honest estimate for the model we keep.
+
+```bash
+uv run python pipeline.py --run --snapshot <snapshot> --no-register --label cap64 --per-user 64
+uv run python pipeline.py --run --snapshot <snapshot> --no-register --label w05 --per-user 0 --user-weight-power 0.5
+uv run python pipeline.py --run --snapshot <snapshot> --register <run_id>   # the winner only
+```
+
+`--per-user` caps each user's 👍 (0: no cap) and `--user-weight-power` weighs each 👍 by n^(power − 1); [`src/train/`](../train/README.md#results) explains both and has the results.
 
 ## Test
 

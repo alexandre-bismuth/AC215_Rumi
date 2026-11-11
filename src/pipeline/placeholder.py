@@ -1,5 +1,5 @@
 """Stands in for a pipeline step until its real image exists. Takes the step's real arguments
-(ADR 0022) and writes small fake outputs, so the pipeline's wiring can be tested end to end.
+and writes small fake outputs, so the pipeline's wiring can be tested end to end.
 Vertex mounts the bucket at /gcs/<bucket>/, so plain file writes land in GCS."""
 
 import argparse

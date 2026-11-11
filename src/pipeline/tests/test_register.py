@@ -1,4 +1,4 @@
-"""The register step's rule (ADR 0026), run locally with the Vertex AI SDK replaced by fakes."""
+"""The register step's rule, run locally with the Vertex AI SDK replaced by fakes."""
 
 import json
 from typing import ClassVar
