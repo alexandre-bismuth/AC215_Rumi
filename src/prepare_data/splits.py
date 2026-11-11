@@ -1,11 +1,11 @@
-"""Split the cleaned ratings into train, val and test (ADR 0024).
+"""Split the cleaned ratings into train, val and test, by user and by time.
 
 - Evaluation users have ≥10 👍 before the cutoff and ≥1 👍 and ≥1 👎 after it. A hash of the user
   id puts each in val or test. Profile: their latest ≤15 👍 before the cutoff. Rows: their ratings
   after it. They never train.
 - Every other user can train, with ratings from before the cutoff only. Profile: their first 15 👍.
   Rows: their ratings after the last of those. They are kept only if their rows hold a 👍 and a 👎,
-  since training pairs each 👍 with a 👎 of the same user (ADR 0022).
+  since training pairs each 👍 with a 👎 of the same user.
 
 check() verifies these rules on the output, so every run proves them on the real data too.
 """
@@ -16,7 +16,7 @@ import pandas as pd
 
 CUTOFF = pd.Timestamp("2024-09-01")
 EVAL_MIN_UP = 10  # 👍 before the cutoff, for an evaluation user
-PROFILE_SIZE = 15  # papers per profile (Gemini budget, STATUS 11/02)
+PROFILE_SIZE = 15  # papers per profile: the Gemini budget's cap; most evaluation users reach it
 
 
 def user_hash(user_id: str) -> int:
@@ -83,7 +83,7 @@ def split(ratings: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def check(profiles: pd.DataFrame, rows: pd.DataFrame) -> None:
-    """Raise ValueError if the split breaks a rule of ADR 0006, 0022 or 0024."""
+    """Raise ValueError if the split breaks one of the rules above."""
     if (pd.concat([profiles, rows]).groupby("user_id")["split"].nunique() > 1).any():
         raise ValueError("a user is in more than one split")
     if set(profiles["user_id"]) != set(rows["user_id"]):

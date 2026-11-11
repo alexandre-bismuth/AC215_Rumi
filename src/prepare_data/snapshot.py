@@ -1,7 +1,7 @@
-"""Write a training-data snapshot (ADR 0022): {train,val,test}.jsonl and manifest.json.
+"""Write a training-data snapshot: {train,val,test}.jsonl and manifest.json.
 
 One row per (user, paper, rating): profile_id, split, profile_text, item_id, title, abstract,
-label (1 = 👍, 0 = 👎), rated_at. Ids carry their source, as in the data model (ADR 0001):
+label (1 = 👍, 0 = 👎), rated_at. Ids carry their source, as everywhere in Rumi's data:
 arxiv:2410.01234, scholar_inbox:7318.
 
 A snapshot is never edited: writing into a folder that already holds one fails, so a new
@@ -33,7 +33,7 @@ def ensure_new(out: Path) -> None:
 def snapshot_rows(
     rows: pd.DataFrame, texts: dict[str, str], papers: dict[str, dict]
 ) -> dict[str, list[dict]]:
-    """Each split's rows in ADR 0022's format, sorted by user, then time, then paper."""
+    """Each split's rows in the format above, sorted by user, then time, then paper."""
     ordered = rows.sort_values(["user_id", "rated_at", "arxiv_id"])
     by_split = {name: [] for name in SPLITS}
     for r in ordered.itertuples(index=False):

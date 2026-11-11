@@ -4,7 +4,7 @@ Cached in a JSONL file, written after every request, so a rerun (or a run that s
 only asks arXiv for the papers it doesn't have yet.
 
 arXiv's rules for its API, as in src/ingest_papers/arxiv_client.py (copied, not imported: steps
-never import each other, ADR 0009): at most one request every 3 s, and a User-Agent with a
+never import each other): at most one request every 3 s, and a User-Agent with a
 contact address.
 
 We go slower and wait longer than those rules, because arXiv rate-limits below them: on 11/06,

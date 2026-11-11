@@ -1,5 +1,5 @@
 """A research-interest profile per user, written by Gemini from the papers the split chose for
-it (ADR 0006, ADR 0024). It imitates what an app user types at onboarding, where the app asks
+it. It imitates what an app user types at onboarding, where the app asks
 for "Research focus & methodology" (src/frontend/app/page.js), so that training, evaluation and
 the app all see the same kind of text.
 
@@ -19,12 +19,12 @@ from google.oauth2 import service_account
 
 log = logging.getLogger(__name__)
 
-MODEL = "gemini-3.5-flash-lite"  # chosen for the training profiles in STATUS (11/02)
-LOCATION = "us"  # Gemini isn't served in us-east4 (ADR 0021)
+MODEL = "gemini-3.5-flash-lite"  # cheap enough for thousands of profiles (~$0.0013 each)
+LOCATION = "us"  # Gemini isn't served in us-east4
 PROMPT_VERSION = "v1"
 TEMPERATURE = 0  # the steadiest output; the cache, not this, makes a snapshot rebuildable
-PRICE_PER_M = {"input": 0.30, "output": 2.50}  # USD per 1M tokens (ADR 0021)
-BUDGET_USD = 25.0  # all profiles together (STATUS, 11/02): stop and ask before going over
+PRICE_PER_M = {"input": 0.30, "output": 2.50}  # USD per 1M tokens
+BUDGET_USD = 25.0  # all profiles together, the team's cap: stop and ask before going over
 
 PROMPT = """A researcher liked the papers below, oldest first. Write what they would type when \
 a paper recommender asks for their "Research focus & methodology", like this example:

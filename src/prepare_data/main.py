@@ -1,4 +1,4 @@
-"""prepare_data: build a Scholar Inbox training-data snapshot (ADR 0022, ADR 0024).
+"""prepare_data: build a Scholar Inbox training-data snapshot.
 
 Reads:  Scholar Inbox's rated_papers.csv (by default, the copy in the ML bucket)
 Writes: <out>/train.jsonl, val.jsonl, test.jsonl and manifest.json
@@ -20,9 +20,9 @@ from splits import CUTOFF, EVAL_MIN_UP, PROFILE_SIZE, check, sample, split
 
 log = logging.getLogger("prepare_data")
 
-# The raw dataset, copied once into the ML bucket (ADR 0022). CC BY-NC-ND: never commit it.
+# The raw dataset, copied once into the ML bucket. CC BY-NC-ND: never commit it.
 BUCKET_RATINGS = "gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv"
-# Titles and abstracts from arXiv and Gemini's profiles, kept between runs (ADR 0024).
+# Titles and abstracts from arXiv and Gemini's profiles, kept between runs.
 BUCKET_CACHE = "gs://rumi-ac215-ml/scholar_inbox/cache/"
 METADATA_CACHE, PROFILES_CACHE = "metadata.jsonl", "profiles.jsonl"  # files in that folder
 DATASET = "https://github.com/avg-dev/scholar_inbox_datasets"

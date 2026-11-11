@@ -1,4 +1,4 @@
-# Image for the "prepare data" step of the training pipeline (ADR 0022). Built from src/;
+# Image for the "prepare data" step of the training pipeline. Built from src/;
 # Vertex AI runs amd64, so on an Apple-silicon Mac:
 #   docker build --platform linux/amd64 -f prepare_data/Dockerfile src/
 FROM python:3.12-slim-bookworm
