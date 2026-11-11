@@ -12,7 +12,6 @@ Each step is a container that reads and writes gs://rumi-ac215-ml.
 import argparse
 import subprocess
 from datetime import UTC, datetime
-from pathlib import Path
 
 from google_cloud_pipeline_components.v1.custom_job import (
     create_custom_training_job_from_component,
@@ -28,15 +27,11 @@ SERVICE_ACCOUNT = f"rumi-pipeline@{PROJECT}.iam.gserviceaccount.com"
 BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
 BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"  # same as embed and index
 
-# Real images replace these as they're built: (image, command). An empty command uses the
-# image's own entrypoint, which takes the step's arguments.
-PLACEHOLDER = (
-    "python:3.12-slim-bookworm",
-    ["python", "-c", Path(__file__).with_name("placeholder.py").read_text()],
-)
 # src/train/: one image for both steps, tagged with the commit it was built from.
 TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"
 PREPARE_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/prepare-data:b187f58"  # src/prepare_data/
+# Each step's (image, command). An empty command uses the image's own entrypoint, which
+# takes the step's arguments.
 IMAGES = {
     "prepare-data": (PREPARE_IMAGE, []),  # the image's entrypoint: python main.py
     "train": (TRAIN_IMAGE, []),  # the image's entrypoint: python train.py
@@ -47,8 +42,6 @@ IMAGES = {
 def step(name: str, args: list[str]):
     """A pipeline step running IMAGES[name] with these arguments."""
     image, command = IMAGES[name]
-    if command == PLACEHOLDER[1]:
-        command = [*command, name]  # placeholder.py needs to know which step it plays
 
     def component():
         return dsl.ContainerSpec(image=image, command=command or None, args=args)

@@ -8,6 +8,7 @@ Every Rumi service on GCP writes its logs to **Cloud Logging**, and its metrics 
 |---|---|
 | `embed` (Cloud Run) | One line per request (status, latency) and how many texts it embedded; errors |
 | `api` (Cloud Run) | One line per request; `/search` timings |
+| `frontend` (Cloud Run) | One line per request (status, latency) |
 | Cloud SQL `rumi-db` | Database errors and maintenance |
 | Training pipeline (Vertex AI) | Each step's output, and the run's progress in **Vertex AI > Pipelines** |
 

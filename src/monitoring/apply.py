@@ -1,4 +1,4 @@
-"""Creates or updates Rumi's monitoring (ADR 0025): the email channels, the dashboard, the alerts.
+"""Creates or updates Rumi's monitoring: the email channels, the dashboard, the alerts.
 
 Safe to re-run: each is found by its name and updated in place, never duplicated.
 

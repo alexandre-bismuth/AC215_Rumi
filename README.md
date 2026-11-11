@@ -4,6 +4,46 @@ Rumi keeps academics up to date with new research. Every day it picks the papers
 
 Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
+## Milestone 3
+
+**Live app:** https://frontend-924630456969.us-east4.run.app
+
+| Deliverable | Where |
+|---|---|
+| Fine-tuned embedding model, tracked in W&B | [`src/train/`](src/train/), with the [W&B screenshots](src/train/README.md#results) |
+| Training pipeline on Vertex AI: prepare data → train → evaluate → register | [`src/pipeline/`](src/pipeline/) |
+| App deployed on Cloud Run, redeployed on every push to `main` | [`src/api/`](src/api/README.md#deployment-cloud-run), [`deploy-app.yml`](.github/workflows/deploy-app.yml) |
+| Monitoring: logs, a dashboard and emailed alerts | [`docs/monitoring.md`](docs/monitoring.md), [`src/monitoring/`](src/monitoring/) |
+| Documented, tested API | [`src/api/`](src/api/), with [a call to the deployed API](#call-the-deployed-api) |
+
+**What changed since Milestone 2:**
+- **Training:** Qwen3-Embedding-0.6B fine-tuned on Scholar Inbox ratings ([`src/prepare_data/`](src/prepare_data/)). The best setting gained +0.015 NDCG@5 on validation, but only +0.005 [−0.007, +0.017] on test, so the base model stays served. The Model Registry keeps every run.
+- **Search:** `/search` is now vector only, with the instruction the model was trained with (+0.014 NDCG@5 over the hybrid search).
+- **Cloud:** the database is on Cloud SQL, and the api and frontend run on Cloud Run beside `embed`.
+- **Retrieval comparison:** on held-out researchers, one embedding search ranks as well as Gemini reading every abstract, or Gemini searching them with grep, for a tiny fraction of the cost ([`compare_retrieval.py`](src/api/compare_retrieval.py)).
+
+### Reproduce
+
+```bash
+cd src/pipeline && uv run python pipeline.py --run   # train, evaluate and register a model
+```
+
+Deploy: push to `main`, or Actions > Deploy app > Run workflow.
+
+### Call the deployed API
+
+The API is private: call it with a Google account that has the Invoker role. Every route is in [`src/api/`](src/api/README.md#example-requests).
+
+```bash
+API=https://api-924630456969.us-east4.run.app
+curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" $API/health
+curl -s -X POST $API/search -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "I study accent classification and whether it generalizes across corpora.", "limit": 3}'
+```
+
+![curl calls to the deployed API: /health, then /search's three best passages for a profile](docs/api-call/curl-deployed-api.png)
+
 ## Milestone 2
 
 | Deliverable | Where |
