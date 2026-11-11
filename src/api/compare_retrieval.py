@@ -1,4 +1,4 @@
-"""Compare /search and /context-search on held-out Scholar Inbox users.
+"""Compare /search, /context-search and agentic grep search on held-out Scholar Inbox users.
 
 Each test user has a profile (text written from papers they liked earlier) and later papers they
 rated 👍 or 👎. For each user, both approaches get the same job the daily digest gives them:
@@ -8,6 +8,8 @@ rated 👍 or 👎. For each user, both approaches get the same job the daily di
   abstract, embedded by the embed service with the title in front).
 - /search and /context-search then run unchanged, with the profile as the query. They see only
   that user's papers, as they would see only one day's.
+- --systems picks the approaches: /search always (the baseline), and /context-search, grep_search
+  (an LLM that searches the papers with grep, ADR 0034), or both.
 NDCG@5 and @10 score each ranking: high when the 👍 papers come first. Only what an approach
 returns counts, as only that reaches the digest.
 
@@ -42,6 +44,9 @@ One run per pool size, e.g. for N in 25 50 100: ... --pool $N --out compare-$N.j
 After a change that only affects /search (e.g. embed serving a new model), add
 --reuse compare.json to keep that run's /context-search results: no Gemini calls, ~2 minutes.
 
+With grep search: --systems search,context_search,grep_search; past ~4,000 papers, where
+/context-search no longer fits, --systems search,grep_search.
+
 Writes no profile or paper text: only ids, labels, ranks, times and token counts.
 """
 
@@ -58,6 +63,7 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 
 import context_search
+import grep_search
 import httpx
 import search
 
@@ -71,6 +77,8 @@ EMBED_BATCH = 256  # texts per embed request, as index sends them
 CUTOFFS = (5, 10)
 RANDOM_ROUNDS = 100  # shuffles averaged per user for the random baseline
 BOOTSTRAP = 1000
+SYSTEMS = ("search", "context_search")  # the default --systems
+LLMS = {"context_search": context_search, "grep_search": grep_search}  # module: its function
 
 # Gemini 3.8 Flash on Vertex AI, $ per 1M tokens (introductory price until 2026-12-31).
 # Thinking tokens are billed as output.
@@ -164,8 +172,8 @@ def random_ndcg(labels: dict[str, int], k: int, rng: random.Random) -> float:
     return total / RANDOM_ROUNDS
 
 
-def gemini_cost(answer: context_search.Answer) -> float:
-    """What one /context-search request cost, in $."""
+def gemini_cost(answer) -> float:
+    """What one /context-search or grep_search request cost, in $."""
     uncached = answer.input_tokens - answer.cached_tokens
     output = answer.output_tokens + answer.thinking_tokens
     return (
@@ -241,8 +249,19 @@ def reusable(path: str, args: argparse.Namespace) -> dict[str, dict]:
     return {r["profile_id"]: r for r in previous["per_user"] if r["context_search"]}
 
 
-def run_user(user: dict, reused: dict | None = None) -> dict:
-    """Both approaches on one user's candidates (already loaded): rankings, times and cost.
+def ask(name: str, user: dict) -> tuple[object | None, str | None]:
+    """One LLM approach on one user's candidates: its answer, or None and the error."""
+    for attempt in (1, 2):  # one retry: a network error once failed a request on 10/19
+        try:
+            return getattr(LLMS[name], name)(user["profile"], limit=CONTEXT_LIMIT), None
+        except Exception as error:  # noqa: BLE001 - recorded, and the user is left out
+            log.warning("%s: %s failed (attempt %d): %s", user["profile_id"], name, attempt, error)
+            failure = str(error)
+    return None, failure
+
+
+def run_user(user: dict, reused: dict | None = None, systems: tuple[str, ...] = SYSTEMS) -> dict:
+    """The approaches on one user's candidates (already loaded): rankings, times and cost.
     reused: this user's record from an earlier run, whose /context-search part is kept."""
     record = {"profile_id": user["profile_id"], "candidates": len(user["papers"]),
               "rated": sum(p["rated"] for p in user["papers"].values()),
@@ -255,48 +274,49 @@ def run_user(user: dict, reused: dict | None = None) -> dict:
         "seconds": round(time.perf_counter() - start, 3),
     }
 
-    if reused and (reused["candidates"], reused["likes"]) == (
-        record["candidates"],
-        record["likes"],
-    ):
-        record["context_search"] = reused["context_search"]  # no Gemini call
-        return record
-
-    for attempt in (1, 2):  # one retry: a network error once failed a request on 10/19
-        try:
-            answer = context_search.context_search(user["profile"], limit=CONTEXT_LIMIT)
-            break
-        except Exception as error:  # noqa: BLE001 - recorded, and the user is left out
-            log.warning("%s: context_search failed (attempt %d): %s",
-                        user["profile_id"], attempt, error)  # fmt: skip
-            answer, failure = None, str(error)
-    if answer is None:
-        record["context_search"] = None
-        record["context_search_error"] = failure[:300]  # e.g. the pool didn't fit its context
-        return record
-    record["context_search"] = {
-        "ranked": [p.item_id for p in answer.results],
-        "seconds": answer.seconds,
-        "turns": answer.turns,
-        "papers_opened": answer.papers_opened,
-        "input_tokens": answer.input_tokens,
-        "cached_tokens": answer.cached_tokens,
-        "output_tokens": answer.output_tokens + answer.thinking_tokens,
-        "cost": round(gemini_cost(answer), 5),
-    }
+    for name in (s for s in systems if s in LLMS):
+        if name == "context_search" and reused:
+            if (reused["candidates"], reused["likes"]) != (record["candidates"], record["likes"]):
+                # Rerunning would spend Gemini on what --reuse was meant to keep.
+                raise SystemExit(f"{user['profile_id']}: other candidates than the reused run")
+            record[name] = reused[name]  # no Gemini call
+            continue
+        answer, failure = ask(name, user)
+        if answer is None:
+            record[name] = None
+            record[f"{name}_error"] = failure[:300]  # e.g. the pool didn't fit its context
+            continue
+        record[name] = {
+            # /context-search returns papers, grep_search their ids.
+            "ranked": [getattr(p, "item_id", p) for p in answer.results],
+            "seconds": answer.seconds,
+            **{k: getattr(answer, k) for k in ("turns", "papers_opened", "greps", "papers_read")
+               if hasattr(answer, k)},
+            "input_tokens": answer.input_tokens,
+            "cached_tokens": answer.cached_tokens,
+            "output_tokens": answer.output_tokens + answer.thinking_tokens,
+            "cost": round(gemini_cost(answer), 5),
+        }  # fmt: skip
     return record
 
 
-def score(users: list[dict], records: list[dict], seed: int) -> dict:
-    """NDCG per approach with intervals, the paired gain, latency and cost.
+def score(users: list[dict], records: list[dict], seed: int,
+          systems: tuple[str, ...] = SYSTEMS) -> dict:  # fmt: skip
+    """NDCG per approach with intervals, the paired gains, latency and cost.
 
-    Scored on the users both approaches answered. If /context-search answered none (e.g. the
-    pool never fit its context), /search alone is scored, on every user.
+    Scored on the users every LLM approach answered. An approach that answered no one (e.g. the
+    pool never fit /context-search's context) is left out, and the rest scored on every user.
     """
     rng = random.Random(seed)
+    llms = [s for s in systems if s in LLMS]
+    answered = [s for s in llms if any(r.get(s) for r in records)]
     rows = list(zip(users, records, strict=True))
-    pairs = [(u, r) for u, r in rows if r["context_search"]]
-    scored, systems = (pairs, ("search", "context_search")) if pairs else (rows, ("search",))
+    scored = [(u, r) for u, r in rows if all(r.get(s) for s in answered)]
+    compared = ("search", *answered)
+    # Each LLM against /search, and grep against /context-search when both ran.
+    gains = [(s, "search") for s in answered]
+    if {"context_search", "grep_search"} <= set(answered):
+        gains.append(("grep_search", "context_search"))
     resamples = [[rng.randrange(len(scored)) for _ in scored] for _ in range(BOOTSTRAP)]
     metrics = {}
     for k in CUTOFFS:
@@ -304,20 +324,19 @@ def score(users: list[dict], records: list[dict], seed: int) -> dict:
         # after each is cut to the CONTEXT_LIMIT papers a digest shows: /search returns 50, so
         # without the cut it would get 5 times more chances to reach a rated paper.
         for name, rated_only in ((f"ndcg@{k}", False), (f"ndcg@{k}_rated_only", True)):
-            per_user = {system: [] for system in ("random", *systems)}
+            per_user = {system: [] for system in ("random", *compared)}
             for user, record in scored:
                 labels = {i: p["label"] for i, p in user["papers"].items()
                           if p["rated"] or not rated_only}  # fmt: skip
                 per_user["random"].append(random_ndcg(labels, k, rng))
-                for system in systems:
+                for system in compared:
                     ranked = [i for i in record[system]["ranked"][:CONTEXT_LIMIT] if i in labels]
                     per_user[system].append(ndcg(ranked, labels, k))
             metrics[name] = {system: summary(v, resamples) for system, v in per_user.items()}
-            if pairs:
+            for a, b in gains:
                 # The gain per user, then its interval: if it excludes 0, the difference isn't luck.
-                gain = [c - s for c, s in
-                        zip(per_user["context_search"], per_user["search"], strict=True)]  # fmt: skip
-                metrics[name]["context_search_minus_search"] = summary(gain, resamples)
+                gain = [x - y for x, y in zip(per_user[a], per_user[b], strict=True)]
+                metrics[name][f"{a}_minus_{b}"] = summary(gain, resamples)
 
     def timing(system: str) -> dict:
         seconds = [r[system]["seconds"] for _, r in scored]
@@ -326,15 +345,15 @@ def score(users: list[dict], records: list[dict], seed: int) -> dict:
 
     result = {
         "users": len(scored),
-        "users_failed": len(records) - len(pairs),
+        "users_failed": sum(any(not r.get(s) for s in llms) for r in records),
         "metrics": metrics,
-        "seconds": {system: timing(system) for system in systems},
+        "seconds": {system: timing(system) for system in compared},
     }
-    if pairs:
-        costs = [r["context_search"]["cost"] for _, r in pairs]
-        tokens = [r["context_search"]["input_tokens"] for _, r in pairs]
-        returned = [len(r["context_search"]["ranked"]) for _, r in pairs]
-        result["context_search"] = {
+    for system in answered:
+        costs = [r[system]["cost"] for _, r in scored]
+        tokens = [r[system]["input_tokens"] for _, r in scored]
+        returned = [len(r[system]["ranked"]) for _, r in scored]
+        result[system] = {
             "cost_per_request": {
                 "mean": round(statistics.fmean(costs), 4),
                 "p95": round(percentile(costs, 95), 4),
@@ -354,7 +373,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--pool", type=int, default=POOL, help="candidates per user (at least 2)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
-        "--reuse", help="an earlier output: keep its /context-search results, rerun only /search"
+        "--systems", default=",".join(SYSTEMS),
+        help=f"comma-separated: search and any of {', '.join(LLMS)}",
+    )  # fmt: skip
+    parser.add_argument(
+        "--reuse", help="an earlier output: keep its /context-search results, rerun the rest"
     )
     return parser.parse_args(argv)
 
@@ -364,6 +387,9 @@ def main() -> None:
     started = datetime.now(UTC)
     if args.pool < 2:
         raise SystemExit("--pool needs at least 2 papers: a 👍 and a 👎")
+    systems = tuple(args.systems.split(","))
+    if "search" not in systems or not set(systems) <= {"search", *LLMS}:
+        raise SystemExit(f"--systems: search and any of {', '.join(LLMS)}, not {args.systems}")
     users = read_users(args.data, args.pool, args.seed)
     if args.users:
         users = sorted(random.Random(args.seed).sample(users, min(args.users, len(users))),
@@ -372,10 +398,14 @@ def main() -> None:
 
     reused = reusable(args.reuse, args) if args.reuse else {}
     gemini_users = sum(u["profile_id"] not in reused for u in users)
-    log.info("/context-search: %d users reused from %s, %d to run", len(users) - gemini_users,
-             args.reuse, gemini_users)  # fmt: skip
-    if gemini_users and (problem := context_search.missing_setup()):
-        raise SystemExit(f"context_search needs Gemini: {problem}")
+    if "context_search" in systems:
+        log.info("/context-search: %d users reused from %s, %d to run",
+                 len(users) - gemini_users, args.reuse, gemini_users)  # fmt: skip
+        if args.reuse and gemini_users:  # --reuse never calls /context-search
+            raise SystemExit(f"{gemini_users} users have no /context-search result in {args.reuse}")
+    needs_gemini = "grep_search" in systems or ("context_search" in systems and gemini_users)
+    if needs_gemini and (problem := context_search.missing_setup()):
+        raise SystemExit(f"{args.systems} needs Gemini: {problem}")
 
     # Every paper once, as index would embed it: title in front of the chunk text.
     papers = {i: p for user in users for i, p in user["papers"].items()}
@@ -393,7 +423,7 @@ def main() -> None:
         records = []
         for n, user in enumerate(users, start=1):
             load_user(conn, user, vectors)
-            records.append(run_user(user, reused.get(user["profile_id"])))
+            records.append(run_user(user, reused.get(user["profile_id"]), systems))
             log.info("user %d of %d done", n, len(users))
         conn.execute(f"DROP SCHEMA {SCHEMA_NAME} CASCADE")
 
@@ -403,8 +433,10 @@ def main() -> None:
         "pool": args.pool,
         "seed": args.seed,
         "llm_model": os.environ.get("LLM_MODEL"),
+        "llm_thinking": os.environ.get("LLM_THINKING"),
+        "systems": list(systems),
         "context_search_reused_from": args.reuse,
-        **score(users, records, args.seed),
+        **score(users, records, args.seed, systems),
         "per_user": records,
     }
     with open(args.out, "w") as f:
@@ -413,10 +445,12 @@ def main() -> None:
 
     for name, value in result["metrics"].items():
         print(name, {system: v["mean"] for system, v in value.items()})
-        if "context_search_minus_search" in value:
-            print("   gain interval:", value["context_search_minus_search"]["ci95"])
+        for gain in (key for key in value if "_minus_" in key):
+            print(f"   {gain} interval:", value[gain]["ci95"])
     print("seconds:", result["seconds"])
-    print("context_search:", result.get("context_search"), "failed:", result["users_failed"])
+    for system in (s for s in systems if s in LLMS):
+        print(f"{system}:", result.get(system))
+    print("failed:", result["users_failed"])
     log.info("wrote %s", args.out)
 
 

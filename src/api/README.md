@@ -149,6 +149,8 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 - `users.py`: who is calling. Returns the development user in MS2.
 - `search.py`: Retrieval's `/search` route and the search itself (above).
 - `context_search.py`: the `/context-search` route and its loop (above).
+- `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
+- `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
 - `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage that matched ("Matched: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
 - `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests.

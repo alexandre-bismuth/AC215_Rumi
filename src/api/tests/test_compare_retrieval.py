@@ -158,3 +158,45 @@ def test_score_reports_rated_only_and_survives_context_search_failing(monkeypatc
     assert result["users_failed"] == 1
     assert set(result["metrics"]["ndcg@5"]) == {"random", "search"}
     assert "context_search" not in result
+
+
+def test_grep_search_runs_with_the_other_systems_and_gets_its_own_gains(monkeypatch):
+    class Hit:
+        item_id = "b"
+
+    class GrepAnswer:
+        results, seconds, turns, greps, papers_read = ["a"], 5.0, 3, 2, 4
+        input_tokens, cached_tokens, output_tokens, thinking_tokens = 2000, 0, 100, 50
+
+    monkeypatch.setattr(cr.search, "search", lambda q, limit: [Hit()])
+    monkeypatch.setattr(cr.grep_search, "grep_search", lambda q, limit: GrepAnswer())
+    user = {"profile_id": "u1", "profile": "p",
+            "papers": {"a": {"label": 1, "rated": True}, "b": {"label": 0, "rated": True}}}  # fmt: skip
+    record = cr.run_user(user, systems=("search", "grep_search"))
+    assert "context_search" not in record  # not asked for
+    assert record["grep_search"]["ranked"] == ["a"]
+    assert (record["grep_search"]["greps"], record["grep_search"]["papers_read"]) == (2, 4)
+
+    record["context_search"] = {"ranked": ["b"], "seconds": 9.0, "cost": 0.4, "input_tokens": 9}
+    systems = ("search", "context_search", "grep_search")
+    result = cr.score([user], [record], seed=0, systems=systems)
+    gains = {k for k in result["metrics"]["ndcg@5"] if "_minus_" in k}
+    assert gains == {"context_search_minus_search", "grep_search_minus_search",
+                     "grep_search_minus_context_search"}  # fmt: skip
+    assert result["metrics"]["ndcg@5"]["grep_search_minus_context_search"]["mean"] == 1.0
+    assert result["grep_search"]["cost_per_request"]["mean"] == round(cr.gemini_cost(GrepAnswer), 4)
+
+    # /context-search answering no one (10,000 papers never fit) leaves grep scored on everyone.
+    result = cr.score([user], [record | {"context_search": None}], seed=0, systems=systems)
+    assert result["users"] == 1 and "context_search" not in result["metrics"]["ndcg@5"]
+
+
+def test_reuse_never_reruns_context_search_on_other_candidates(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "gemini-x")
+    args = cr.parse_args(["--data", "d", "--out", "o", "--reuse", previous_run(tmp_path)])
+    reused = cr.reusable(args.reuse, args)
+    monkeypatch.setattr(cr.search, "search", lambda q, limit: [])
+    user = {"profile_id": "u1", "profile": "p",
+            "papers": {"a": {"label": 1, "rated": True}, "c": {"label": 1, "rated": True}}}  # fmt: skip
+    with pytest.raises(SystemExit, match="other candidates"):
+        cr.run_user(user, reused["u1"])
