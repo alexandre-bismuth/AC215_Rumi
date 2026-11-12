@@ -1,0 +1,21 @@
+// Paper text with its LaTeX math rendered by KaTeX: arXiv titles and abstracts write math as
+// $...$, and the app showed it raw. Runs on the server, so KaTeX isn't sent to the browser.
+import katex from "katex";
+
+// $$...$$, \(...\) or $...$ (not \$, a literal dollar sign). The capture group makes split()
+// return the math at odd positions and the text around it at even ones.
+const MATH = /(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)/;
+
+export default function MathText({ text }) {
+  if (!text) return null;
+  return text.split(MATH).map((part, i) => {
+    // Outside math, LaTeX's text escapes and ranges: "72--76\%" is "72–76%". Only a -- between
+    // words or math, so a passage's table rules (|---|) stay as they are.
+    if (i % 2 === 0) return part.replace(/\\([%$&_#])/g, "$1").replace(/(?<=\w|^)--(?=\w|$)/g, "–");
+    const tex = part.startsWith("$$") || part.startsWith("\\(") ? part.slice(2, -2) : part.slice(1, -1);
+    // Inline even for $$: the text sits inside a paragraph. Bad LaTeX shows as its source in red.
+    // A bare % would start a LaTeX comment and hide the rest, as in "$32$--$52%$".
+    const html = katex.renderToString(tex.replace(/(?<!\\)%/g, "\\%"), { throwOnError: false });
+    return <span key={i} dangerouslySetInnerHTML={{ __html: html }} />;
+  });
+}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import NavLinks from "@/components/NavLinks";
 import { isApiUp } from "@/lib/api";
+import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
 
 export const metadata = {
