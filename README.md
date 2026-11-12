@@ -44,6 +44,15 @@ curl -s -X POST $API/search -H "Authorization: Bearer $(gcloud auth print-identi
 
 ![curl calls to the deployed API: /health, then /search's three best passages for a profile](docs/api-call/curl-deployed-api.png)
 
+### Next steps for Milestone 4
+
+- **A production-grade frontend:** real sign-in with Firebase ([#16](https://github.com/alexandre-bismuth/AC215_Rumi/issues/16)), and a more polished, complete app.
+- **Profiles that last:** profiles and feedback live in the API's memory today, so every redeploy wipes them. They move to Cloud SQL.
+- **The weekly email:** send it, and render its math: the preview still shows raw LaTeX.
+- **The digest's cutoff:** "Relevant to you" hides papers that score under 0.60, a first setting from 8 test profiles. We will tune it on real 👍/👎 ([#61](https://github.com/alexandre-bismuth/AC215_Rumi/issues/61)).
+- **Better reasons:** an LLM judge writes why each paper fits, instead of quoting its closest passage.
+- **A daily cloud run:** ingest, process and index each day's papers in the cloud, and fill "Must see" with real papers.
+
 ## Milestone 2
 
 | Deliverable | Where |
