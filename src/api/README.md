@@ -68,7 +68,7 @@ curl -X POST $API/context-search -H 'Content-Type: application/json' \
 # Without them: {"detail":"Service unavailable: EMBED_URL is not set: ..."} (503)
 ```
 
-In live mode on 2026-10-09, `GET /digest` took 0.37 s with `embed` awake (16.6 s when it had to wake up). Its `date` is the papers' day, and each relevant paper's `reason_short` names the section of its best passage, e.g. `"Matched: Abstract"`.
+In live mode on 2026-10-09, `GET /digest` took 0.37 s with `embed` awake (16.6 s when it had to wake up). Its `date` is the papers' day, and each relevant paper's `reason_short` names the section of its best passage, e.g. `"Closest passage: Abstract"`.
 
 **The deployed API** is private (below): call it with your own Google login, which has the Invoker role.
 
@@ -151,7 +151,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 - `context_search.py`: the `/context-search` route and its loop (above).
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
-- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage that matched ("Matched: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
+- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
 - `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests.
 

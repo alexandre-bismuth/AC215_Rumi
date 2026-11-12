@@ -2,6 +2,7 @@
 // authors, summary, and, for "Relevant to you", why it was picked.
 import Link from "next/link";
 import FeedbackButtons from "@/components/FeedbackButtons";
+import MathText from "@/components/MathText";
 import { shortAuthors } from "@/lib/format";
 
 export default function ItemCard({ item }) {
@@ -13,12 +14,12 @@ export default function ItemCard({ item }) {
         <FeedbackButtons itemId={item.id} />
       </div>
       <h3>
-        <Link href={`/items/${item.id}`}>{item.title}</Link>
+        <Link href={`/items/${item.id}`}><MathText text={item.title} /></Link>
       </h3>
       <p className="note">{shortAuthors(item.authors)}</p>
-      <p>{item.summary}</p>
+      <p><MathText text={item.summary} /></p>
       {item.reason_short && (
-        <p className="why"><strong>Why this is for you:</strong> {item.reason_short}</p>
+        <p className="why">{item.reason_short}</p>
       )}
     </article>
   );

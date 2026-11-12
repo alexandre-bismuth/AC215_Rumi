@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import FeedbackButtons from "@/components/FeedbackButtons";
+import MathText from "@/components/MathText";
 import { apiGet } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
 
@@ -33,7 +34,7 @@ export default async function ItemPage({ params }) {
         <span className="tag">{item.category}</span> {item.id}
         {item.submitted_date && <> · Submitted {item.submitted_date}</>}
       </p>
-      <h1 className="paper-title">{item.title}</h1>
+      <h1 className="paper-title"><MathText text={item.title} /></h1>
       <p>{shortAuthors(item.authors)}</p>
 
       <div className="actions">
@@ -42,20 +43,20 @@ export default async function ItemPage({ params }) {
       </div>
 
       <h2>About this work</h2>
-      <p>{item.description}</p>
+      <p><MathText text={item.description} /></p>
 
-      {/* Only papers picked for this user ("Relevant to you") say how they relate. */}
+      {/* Only papers picked for this user ("Relevant to you") have one. */}
       {item.reason_long && (
         <div className="why">
-          <h2>How this relates to your work</h2>
-          <p>{item.reason_long}</p>
+          <h2>Closest passage to your description</h2>
+          <p><MathText text={item.reason_long} /></p>
         </div>
       )}
 
       {/* <details> is collapsed until clicked: no JavaScript needed. */}
       <details className="abstract">
         <summary>Show abstract</summary>
-        <p>{item.abstract}</p>
+        <p><MathText text={item.abstract} /></p>
       </details>
 
       {/* Only figures with a url can be shown; some have only a local file for now. */}

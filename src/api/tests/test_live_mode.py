@@ -76,6 +76,14 @@ def test_chunks_become_one_item_per_paper_in_rank_order():
     assert search_client.search("long contexts", limit=1)[0].id == "arxiv:2610.00001"
 
 
+def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
+    near = chunk("arxiv:2610.00001", 1, [])
+    below = search_client.MIN_SCORE - 0.01
+    far = chunk("arxiv:2610.00002", 3, []).model_copy(update={"score": below})
+    monkeypatch.setattr(retrieval, "search", lambda query, limit: [near, far])
+    assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00001"]
+
+
 def test_item_fields_come_from_the_paper_and_its_best_chunk():
     first, second = search_client.search("long contexts")
     assert first.section == "relevant"
@@ -84,15 +92,15 @@ def test_item_fields_come_from_the_paper_and_its_best_chunk():
     assert first.submitted_date == "2026-10-09"
     assert first.abstract.startswith("We study long contexts.")  # line break removed
     assert len(first.summary) <= 220 and first.summary.endswith("...")
-    assert first.reason_short == "Matched: 3 Method"  # the best chunk, not the second
+    assert first.reason_short == "Closest passage: 3 Method"  # the best chunk, not the second
     assert "Passage 1" in first.reason_long
-    assert second.reason_short == "Matched: the title block"  # a chunk with no section
+    assert second.reason_short == "Closest passage: the title block"  # a chunk with no section
 
 
 def test_detail_page_keeps_the_reason_from_the_digest():
     search_client.search("long contexts")
     item = search_client.get_item("arxiv:2610.00001")
-    assert item.reason_short == "Matched: 3 Method"
+    assert item.reason_short == "Closest passage: 3 Method"
     assert search_client.get_item("arxiv:0000.00000") is None
 
 
