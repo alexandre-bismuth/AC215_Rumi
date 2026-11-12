@@ -11,7 +11,7 @@ Switching is a config change, not a code change.
 search.search() returns chunks; the digest shows papers. So live mode groups the chunks by
 paper, keeps each paper's best chunk, and reads the paper's abstract and category from the
 items table. Until the LLM judge exists (MS3), the summary and description are the start of
-the abstract, and the reasons quote the passage that matched.
+the abstract, and the reasons quote the passage closest to the profile.
 """
 
 import json
@@ -83,7 +83,7 @@ def _reasons_for(result: retrieval.Result) -> tuple[str, str]:
     """Placeholder reasons from the best chunk: where it is in the paper, and what it says."""
     where = " > ".join(result.section_path) or "the title block"
     excerpt = textwrap.shorten(" ".join(result.text.split()), 400, placeholder=" ...")
-    return f"Matched: {where}", f"This passage ({where}) matched your description: “{excerpt}”"
+    return f"Closest passage: {where}", f"From {where}: “{excerpt}”"
 
 
 def _live_search(query: str, limit: int) -> list[Item]:

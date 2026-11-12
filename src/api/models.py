@@ -34,7 +34,7 @@ class Item(BaseModel):
     abstract: str  # verbatim arXiv abstract, collapsed on the detail page
     submitted_date: str | None = None  # ISO date, e.g. "2025-06-05"
     figures: list[Figure] = []  # 0 to 3 figures
-    # "Why this is for you" (card) and "How this relates to your work" (detail).
+    # Why the paper was picked: one line on the card, a paragraph on the detail page.
     # Only "relevant" items have them.
     reason_short: str | None = None
     reason_long: str | None = None

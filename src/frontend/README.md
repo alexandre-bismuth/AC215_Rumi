@@ -9,7 +9,7 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 | `/signin` | Sign-in | Buttons shown but disabled; MS2 uses a development user, real sign-in in MS3 |
 | `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently |
 | `/digest` | Daily digest | "Must see" and "Relevant to you" cards with 👍/👎 |
-| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, how it relates to your work, the abstract (collapsed), figures, 👍/👎 |
+| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, the passage closest to your description, the abstract (collapsed), figures, 👍/👎 |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
 The footer shows whether the API answers on `GET /health`.

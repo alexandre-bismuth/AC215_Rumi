@@ -1,6 +1,6 @@
 // URL: /digest  — Daily digest (wireframe screen 2, ticket #5).
 // Two sections from GET /digest, with no paper in both: "Must see" (the field's headlines)
-// and "Relevant to you" (matched to the user's research description).
+// and "Relevant to you" (the papers closest to the user's research description).
 import Link from "next/link";
 import ItemCard from "@/components/ItemCard";
 import { apiGet } from "@/lib/api";
@@ -47,11 +47,11 @@ export default async function DigestPage() {
       />
       <Section
         title="Relevant to you"
-        subtitle={`${digest.relevant.length} papers matched to your research today`}
+        subtitle="Today's papers closest to your research description, closest first."
         items={digest.relevant}
         empty={
           <>
-            Nothing matched your research today, or you haven&apos;t described it yet.{" "}
+            Nothing close to your research today, or you haven&apos;t described it yet.{" "}
             <Link href="/">Describe your research.</Link>
           </>
         }

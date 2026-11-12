@@ -18,7 +18,7 @@ export default function ItemCard({ item }) {
       <p className="note">{shortAuthors(item.authors)}</p>
       <p>{item.summary}</p>
       {item.reason_short && (
-        <p className="why"><strong>Why this is for you:</strong> {item.reason_short}</p>
+        <p className="why">{item.reason_short}</p>
       )}
     </article>
   );

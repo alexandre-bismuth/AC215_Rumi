@@ -44,10 +44,10 @@ export default async function ItemPage({ params }) {
       <h2>About this work</h2>
       <p>{item.description}</p>
 
-      {/* Only papers picked for this user ("Relevant to you") say how they relate. */}
+      {/* Only papers picked for this user ("Relevant to you") have one. */}
       {item.reason_long && (
         <div className="why">
-          <h2>How this relates to your work</h2>
+          <h2>Closest passage to your description</h2>
           <p>{item.reason_long}</p>
         </div>
       )}
