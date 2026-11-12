@@ -76,6 +76,14 @@ def test_chunks_become_one_item_per_paper_in_rank_order():
     assert search_client.search("long contexts", limit=1)[0].id == "arxiv:2610.00001"
 
 
+def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
+    near = chunk("arxiv:2610.00001", 1, [])
+    below = search_client.MIN_SCORE - 0.01
+    far = chunk("arxiv:2610.00002", 3, []).model_copy(update={"score": below})
+    monkeypatch.setattr(retrieval, "search", lambda query, limit: [near, far])
+    assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00001"]
+
+
 def test_item_fields_come_from_the_paper_and_its_best_chunk():
     first, second = search_client.search("long contexts")
     assert first.section == "relevant"

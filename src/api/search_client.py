@@ -29,6 +29,12 @@ MOCK_FILE = Path(__file__).parent / "mock_items.json"
 # paper often fill the top ranks and we need enough distinct papers.
 CHUNKS = retrieval.CANDIDATES
 
+# A paper whose best passage scores below this isn't shown: the digest would otherwise always fill
+# its 5 places, however far the papers are from the profile. 0.60 because unrelated papers score
+# up to ~0.67 and related ones down to ~0.55 on full text: on 8 test profiles (11/12), it raised
+# the share of related papers in the top 5 from 0.46 to 0.67, and the top 5 lost 1 related of 17.
+MIN_SCORE = 0.60
+
 ITEMS_SQL = """
 SELECT item_id, title, abstract, published_at, details
 FROM items
@@ -90,7 +96,8 @@ def _live_search(query: str, limit: int) -> list[Item]:
     # Chunks come best first, so the first chunk seen for a paper is its best one.
     best: dict[str, retrieval.Result] = {}
     for result in retrieval.search(query, CHUNKS):
-        best.setdefault(result.item_id, result)
+        if result.score >= MIN_SCORE:
+            best.setdefault(result.item_id, result)
     ids = list(best)[:limit]
 
     rows = _paper_rows(ids)

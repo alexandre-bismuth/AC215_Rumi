@@ -47,11 +47,11 @@ export default async function DigestPage() {
       />
       <Section
         title="Relevant to you"
-        subtitle="Today's papers closest to your research description, closest first."
+        subtitle="Today's papers closest to your research description, closest first. Distant ones are left out."
         items={digest.relevant}
         empty={
           <>
-            Nothing close to your research today, or you haven&apos;t described it yet.{" "}
+            No paper today is close to your research, or you haven&apos;t described it yet.{" "}
             <Link href="/">Describe your research.</Link>
           </>
         }
