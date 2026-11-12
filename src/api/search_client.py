@@ -42,7 +42,7 @@ WHERE item_id = ANY(%s)
 """
 
 # The reasons of the last live search, by paper id, so the detail page can show
-# "How this relates to your work" without searching again. Paper text only, never the query.
+# its closest passage without searching again. Paper text only, never the query.
 # One dict for everyone is enough in MS2 (one development user); per user once sign-in exists.
 _reasons: dict[str, tuple[str, str]] = {}
 
