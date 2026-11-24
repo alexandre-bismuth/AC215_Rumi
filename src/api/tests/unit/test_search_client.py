@@ -1,23 +1,7 @@
-"""Tests for the app routes and the search client (run: uv run pytest)."""
+"""Tests for the search client in mock mode (run: uv run pytest)."""
 
 import pytest
 import search_client
-from fastapi.testclient import TestClient
-from main import app
-
-client = TestClient(app)
-
-
-def test_health_says_ok():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
-
-
-def test_me_returns_development_user():
-    response = client.get("/me")
-    assert response.status_code == 200
-    assert response.json()["id"] == "dev-user"
 
 
 def test_mock_search_returns_five_relevant_items():

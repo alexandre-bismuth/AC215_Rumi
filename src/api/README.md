@@ -153,7 +153,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
 - `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
 - `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
-- `tests/`: pytest tests.
+- `tests/`: pytest tests, in `unit/` and `integration/`.
 
 ## Configuration
 
@@ -191,7 +191,7 @@ uv run uvicorn main:app --reload --port 9000   # same, reloading on every save
 uv run pytest                             # run the tests (also part of make test)
 ```
 
-The tests of `/search`'s SQL (`tests/test_search_sql.py`) need a Postgres with pgvector, which CI starts; locally they are skipped unless `TEST_DATABASE_URL` points to one. A throwaway container works (the tests use their own schema and drop it):
+The tests of `/search`'s SQL (`tests/integration/test_search_sql.py`) need a Postgres with pgvector, which CI starts; locally they are skipped unless `TEST_DATABASE_URL` points to one. A throwaway container works (the tests use their own schema and drop it):
 
 ```bash
 docker run --rm -d --name rumi-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:5433:5432 pgvector/pgvector:0.8.5-pg17
