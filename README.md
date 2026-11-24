@@ -113,7 +113,7 @@ Each container's README, linked above, gives its settings, design choices and kn
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               make app, make run, make test, make lint
+Makefile               make app, make run, make test, make test-system, make lint
 .env.example           settings, copied to .env on the first make app or make run
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
@@ -126,12 +126,15 @@ src/
   pipeline/            Vertex AI training pipeline: prepare data → train → evaluate → register
   train/               fine-tunes the embedding model on researchers' 👍/👎 and evaluates it (the pipeline's train and evaluate steps)
   monitoring/          Cloud Monitoring dashboard and alerts, applied from code
+tests/
+  system/              system tests: the running app, called over HTTP (make test-system)
 templates/
   python-service/      starting point for a new Python service
 docs/
   wireframes/          app screens
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
+  testing.md           the three kinds of tests, where each lives and how to run them
 data/                  pipeline data (created on the first run, never committed)
 ```
 
