@@ -8,7 +8,7 @@ EXAMPLE_DAY := data/example-day/2026-10-09-v1.sql.gz
 EXAMPLE_DAY_SHA256 := 8472e6445c694c0e6712cd333b00fecec83b3e69c5c6b7cde166ec1e46eaaa76
 
 # Build every image, run the pipeline, then keep the app running.
-run: .env ../secrets/postgres_password
+run: .env ../secrets/postgres_password $(EXAMPLE_DAY)
 	mkdir -p data
 	docker compose up --build
 
