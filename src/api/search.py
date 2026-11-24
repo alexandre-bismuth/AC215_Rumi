@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger("search")
 
 # The embed service on a Cloud Run GPU: the same model and revision that embedded the chunks.
+# Without the GPU key, make app runs it on this machine's CPU instead, at http://embed:8080.
 EMBED_URL = os.environ.get("EMBED_URL", "").rstrip("/")
 EMBED_TIMEOUT = 120  # s: waking the service after it has scaled to zero takes ~45 s
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
@@ -113,10 +114,13 @@ def embed_profile(text: str) -> list[float]:
     """The profile's vector, with the training instruction (chunks were embedded without one)."""
     if not EMBED_URL:
         raise Unavailable("EMBED_URL is not set: /search needs the embed service (README, Setup)")
+    # Cloud Run (always https) accepts only callers with a token; the local service (http) needs none.
+    local = EMBED_URL.startswith("http://")
+    headers = {} if local else {"Authorization": f"Bearer {embed_token()}"}
     response = httpx.post(
         f"{EMBED_URL}/embed",
         json={"texts": [text], "kind": "profile"},
-        headers={"Authorization": f"Bearer {embed_token()}"},
+        headers=headers,
         timeout=EMBED_TIMEOUT,
     )
     return response.raise_for_status().json()["vectors"][0]
