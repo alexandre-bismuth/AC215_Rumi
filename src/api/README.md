@@ -140,13 +140,51 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
   uv run python context_search.py "I work on making LLM inference cheaper for long contexts"
 ```
 
+## Accounts tables (`accounts.py`)
+
+When it starts, the API creates three tables in its Postgres, if they don't exist yet. Without a database it logs a warning and starts anyway. The routes still keep profiles and feedback in memory; they move to these tables with sign-in.
+
+**`users`**: one row per account.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `user_id` | text, primary key | The Firebase uid |
+| `email` | text, unique | Verified by the sign-in provider; one account per email |
+| `created_at` | timestamptz | When the account was created |
+
+**`profiles`**: at most one per user, deleted with the user.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `user_id` | text, primary key | The user |
+| `interests` | text | What they work on, 1–2,000 characters |
+| `weekly_email` | boolean | Weekly email opt-in (default true) |
+| `timezone` | text | IANA name, e.g. `America/New_York` (default `UTC`) |
+| `last_email_at` | timestamptz, nullable | When the last weekly email was sent |
+| `embedding` | vector(1024), nullable | `interests` embedded by the model |
+| `embedding_model` | text, nullable | The model revision that computed `embedding`, set with it: a vector from another revision than the one served is stale |
+| `created_at`, `updated_at` | timestamptz | When the profile was first saved, and last saved (the API sets it) |
+
+**`feedback`**: each user's latest 👍/👎 on each paper, deleted with the user.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `user_id`, `item_id` | text, primary key together | The user and the paper, e.g. `arxiv:2610.13672`. No foreign key to `items`: index reloads a day's items, and "Must see" papers may not be in it |
+| `vote` | text | `up` or `down` |
+| `score` | real, nullable | The paper's ranking score when it was shown |
+| `comment` | text, nullable | At most 1,000 characters |
+| `voted_at` | timestamptz | When the vote was cast |
+
+A new vote on the same paper replaces the old row, every column (`INSERT ... ON CONFLICT (user_id, item_id) DO UPDATE`, as in `tests/integration/test_accounts.py`), so the table holds one training label per user and paper, ordered by `voted_at`.
+
 ## Files
 
-- `main.py`: creates the app, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s, and serves it on port 9000.
+- `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s, and serves it on port 9000.
 - `app_routes.py`: the app's routes. Profiles and feedback are kept in memory in MS2, so they reset when the API restarts.
 - `templates/weekly_email.html`: the weekly email (Jinja), with inline styles because email clients ignore most CSS.
 - `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. In live mode, `search_client.py` fills them from the `items` table; the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
 - `users.py`: who is calling. Returns the development user in MS2.
+- `accounts.py`: the accounts tables (above) and the function that creates them.
 - `search.py`: Retrieval's `/search` route and the search itself (above).
 - `context_search.py`: the `/context-search` route and its loop (above).
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
