@@ -97,6 +97,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Only when make app starts embed: wait until its model is loaded, so the first search
+      # works and the CPU banner comes after embed's startup logs.
+      embed:
+        condition: service_healthy
+        required: false
 
   # The web app (src/frontend/README.md). Node, not Python, so it builds from its own folder.
   frontend:
@@ -118,6 +123,12 @@ services:
       args:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
     profiles: [cpu]
+    # Its port opens once the model is loaded. A plain connection, not a request to /health,
+    # which would add a log line every 2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080))"]
+      interval: 2s
+      retries: 60
 
 volumes:
   pgdata:
