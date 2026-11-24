@@ -154,7 +154,7 @@ Nothing else is needed. The first `make app` (or `make run`) creates what is mis
 
 | Key | Allows | Used by | Without it |
 |---|---|---|---|
-| `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | `make app` embeds search queries on this machine's CPU, in an `embed` container, and says so in a large banner: a longer first start and slower searches ([Run](#run)). For `index`, add `EMBED_URL=` to `.env`: it embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` then works in `make app` only |
+| `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | `make app` embeds search queries on this machine's CPU, in an `embed` container, and says so in a large banner: a much longer first start, and slightly slower searches ([Run](#run)). For `index`, add `EMBED_URL=` to `.env`: it embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` then works in `make app` only |
 | `llm-service-account.json` | Using Vertex AI (Gemini) | The API's `/context-search` | `/context-search` answers 503; everything else works |
 
 Run outside Docker, `index` uses your own Google login instead, after `gcloud auth application-default login` once. The Gemini model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`).

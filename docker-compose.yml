@@ -113,8 +113,9 @@ services:
     depends_on:
       - api
 
-  # Only without the GPU key: make app starts it to embed search queries on this machine's CPU,
-  # much more slowly. The same image as on Cloud Run, model included (src/embed/README.md).
+  # Only without the GPU key: make app starts it to embed search queries on this machine's CPU.
+  # Its image is slow to build the first time (~8 min). The same image as on Cloud Run, model
+  # included (src/embed/README.md).
   # The profile keeps make run from starting it.
   embed:
     build:
