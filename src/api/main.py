@@ -10,6 +10,7 @@ uv run uvicorn main:app --reload --port 9000)
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import accounts
 import app_routes
@@ -57,5 +58,8 @@ for error in (search.Unavailable, httpx.HTTPError, google.auth.exceptions.Google
 if __name__ == "__main__":
     # Our own log lines (e.g. each search's timings), next to uvicorn's.
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    # The local embed service (make app without the GPU key): say so again once the app is up.
+    if search.EMBED_URL.startswith("http://"):
+        print((Path(__file__).parent / "cpu_embed_banner.txt").read_text())
     # 0.0.0.0: accept connections from outside the container, not only from inside it.
     uvicorn.run(app, host="0.0.0.0", port=9000)

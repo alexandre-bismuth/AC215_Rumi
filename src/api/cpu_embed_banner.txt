@@ -1,0 +1,19 @@
+
+############################################################################
+############################################################################
+
+    #   #   ###         ####  ####   #   #       #   #  #####  #   #
+    ##  #  #   #       #      #   #  #   #       #  #   #       # #
+    # # #  #   #       #  ##  ####   #   #       ###    ####     #
+    #  ##  #   #       #   #  #      #   #       #  #   #        #
+    #   #   ###         ###   #       ###        #   #  #####    #
+
+    ../secrets/embed-invoker.json, the key to our cloud GPU, is missing.
+    So the embedding model runs on this machine's CPU instead (the embed
+    container): the first start and every search are MUCH SLOWER.
+
+    Fast path: ask the team for embed-invoker.json, put it in ../secrets/,
+    then run make app again.
+
+############################################################################
+############################################################################
