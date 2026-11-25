@@ -85,7 +85,7 @@ flowchart LR
 
 - **Pipeline:** each step runs in its own container, once per day of papers, and passes data to the next only through files in `data/`.
 - **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. `/search` returns the chunks closest to the user's profile ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead ([In-context retrieval](#in-context-retrieval-like-skills)).
-- **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. By default (`SEARCH_MODE=mock`) it shows example papers, so it runs without the database or keys; with `SEARCH_MODE=live`, "Relevant to you" comes from `/search` over the indexed day.
+- **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. With `SEARCH_MODE=live` (`.env.example`), "Relevant to you" comes from `/search` over the latest indexed day; with `SEARCH_MODE=mock`, it shows example papers and needs no database.
 - **Placeholders in Milestone 2:** summaries and reasons (the start of the abstract, the passage that matched) until an LLM writes them, and "Must see" (example papers) until Milestone 4.
 
 ## Pipeline
@@ -113,60 +113,75 @@ Each container's README, linked above, gives its settings, design choices and kn
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               make run, make test, make lint
-.env.example           pipeline settings, copied to .env
+Makefile               make app, make run, make test, make test-system, make lint
+.env.example           settings, copied to .env on the first make app or make run
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
   ingest_papers/       arXiv → raw downloads + normalized items
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
-  embed/               the embedding model as a GPU service on Cloud Run (used by index and /search)
+  embed/               the embedding model as a GPU service on Cloud Run (used by index and /search), or on the CPU in make app without the GPU key
   api/                 FastAPI backend: the app's routes, /search and /context-search
   frontend/            Next.js web app
   pipeline/            Vertex AI training pipeline: prepare data → train → evaluate → register
   train/               fine-tunes the embedding model on researchers' 👍/👎 and evaluates it (the pipeline's train and evaluate steps)
   monitoring/          Cloud Monitoring dashboard and alerts, applied from code
+tests/
+  system/              system tests: the running app, called over HTTP (make test-system)
 templates/
   python-service/      starting point for a new Python service
 docs/
   wireframes/          app screens
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
+  testing.md           the three kinds of tests, where each lives and how to run them
 data/                  pipeline data (created on the first run, never committed)
 ```
 
 ## Setup
 
-You need Docker Desktop (with Compose v2), git and make, and about 10 GB of free disk space for the images and Docker's build cache.
+You need Docker Desktop (with Compose 2.20 or later), git and make, and about 25 GB of free disk space for the images and Docker's build cache: without the GPU key (below), the CPU `embed` image and its build cache take most of it, and `embed` needs ~3 GB of Docker's memory.
 
 ```bash
 git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
 cd AC215-RUMI
-mkdir -p ../secrets                                    # secrets, kept outside the repo
-openssl rand -hex 16 > ../secrets/postgres_password   # the local database's password
-cp .env.example .env                                   # then set ARXIV_CONTACT_EMAIL
+make app
 ```
+
+Nothing else is needed. The first `make app` (or `make run`) creates what is missing: `.env`, copied from `.env.example`, and a random password for the local database in `../secrets/postgres_password`, outside the repo. Before `make run`, set `ARXIV_CONTACT_EMAIL` in `.env`.
 
 **Cloud keys.** Two Google service-account keys (ask the team for them) go in `../secrets/`, outside the repo, which `db`, `index` and `api` mount read-only at `/secrets`. Each account can do one thing only:
 
 | Key | Allows | Used by | Without it |
 |---|---|---|---|
-| `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | Add `EMBED_URL=` to `.env`: `index` embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` and the live digest answer 503, so keep `SEARCH_MODE=mock` |
+| `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | `make app` embeds search queries on this machine's CPU, in an `embed` container, and says so in a large banner: a much longer first start, and slightly slower searches ([Run](#run)). For `index`, add `EMBED_URL=` to `.env`: it embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` then works in `make app` only |
 | `llm-service-account.json` | Using Vertex AI (Gemini) | The API's `/context-search` | `/context-search` answers 503; everything else works |
 
 Run outside Docker, `index` uses your own Google login instead, after `gcloud auth application-default login` once. The Gemini model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`).
 
 ## Run
 
+**The app**, without the pipeline:
+
+```bash
+make app
+```
+
+Then open http://localhost:3000 and describe your research: "Relevant to you" ranks the day's papers against it. The API's routes are listed at http://localhost:9000/docs. Ctrl-C stops the app.
+
+On a new database, `make app` loads an example day: the 112 cs.CL papers of 2026-10-09, with their chunks and the vectors `index` computed on the GPU. It downloads it once (29 MB, from our public bucket, checked against its SHA-256); a database that already exists is left as it is, even empty (to start again from the example day: `docker compose --profile cpu down -v`, which deletes the database, then `make app`). Papers whose licence doesn't allow us to redistribute their text (48 of 112) keep their title, abstract, authors and vectors, but a sentence replaces the text of their passages. [`src/index/example_day.sh`](src/index/example_day.sh) builds the file.
+
+Without the GPU key, on an Apple M4 Pro, the first `make app` took 8 minutes, almost all of it building the `embed` image (3 GB of PyTorch and CUDA libraries, then the 1.2 GB model). Later runs start in ~10 s, and a search takes 0.3–1 s.
+
+**The pipeline**, then the app:
+
 ```bash
 make run
 ```
 
-This builds the images, starts `db`, and runs the three steps in order. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C.
+This builds the images, starts `db`, and runs the three steps in order. Once `index` has exited, the pipeline is done; `db`, `api` and `frontend` keep running until you press Ctrl-C, and the app shows the day `make run` indexed.
 
-Use `make run` rather than `docker compose up`: it also records the git commit the images were built from.
-
-**Open the app** at http://localhost:3000: It shows example papers unless `.env` has `SEARCH_MODE=live` (which needs a day indexed and the embed key). The API's routes are listed at http://localhost:9000/docs. To start only the app, without the pipeline: `make app`.
+Use `make run` and `make app` rather than `docker compose up`: they also record the git commit the images were built from.
 
 **Check the results**, in a second terminal while `db` runs (or after `docker compose up -d db`):
 
@@ -189,9 +204,11 @@ Then run the steps after it too, so their outputs come from the new files.
 **Stop:**
 
 ```bash
-docker compose down      # remove the containers; data/ and the database are kept
-docker compose down -v   # also delete the Docker volumes, including the database
+docker compose --profile cpu down      # remove the containers; data/ and the database are kept
+docker compose --profile cpu down -v   # also delete the Docker volumes, including the database (make app then loads the example day again)
 ```
+
+`--profile cpu` also removes `embed`, which `make app` runs without the GPU key.
 
 While `db` runs, Postgres is reachable from this laptop at `localhost:5432` (user and database `rumi`, password in `../secrets/postgres_password`).
 

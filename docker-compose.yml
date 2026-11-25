@@ -17,6 +17,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ../secrets:/secrets:ro # keys and passwords, kept outside the repo
+      # The example day (make app): loaded only when the database is first created, so a
+      # database that already exists is never changed.
+      - ./data/example-day:/docker-entrypoint-initdb.d:ro
     healthcheck: # lets other services wait until the database accepts connections
       test: ["CMD", "pg_isready", "-U", "rumi"]
       interval: 2s
@@ -83,7 +86,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://rumi@db:5432/rumi # password read from /secrets
-      # The GPU service that embeds each search query (src/embed).
+      # The GPU service that embeds each search query (src/embed), or without the GPU key,
+      # the embed service below (make app sets EMBED_URL=http://embed:8080).
       EMBED_URL: ${EMBED_URL-https://embed-924630456969.us-east4.run.app}
       GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json # allowed to call it
     volumes:
@@ -93,6 +97,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Only when make app starts embed: wait until its model is loaded, so the first search
+      # works and the CPU banner comes after embed's startup logs.
+      embed:
+        condition: service_healthy
+        required: false
 
   # The web app (src/frontend/README.md). Node, not Python, so it builds from its own folder.
   frontend:
@@ -103,6 +112,24 @@ services:
       - "127.0.0.1:3000:3000" # open http://localhost:3000
     depends_on:
       - api
+
+  # Only without the GPU key: make app starts it to embed search queries on this machine's CPU.
+  # Its image is slow to build the first time (~8 min). The same image as on Cloud Run, model
+  # included (src/embed/README.md).
+  # The profile keeps make run from starting it.
+  embed:
+    build:
+      context: src
+      dockerfile: embed/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    profiles: [cpu]
+    # Its port opens once the model is loaded. A plain connection, not a request to /health,
+    # which would add a log line every 2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080))"]
+      interval: 2s
+      retries: 60
 
 volumes:
   pgdata:
