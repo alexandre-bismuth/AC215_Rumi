@@ -23,7 +23,7 @@ from users import get_current_user
 log = logging.getLogger("app")
 router = APIRouter()
 
-# How many papers each digest section shows. MS2: a fixed number; later the list length varies
+# How many papers each digest section shows. A fixed number for now; later the list length varies
 # with the ranking's scores, between a minimum and a maximum.
 DIGEST_SIZE = 5
 # Where the email's "Read in Rumi" links point.

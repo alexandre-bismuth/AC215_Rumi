@@ -45,7 +45,7 @@ class Item(BaseModel):
 
 
 class User(BaseModel):
-    """The signed-in user. MS2 has a single development user."""
+    """The signed-in user: the development user until sign-in exists."""
 
     id: str
     email: str
