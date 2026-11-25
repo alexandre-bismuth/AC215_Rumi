@@ -1,4 +1,5 @@
-"""Tests for the accounts tables (accounts.py), created when the API starts.
+"""Tests for the accounts tables (accounts.py), created when the API starts, and the functions
+that read and write them.
 
 The tests on a real Postgres are skipped unless TEST_DATABASE_URL is set, as in
 test_search_sql.py (its docstring shows how to start one). They create the tables in their own
@@ -13,9 +14,13 @@ import pytest
 import search
 from fastapi.testclient import TestClient
 from main import app
+from models import Feedback, Profile, User
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+ADA = User(id="uid-1", email="Ada@Example.com")
+RETRIEVAL = Profile(interests="retrieval", weekly_email=False, timezone="Europe/Paris")
+PAPER = "arxiv:2610.13672"
 
 
 def connect() -> psycopg.Connection:
@@ -96,17 +101,15 @@ def test_a_profile_has_defaults_and_its_vector_names_its_model(db):
 
 def test_a_vote_is_up_or_down_and_a_new_vote_replaces_the_old(db):
     add_user(db)
-    vote = """
-        INSERT INTO feedback (user_id, item_id, vote) VALUES ('uid-1', 'arxiv:2610.13672', %s)
-        ON CONFLICT (user_id, item_id) DO UPDATE
-        SET vote = excluded.vote, score = excluded.score, comment = excluded.comment,
-            voted_at = excluded.voted_at
-    """
     with pytest.raises(psycopg.errors.CheckViolation):
-        db.execute(vote, ("maybe",))
-    db.execute(vote, ("up",))
-    db.execute(vote, ("down",))
-    assert [row["vote"] for row in db.execute("SELECT vote FROM feedback")] == ["down"]
+        db.execute(
+            "INSERT INTO feedback (user_id, item_id, vote) VALUES ('uid-1', %s, 'maybe')", (PAPER,)
+        )
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    first = db.execute("SELECT voted_at FROM feedback").fetchone()["voted_at"]
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="down"))
+    [row] = db.execute("SELECT vote, voted_at FROM feedback").fetchall()
+    assert row["vote"] == "down" and row["voted_at"] > first
 
 
 def test_deleting_a_user_deletes_their_profile_and_feedback(db):
@@ -120,3 +123,45 @@ def test_deleting_a_user_deletes_their_profile_and_feedback(db):
         )
     db.execute("DELETE FROM users WHERE user_id = 'uid-1'")
     assert (count(db, "profiles"), count(db, "feedback")) == (1, 1)  # uid-2's are kept
+
+
+def test_a_profile_is_saved_and_read_back(db):
+    assert accounts.get_profile(ADA.id) is None
+    assert accounts.save_profile(ADA, RETRIEVAL) == RETRIEVAL
+    assert accounts.get_profile(ADA.id) == RETRIEVAL
+
+
+def test_saving_again_updates_the_profile_and_its_time(db):
+    accounts.save_profile(ADA, RETRIEVAL)
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"weekly_email": True}))
+    assert accounts.get_profile(ADA.id).weekly_email is True
+    row = db.execute("SELECT created_at, updated_at FROM profiles").fetchone()
+    assert row["updated_at"] > row["created_at"]
+
+
+def test_new_interests_clear_the_stored_vector_and_other_changes_keep_it(db):
+    def stored_vector():
+        sql = "SELECT embedding IS NOT NULL AS saved, embedding_model FROM profiles"
+        row = db.execute(sql).fetchone()
+        return row["saved"], row["embedding_model"]
+
+    accounts.save_profile(ADA, RETRIEVAL)
+    vector = str([0.1] * 1024)
+    db.execute("UPDATE profiles SET embedding = %s, embedding_model = 'rev-1'", (vector,))
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"weekly_email": True}))
+    assert stored_vector() == (True, "rev-1")
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"interests": "speech"}))
+    assert stored_vector() == (False, None)
+
+
+def test_the_first_write_creates_the_user_once_with_a_lowercased_email(db):
+    accounts.save_profile(ADA, RETRIEVAL)
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    accounts.save_profile(ADA, RETRIEVAL)
+    users = db.execute("SELECT user_id, email FROM users").fetchall()
+    assert users == [{"user_id": "uid-1", "email": "ada@example.com"}]
+
+
+def test_a_vote_before_any_profile(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 0, 1)

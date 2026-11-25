@@ -129,8 +129,8 @@ def embed_profile(text: str) -> list[float]:
 def connect() -> psycopg.Connection:
     """A connection to the index; gives up after 5 s if the database is down.
 
-    autocommit: we only read, so each statement ends on its own, and no transaction stays open
-    while /context-search waits for the model.
+    autocommit: each statement ends on its own (the accounts writes need no transaction), and no
+    transaction stays open while /context-search waits for the model.
     """
     password = Path(PASSWORD_FILE).read_text().strip()
     return psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row,
