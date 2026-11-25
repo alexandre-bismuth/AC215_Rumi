@@ -21,7 +21,7 @@ A service with only one kind of test keeps them in `tests/`, until it gets the o
 ## Run
 
 ```bash
-make test                            # every service's unit and integration tests (CI runs this)
+make test                            # every service's unit and integration tests, with coverage
 cd src/api && uv run pytest          # one service
 cd src/api && uv run pytest tests/unit   # one kind
 
@@ -34,11 +34,23 @@ make test-system
 
 ## Coverage
 
-For one service, name each of its modules with `--cov` (here four of the API's); `--cov=.` would also count the test files:
+`make test` prints each service's coverage table, and fails when a service's tests cover under 50% of its own code (test files left out). Each service sets this in its `pyproject.toml` (`[tool.coverage]`):
 
 ```bash
-cd src/api
-uv run --with pytest-cov pytest --cov=main --cov=app_routes --cov=search --cov=search_client
+cd src/api && uv run pytest --cov                            # one service, as make test runs it
+cd src/api && uv run pytest --cov --cov-report=term-missing  # plus the lines no test runs
 ```
 
-There is no coverage threshold yet.
+Without `--cov` (one test file, one kind), nothing is measured and the 50% check doesn't apply.
+
+## CI
+
+On every pull request and every push to main, GitHub Actions ([`ci.yml`](../.github/workflows/ci.yml)) runs three jobs side by side:
+
+| Job | What it runs |
+|---|---|
+| `python` | `make lint`, then `make test` with a throwaway Postgres, so the Postgres tests run too. The coverage tables are in the job's log |
+| `frontend` | In `src/frontend`: `npm ci`, `npm run lint` (ESLint), `npm run build` |
+| `app` | `make setup`, then builds and starts `db`, `api` and `frontend` with Docker Compose, and runs `make test-system` against them |
+
+The `app` job serves example papers (`SEARCH_MODE=mock`): CI has no key for the GPU embed service, and the CPU embed image is too big for the runner.

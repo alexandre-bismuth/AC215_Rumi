@@ -134,7 +134,7 @@ docs/
   wireframes/          app screens
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
-  testing.md           the three kinds of tests, where each lives and how to run them
+  testing.md           the three kinds of tests, where each lives, how to run them, what CI runs
 data/                  pipeline data (created on the first run, never committed)
 ```
 
@@ -528,4 +528,4 @@ Then add it to `docker-compose.yml` (copy the `index` block), to the table in [P
 
 **Every service** uses Python 3.12 with uv, runs as a non-root user, imports only `rumi_common` and its own code, takes its data paths from `rumi_common.paths`, writes a manifest per run, and reads secrets only from `/secrets`.
 
-**Checks:** `make test` runs the tests (add a line for each new service) and `make lint` checks style with ruff. CI runs both on every pull request.
+**Checks:** `make test` runs the tests (add a line for each new service) and fails if a service's tests cover under 50% of its code; `make lint` checks style with ruff. On every pull request and push to `main`, CI runs both, lints and builds the frontend, and runs the system tests against the app started with Docker Compose ([`docs/testing.md`](docs/testing.md#ci)).
