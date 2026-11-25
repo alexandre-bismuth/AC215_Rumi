@@ -167,6 +167,13 @@ def test_a_vote_before_any_profile(db):
     assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 0, 1)
 
 
+def test_a_failed_save_leaves_no_user_row(db):
+    empty = Profile.model_construct(interests="", weekly_email=True, timezone="UTC")  # unchecked
+    with pytest.raises(psycopg.errors.CheckViolation):
+        accounts.save_profile(ADA, empty)
+    assert count(db, "users") == 0
+
+
 def test_the_routes_keep_the_profile_and_votes_in_the_database(db):
     client = TestClient(app)
     profile = {"interests": "retrieval", "weekly_email": False, "timezone": "Europe/Paris"}

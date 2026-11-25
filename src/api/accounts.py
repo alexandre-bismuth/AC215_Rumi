@@ -84,14 +84,13 @@ def create_tables() -> None:
 
 
 def _add_user(conn, user: User) -> None:
-    """Give the user their row if they have none. Its own statement, with no transaction: a user
-    with no profile is fine (they may vote first). Lowercased: the UNIQUE rule is case-sensitive."""
+    """Give the user their row if they have none. Lowercased: the UNIQUE rule is case-sensitive."""
     conn.execute(ADD_USER, (user.id, user.email.lower()))
 
 
 def save_profile(user: User, profile: Profile) -> Profile:
     """Save the user's profile, replacing the one they had; returns it as stored."""
-    with search.connect() as conn:
+    with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
         _add_user(conn, user)
         row = conn.execute(SAVE_PROFILE, {"user_id": user.id, **profile.model_dump()}).fetchone()
     return Profile(**row)
@@ -108,6 +107,6 @@ def get_profile(user_id: str) -> Profile | None:
 
 def save_vote(user: User, vote: Feedback) -> None:
     """Save a 👍/👎, replacing the user's earlier vote on that paper."""
-    with search.connect() as conn:
+    with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
         _add_user(conn, user)
         conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))
