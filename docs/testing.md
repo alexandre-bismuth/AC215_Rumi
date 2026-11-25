@@ -10,6 +10,23 @@ Three kinds of tests, as in the course's reference app (`cheese-app-ci-cd`):
 
 A service with only one kind of test keeps them in `tests/`, until it gets the other kind too.
 
+## What is tested
+
+| Where | Tests | What they check |
+|---|---|---|
+| `src/common` | 6 unit | The data schemas (a round trip through a file, misspelled fields refused), the data paths, run manifests and their checksums |
+| `src/ingest_papers` | 15 unit | The waits between arXiv requests (on a fake clock), downloads and normalization on saved files, whole runs with no network |
+| `src/process_papers` | 13 unit | Reading arXiv's HTML, converting it with Docling, chunking, a whole run on a saved paper, offline |
+| `src/index` | 3 unit | The rows it loads, and its requests to the embed service: at most 256 texts each, in order, from the right model |
+| `src/embed` | 6 unit | Its routes: health, documents embedded without a prompt, profiles with the prompt training uses, oversized requests refused |
+| `src/api` | 28 unit, 56 integration | Every route through `TestClient` (onboarding, digest, paper page, 👍/👎, email preview, `/search`, `/context-search`); live mode with a fake search; the accounts and search SQL on a real Postgres; the time-zone and `embed` token rules |
+| `src/pipeline` | 11 unit | The pipeline's steps and settings (GPU or CPU, reusing a snapshot) and the register step's rule |
+| `src/train` | 18 unit | Training triplets and weights, NDCG and the baselines it is compared with |
+| `src/prepare_data` | 37 unit | Cleaning the ratings, the train, validation and test split (with its leak checks), paper metadata and profiles with their caches and budget, the snapshot |
+| `tests/system` | 8 system | The running app: API health, the onboarding and digest pages, a paper's page, the not-found page, the email preview, a 👍, a blank profile refused |
+
+The frontend has no unit tests: the system tests load its pages.
+
 ## Where a new test goes
 
 - It needs the app started by `make app`: **system**.
