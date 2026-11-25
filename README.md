@@ -113,7 +113,7 @@ Each container's README, linked above, gives its settings, design choices and kn
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               make app, make run, make test, make test-system, make lint
+Makefile               make app, make run, make setup, make test, make test-system, make lint
 .env.example           settings, copied to .env on the first make app or make run
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
