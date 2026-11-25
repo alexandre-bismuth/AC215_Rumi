@@ -17,12 +17,12 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 RUMI_MAX_PAPERS=20 ARXIV_CONTACT_EM
 | Variable (in `.env`) | Meaning |
 |---|---|
 | `RUMI_DAY` | The UTC submission day to fetch (`YYYY-MM-DD`) |
-| `RUMI_MAX_PAPERS` | Keep only the N newest papers of the day, for quick tests; empty means the whole day |
+| `RUMI_MAX_PAPERS` | Keep only the N newest papers of the day (all categories together), for quick tests; empty means the whole day |
 | `ARXIV_CONTACT_EMAIL` | Contact address sent in the User-Agent, as arXiv asks |
 
 | Option | Meaning |
 |---|---|
-| `--categories` | arXiv categories, e.g. `cs.CL cs.LG` (default `cs.CL`) |
+| `--categories` | arXiv categories (default `cs.CL cs.LG cs.AI cs.IR stat.ML`); a paper listed in several is fetched once |
 | `--refresh-listing` | Query the API again even if the listing is already saved |
 
 ## Inputs and outputs
@@ -62,6 +62,7 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 
 ## Design choices
 
+- **Which categories.** NLP and machine learning (cs.CL, cs.LG, cs.AI), plus retrieval (cs.IR) and statistical ML (stat.ML). Counted with the API over one week (2026-11-12 to 11-18), with papers listed in several categories counted once: cs.CL alone gives 69 papers a day; cs.LG adds 146 and cs.AI 101; cs.IR and stat.ML add only 12 together, since most of their papers are also in cs.LG. In all, **327 papers a day on average, from 183 (a Saturday) to 442 (a Monday)**. cs.CV would add 92 more a day (+28%); it is left out for now, since one day of these five (442 papers on 2026-11-16) already takes 724 MB in Postgres.
 - **arXiv's rules for programs.** Everything comes from `export.arxiv.org`, the copy of arXiv set aside for programs; `arxiv.org` itself asks crawlers to wait 15 s between requests. We wait **3 s** between API requests (the API's rule) and **1 s** between full-text requests, below what arXiv suggests for programs (bursts of 4 requests per second, then 1 s of sleep), each counted from the end of the previous request, and send a User-Agent with a contact address. All requests go through one client, so the limits can't be bypassed. A failed request is retried after the wait arXiv asks for (`Retry-After`), or 15 s then 30 s. A 404 is not retried: it means "no HTML for this paper".
 - **HTML first, PDF only as a fallback.** Most new papers have an HTML version (105 of the 112 cs.CL papers of 2026-10-09). It converts about 15 times faster than a PDF and keeps the section structure. For some papers without HTML, `export.arxiv.org` answers "429 Too Many Requests" instead of 404, even at 3 s between requests (4 papers of that day, in 3 runs), so an HTML request that keeps failing falls back to the PDF.
 - **Pinned versions.** We download `<id>v<n>`, the version the listing reported, so a re-run gets the same document even if the authors post v2. The `item_id` has no version (`arxiv:2610.13672`), so it never changes.
@@ -74,4 +75,4 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 
 - arXiv announces papers 1 to 3 days after submission (longer over weekends), and the API only contains announced papers. Fetching a day too early gives an incomplete listing; re-run later with `--refresh-listing`.
 - The license of PDF-only papers needs arXiv's OAI-PMH interface (not done yet).
-- A whole day of cs.CL (112 papers on 2026-10-09, ~120 requests) takes 2 to 8 minutes, depending on how many 429 answers arXiv sends for papers without HTML (each costs up to 45 s of waiting). Runs are meant to be done once per day and cached.
+- A whole day takes about 12 minutes: 12 min 25 s for the 442 papers of 2026-11-16 (the busiest day of the week we counted; 417 HTML, 23 PDF, 2 with neither, no 429). Each 429 arXiv sends for a paper without HTML costs up to 45 s of waiting (112 cs.CL papers of 2026-10-09 took 2 to 8 minutes for that reason). Runs are meant to be done once per day and cached.

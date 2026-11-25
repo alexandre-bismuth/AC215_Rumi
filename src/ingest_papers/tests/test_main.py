@@ -50,3 +50,25 @@ def test_max_papers_keeps_the_newest(saved_day):
 
     items = read_jsonl(saved_day / "normalized/items/arxiv/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["arxiv:2610.13912"]  # the listing's first (newest)
+
+
+def test_max_papers_keeps_the_newest_across_categories(saved_day):
+    """The cut is made on all categories together, not on the first category's listing."""
+    # A cs.LG listing whose first paper (18:10) is newer than both cs.CL papers (17:50).
+    listing = (FIXTURES / "listing.xml").read_text()
+    for old, new in [
+        ('term="cs.CL"', 'term="cs.LG"'),
+        ("2610.13912", "2610.13999"),
+        ("17:50:30Z", "18:10:00Z"),
+        ("2610.13910", "2610.13998"),
+        ("17:50:03Z", "16:00:00Z"),
+    ]:
+        listing = listing.replace(old, new)
+    raw = saved_day / "raw" / "arxiv" / "2026-10-09"
+    (raw / "listing" / "cs.LG_00000.xml").write_text(listing)
+    shutil.copy(FIXTURES / "page.html", raw / "html" / "2610.13999.html")
+
+    main.run_day(date(2026, 10, 9), ["cs.CL", "cs.LG"], max_papers=2)
+
+    items = read_jsonl(saved_day / "normalized/items/arxiv/2026-10-09.jsonl", Item)
+    assert [i.item_id for i in items] == ["arxiv:2610.13999", "arxiv:2610.13912"]
