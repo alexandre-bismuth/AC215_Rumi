@@ -215,7 +215,7 @@ docker build -f src/api/Dockerfile -t rumi-api src/
 docker run --rm -p 9000:9000 rumi-api
 ```
 
-Then open http://localhost:9000/health or http://localhost:9000/docs. With the web app, through Compose: `make app` (from the repo root).
+Then open http://localhost:9000/health or http://localhost:9000/docs. Without a database, `/profile`, `/digest` and `/feedback` answer 503; with the web app and its database, through Compose: `make app` (from the repo root).
 
 ## Run without Docker (development)
 
@@ -224,7 +224,7 @@ Needs [uv](https://docs.astral.sh/uv/).
 ```bash
 cd src/api
 uv sync                                   # install the exact versions from uv.lock
-uv run python main.py                     # serve on port 9000
+uv run python main.py                     # serve on port 9000 (without a database: as with Docker above)
 uv run uvicorn main:app --reload --port 9000   # same, reloading on every save
 uv run pytest                             # run the tests (also part of make test)
 ```

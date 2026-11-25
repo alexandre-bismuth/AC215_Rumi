@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
     database the API starts anyway; the routes that need one answer 503 while it is down."""
     try:
         accounts.create_tables()
-    except (OSError, psycopg.Error) as error:  # OSError: no password file, e.g. outside Docker
+    except (search.Unavailable, psycopg.Error) as error:
         log.warning("accounts tables not created: %s", error)
     yield
 

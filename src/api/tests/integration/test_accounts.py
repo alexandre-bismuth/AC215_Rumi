@@ -68,6 +68,15 @@ def test_the_api_starts_without_a_database(monkeypatch, caplog):
     assert "accounts tables not created: connection refused" in caplog.text
 
 
+def test_without_a_password_file_the_api_starts_and_profiles_answer_503(monkeypatch):
+    monkeypatch.setattr(search, "PASSWORD_FILE", "/nonexistent/postgres_password")
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        response = client.get("/profile")
+    assert response.status_code == 503
+    assert "no database password" in response.json()["detail"]
+
+
 def test_the_tables_are_created_and_creating_them_again_keeps_the_rows(db):
     tables = db.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'accounts_test'"

@@ -62,7 +62,7 @@ router = APIRouter()
 
 
 class Unavailable(Exception):
-    """A service /search needs is not set up. main.py answers 503 with this message."""
+    """A service a route needs is not set up. main.py answers 503 with this message."""
 
 
 class SearchRequest(BaseModel):
@@ -132,7 +132,10 @@ def connect() -> psycopg.Connection:
     autocommit: each statement ends on its own unless the caller opens a transaction (accounts.py
     does, for writes), and none stays open while /context-search waits for the model.
     """
-    password = Path(PASSWORD_FILE).read_text().strip()
+    try:
+        password = Path(PASSWORD_FILE).read_text().strip()
+    except OSError as error:  # e.g. the API run outside Docker, without ../secrets mounted
+        raise Unavailable(f"no database password: {error}") from None
     return psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row,
                            connect_timeout=5, autocommit=True)  # fmt: skip
 
