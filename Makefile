@@ -36,17 +36,18 @@ $(EXAMPLE_DAY):
 	echo "$(EXAMPLE_DAY_SHA256)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
 
-# Each service's tests. Add a line for every new service.
+# Each service's tests, with their coverage: a service whose tests cover under 50% of its code
+# fails (its pyproject.toml, [tool.coverage]). Add a line for every new service.
 test:
-	cd src/common && uv run pytest
-	cd src/ingest_papers && uv run pytest
-	cd src/process_papers && uv run pytest
-	cd src/index && uv run pytest
-	cd src/embed && uv run pytest
-	cd src/api && uv run pytest
-	cd src/pipeline && uv run pytest
-	cd src/train && uv run pytest
-	cd src/prepare_data && uv run pytest
+	cd src/common && uv run pytest --cov
+	cd src/ingest_papers && uv run pytest --cov
+	cd src/process_papers && uv run pytest --cov
+	cd src/index && uv run pytest --cov
+	cd src/embed && uv run pytest --cov
+	cd src/api && uv run pytest --cov
+	cd src/pipeline && uv run pytest --cov
+	cd src/train && uv run pytest --cov
+	cd src/prepare_data && uv run pytest --cov
 
 # The running app, called over HTTP: start it with `make app` first (docs/testing.md).
 test-system:
