@@ -15,6 +15,18 @@ def empty_memory():
     app_routes.feedback_log.clear()
 
 
+def test_health_says_ok():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_me_returns_development_user():
+    response = client.get("/me")
+    assert response.status_code == 200
+    assert response.json()["id"] == "dev-user"
+
+
 def test_profile_is_saved_and_read_back():
     sent = {"interests": "contrastive learning", "weekly_email": False, "timezone": "Europe/Paris"}
     assert client.post("/profile", json=sent).json() == sent

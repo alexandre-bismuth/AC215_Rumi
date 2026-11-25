@@ -24,6 +24,10 @@ test:
 	cd src/train && uv run pytest
 	cd src/prepare_data && uv run pytest
 
+# The running app, called over HTTP: start it with `make app` first (docs/testing.md).
+test-system:
+	cd tests/system && uv run pytest
+
 lint:
-	uvx ruff@0.17.0 check src templates
-	uvx ruff@0.17.0 format --check src templates
+	uvx ruff@0.17.0 check src templates tests
+	uvx ruff@0.17.0 format --check src templates tests

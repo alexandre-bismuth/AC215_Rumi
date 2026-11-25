@@ -25,5 +25,8 @@ jobs:
         with:
           version: "0.12.5"
           enable-cache: false # train's PyTorch + CUDA filled the runner's disk when saving it
+      # Three services install PyTorch with its CUDA libraries, which filled the runner's disk
+      # ("No space left on device"). These preinstalled toolchains aren't ours: ~20 GB back.
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - run: make lint
       - run: make test

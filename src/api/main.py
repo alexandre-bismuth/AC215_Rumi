@@ -9,7 +9,9 @@ uv run uvicorn main:app --reload --port 9000)
 """
 
 import logging
+from contextlib import asynccontextmanager
 
+import accounts
 import app_routes
 import context_search
 import google.auth.exceptions
@@ -20,7 +22,21 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-app = FastAPI(title="Rumi API")
+log = logging.getLogger("api")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Runs once when the API starts, before it serves: creates the accounts tables. Without a
+    database the API starts anyway, as mock mode needs none."""
+    try:
+        accounts.create_tables()
+    except (OSError, psycopg.Error) as error:  # OSError: no password file, e.g. outside Docker
+        log.warning("accounts tables not created: %s", error)
+    yield
+
+
+app = FastAPI(title="Rumi API", lifespan=lifespan)
 
 app.include_router(app_routes.router)
 app.include_router(search.router)
