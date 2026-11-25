@@ -4,6 +4,22 @@ Rumi keeps academics up to date with new research. Every day it picks the papers
 
 Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
+## Milestone 4
+
+**Live app:** https://frontend-924630456969.us-east4.run.app
+
+| Deliverable | Where |
+|---|---|
+| The app on a laptop with one command and no setup | `make app` ([Setup](#setup), [Run](#run)) |
+| CI: lint, build and test on every pull request and push to `main` | [`ci.yml`](.github/workflows/ci.yml), [what each job runs](docs/testing.md#ci) |
+| Unit, integration and system tests, with at least 50% coverage for each service | [`docs/testing.md`](docs/testing.md) |
+| Profiles and 👍/👎 kept in Postgres | [`src/api/`](src/api/README.md#accounts-tables-accountspy) |
+
+**What changed since Milestone 3:**
+- **One command:** on a fresh clone, `make app` creates its settings and loads a real day of papers (the 112 of 2026-10-09). Without the key to our GPU, it embeds queries on the laptop's CPU and says so in a large banner.
+- **Accounts:** profiles and 👍/👎 are kept in Postgres (Cloud SQL once deployed), so a restart or a second copy of the API no longer loses them.
+- **Tests and CI:** each service's tests are split into unit and integration, and system tests call the running app. CI lints and builds the frontend, fails any service under 50% coverage, and runs the system tests against the app built with Docker Compose.
+
 ## Milestone 3
 
 **Live app:** https://frontend-924630456969.us-east4.run.app
