@@ -3,8 +3,8 @@
 Retrieval's /search lives in its own router file (search.py), so the two never edit the
 same file.
 
-MS2 keeps profiles and feedback in memory: they are lost when the API restarts. A database
-table replaces these two dicts once accounts are real (MS3).
+Profiles and 👍/👎 are kept in Postgres (accounts.py), in both search modes: a restart keeps
+them, and every copy of the API sees the same ones.
 """
 
 import logging
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 
+import accounts
 import search_client
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
@@ -27,9 +28,6 @@ router = APIRouter()
 DIGEST_SIZE = 5
 # Where the email's "Read in Rumi" links point.
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
-
-profiles: dict[str, Profile] = {}  # user id -> their profile
-feedback_log: list[dict] = []  # every 👍/👎, in order
 
 # Jinja fills the email template; autoescape turns "<" in a title into "&lt;" so it can't break
 # the HTML.
@@ -49,31 +47,32 @@ def health() -> dict:
 
 @router.get("/me")
 def me(user: CurrentUser) -> User:
-    """The signed-in user (the development user in MS2)."""
+    """The signed-in user (the development user until sign-in exists)."""
     return user
 
 
 @router.post("/profile")
 def save_profile(profile: Profile, user: CurrentUser) -> Profile:
     """Onboarding: save what the user works on and their weekly-email choice."""
-    profiles[user.id] = profile
+    saved = accounts.save_profile(user, profile)
     # Never log the text itself: it is the user's own description of their work.
     log.info("profile saved: %d characters, weekly email %s", len(profile.interests),
              profile.weekly_email)  # fmt: skip
-    return profile
+    return saved
 
 
 @router.get("/profile")
 def get_profile(user: CurrentUser) -> Profile:
     """The user's saved profile, or 404 if they haven't done onboarding yet."""
-    if user.id not in profiles:
+    profile = accounts.get_profile(user.id)
+    if profile is None:
         raise HTTPException(status_code=404, detail="No profile yet")
-    return profiles[user.id]
+    return profile
 
 
 def build_digest(user: User) -> Digest:
     """The digest's two sections: the field's headlines, then papers matched to the profile."""
-    profile = profiles.get(user.id)
+    profile = accounts.get_profile(user.id)
     must_see = search_client.must_see(DIGEST_SIZE)
     shown = {item.id for item in must_see}
     # Without a profile there is nothing to match: an empty query would return arbitrary papers.
@@ -100,8 +99,8 @@ def item(item_id: str) -> Item:
 
 @router.post("/feedback")
 def feedback(vote: Feedback, user: CurrentUser) -> dict:
-    """A 👍 or 👎. Kept for training the ranking model later (the user, the paper, the vote)."""
-    feedback_log.append({"user_id": user.id, "item_id": vote.item_id, "vote": vote.vote})
+    """A 👍 or 👎, kept for training the ranking model. A new vote on a paper replaces the old."""
+    accounts.save_vote(user, vote)
     log.info("feedback: %s on %s", vote.vote, vote.item_id)
     return {"saved": True}
 

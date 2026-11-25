@@ -1,5 +1,6 @@
 """Shared test setup. pytest loads this file automatically."""
 
+import accounts
 import pytest
 
 
@@ -8,3 +9,22 @@ def mock_mode(monkeypatch):
     """Mock mode by default, whatever the shell has (.env may set SEARCH_MODE=live);
     test_live_mode.py switches to live itself."""
     monkeypatch.setenv("SEARCH_MODE", "mock")
+
+
+@pytest.fixture
+def fake_accounts(monkeypatch):
+    """accounts.py's functions on dicts instead of Postgres, so route tests need no database
+    (test_accounts.py tests the real ones). Returns the votes, by (user id, paper id)."""
+    profiles, votes = {}, {}
+
+    def save_profile(user, profile):
+        profiles[user.id] = profile
+        return profile
+
+    def save_vote(user, vote):
+        votes[user.id, vote.item_id] = vote.vote
+
+    monkeypatch.setattr(accounts, "save_profile", save_profile)
+    monkeypatch.setattr(accounts, "get_profile", profiles.get)
+    monkeypatch.setattr(accounts, "save_vote", save_vote)
+    return votes

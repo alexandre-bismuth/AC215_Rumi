@@ -29,7 +29,7 @@ log = logging.getLogger("api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs once when the API starts, before it serves: creates the accounts tables. Without a
-    database the API starts anyway, as mock mode needs none."""
+    database the API starts anyway; the routes that need one answer 503."""
     try:
         accounts.create_tables()
     except (OSError, psycopg.Error) as error:  # OSError: no password file, e.g. outside Docker

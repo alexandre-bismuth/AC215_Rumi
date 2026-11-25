@@ -165,3 +165,15 @@ def test_the_first_write_creates_the_user_once_with_a_lowercased_email(db):
 def test_a_vote_before_any_profile(db):
     accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
     assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 0, 1)
+
+
+def test_the_routes_keep_the_profile_and_votes_in_the_database(db):
+    client = TestClient(app)
+    profile = {"interests": "retrieval", "weekly_email": False, "timezone": "Europe/Paris"}
+    assert client.post("/profile", json=profile).json() == profile
+    assert client.get("/profile").json() == profile
+    assert len(client.get("/digest").json()["relevant"]) == 5  # matched to the saved profile
+    client.post("/feedback", json={"item_id": PAPER, "vote": "up"})
+    users = db.execute("SELECT user_id, email FROM users").fetchall()
+    assert users == [{"user_id": "dev-user", "email": "dev@rumi.local"}]
+    assert count(db, "feedback") == 1

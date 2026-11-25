@@ -1,8 +1,8 @@
 """Where the app routes get papers from.
 
 Two modes, chosen by the SEARCH_MODE environment variable:
-- "mock" (default): the example papers in mock_items.json, so the app works without the
-  database or GCP credentials.
+- "mock" (default): the example papers in mock_items.json, so the papers need no index or GCP
+  credentials (profiles and votes still need the database: accounts.py).
 - "live": Retrieval's search (search.py), called in-process rather than over HTTP: no hop to
   ourselves, no HTTP timeout against embed's ~45 s cold start, and no query text in the
   access log. It needs the database and the embed service (see README).
