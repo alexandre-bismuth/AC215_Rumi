@@ -13,6 +13,8 @@ dependencies = [
     "google-cloud-secret-manager>=2.24",  # reads the W&B key on Vertex AI
     "rank-bm25>=0.2.2",  # evaluate's keyword baseline
     "numpy>=2.0",  # evaluate's bootstrap
+    "httpx>=0.28",  # feedback_eval calls the embed service
+    "google-auth[requests]>=2.40",  # identity token for the embed service
 ]
 
 [dependency-groups]
