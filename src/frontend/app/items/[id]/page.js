@@ -16,10 +16,11 @@ import { shortAuthors } from "@/lib/format";
 // The paper, fetched once per request for both the page and its title: cache() keeps the answer.
 const getItem = cache((itemId) => apiGet(`/items/${itemId}`));
 
-// The browser tab's title: the paper's ("<title> | Rumi", app/layout.js).
+// The browser tab's title: the paper's ("<title> | Rumi", app/layout.js), without the dollar signs
+// around its math, which a tab can't render: "Evo$^2$" shows as "Evo^2".
 export async function generateMetadata({ params }) {
   const { data: item } = await getItem(decodeURIComponent((await params).id));
-  return { title: item?.title ?? "Paper" };
+  return { title: item?.title.replace(/\$/g, "") ?? "Paper" };
 }
 
 // "5 June 2025". UTC: the date is arXiv's, not the reader's.
