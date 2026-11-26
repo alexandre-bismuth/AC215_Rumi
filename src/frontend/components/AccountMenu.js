@@ -72,9 +72,9 @@ export default function AccountMenu({ apiKey, sessionExpiry }) {
   }, [open]);
 
   async function leave() {
-    await signOut(firebaseAuth(apiKey));
-    cookieExpiry = null;
-    await endSession();
+    cookieExpiry = null; // so the listener above doesn't end the session a second time
+    await endSession(); // the server forgets the sign-in first, even if Firebase's sign-out fails
+    await signOut(firebaseAuth(apiKey)).catch(() => {});
     router.push("/signin");
   }
 
