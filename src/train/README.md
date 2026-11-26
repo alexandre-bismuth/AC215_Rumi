@@ -85,6 +85,16 @@ uv run python train.py --data <snapshot dir> --out /tmp/run1 --epochs 3 --lr 1e-
 
 On a synthetic snapshot (40 users, 6 topics, each disliking papers from a neighbouring topic), the validation loss fell from 1.83 to 1.00.
 
+## Tests
+
+Unit tests only (`tests/`), with no network, GPU or model download: a fake model stands in for Qwen3-Embedding, and a fake Secret Manager client for the W&B key. `uv run pytest --cov` reports **84%** of `train.py` and `evaluate.py` (`evaluate.py` 98%, `train.py` 71%).
+
+- **Tested:** building triplets (caps, users without 👎), user weights, the weighted loss against the library's own, the profile instruction on profiles only, NDCG and its baselines, the bootstrap intervals, the fresh-paper and per-month subsets, `evaluate.py` end to end on a tiny snapshot, reading the W&B key, and stopping when no GPU answers.
+- **Not tested: `train.py`'s `main`** (the trainer setup, training, saving the model and its manifest). It needs the real model (a 1.2 GB download) and minutes even on a GPU, which CI doesn't have. What checks it instead:
+  - every pipeline run on Vertex AI, whose W&B charts and `manifest.json` show the loss falling and the settings used;
+  - the tiny-model run above, which runs the same code on a laptop CPU in under a minute.
+- **Also not tested:** the `if __name__ == "__main__":` lines of both scripts (logging setup).
+
 ## Build and push
 
 ```bash

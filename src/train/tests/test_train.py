@@ -141,3 +141,35 @@ def test_weighted_loss_matches_the_library_with_equal_weights():
     # a row with weight 0 no longer counts
     weights = torch.tensor([2.0, 0.0, 1.0, 1.0])
     assert ours(loss, embeddings, weights) != pytest.approx(ours(loss, embeddings, ones).item())
+
+
+def test_cuda_used_when_a_gpu_answers(monkeypatch):
+    monkeypatch.setattr(train.torch.cuda, "init", lambda: None)
+    monkeypatch.setattr(train.torch.cuda, "get_device_name", lambda: "NVIDIA L4")
+    assert train.pick_device("cuda") == "cuda"
+
+
+def test_read_jsonl_skips_blank_lines_and_missing_files(tmp_path):
+    path = tmp_path / "rows.jsonl"
+    path.write_text('{"a": 1}\n\n{"a": 2}\n')
+    assert train.read_jsonl(path) == [{"a": 1}, {"a": 2}]
+    assert train.read_jsonl(tmp_path / "missing.jsonl") == []  # a snapshot without val.jsonl
+
+
+def test_wandb_key_from_the_environment(monkeypatch):
+    monkeypatch.setenv("WANDB_API_KEY", "local-key")
+    assert train.wandb_key() == "local-key"
+
+
+def test_wandb_key_from_secret_manager(monkeypatch):
+    from google.cloud import secretmanager
+
+    class FakeClient:
+        def access_secret_version(self, name):
+            assert name == "projects/rumi-ac215/secrets/wandb-api-key/versions/latest"
+            payload = type("Payload", (), {"data": b"vertex-key\n"})
+            return type("Response", (), {"payload": payload})
+
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    monkeypatch.setattr(secretmanager, "SecretManagerServiceClient", FakeClient)
+    assert train.wandb_key() == "vertex-key"
