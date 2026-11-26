@@ -57,7 +57,7 @@ jobs:
           gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
             --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
             --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
-            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY
+            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY,SITE_URL=$APP_URL
       # Private: only the frontend's service account may call it. Live search over Cloud SQL,
       # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
       # one instance is enough for now. The database password is a Secret Manager secret, mounted

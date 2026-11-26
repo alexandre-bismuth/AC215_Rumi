@@ -25,9 +25,12 @@ const sans = Source_Sans_3({
   variable: "--font-source-sans",
 });
 
-// Each page sets its own title ("Saved"), shown as "Saved · Rumi"; the home has the default.
+// Each page sets its own title ("Saved"), shown as "Saved | Rumi"; the home has the default.
+// metadataBase: the site's address, which share images and robots.txt need in full (SITE_URL is
+// set by Compose and the deploy).
 export const metadata = {
-  title: { default: "Rumi: today's arXiv papers, picked for your research", template: "%s · Rumi" },
+  metadataBase: new URL(process.env.SITE_URL || "http://localhost:3000"),
+  title: { default: "Rumi", template: "%s | Rumi" },
   description: "Describe your research once. Each morning, Rumi picks the few new arXiv papers closest to it.",
 };
 
@@ -91,6 +94,7 @@ export default async function RootLayout({ children }) {
             <span className="font-serif text-body font-semibold text-ink">Rumi</span>
             <span>Today’s arXiv papers, picked for your research.</span>
             <nav aria-label="Footer" className="flex gap-5 sm:ml-auto">
+              <Link href="/about" className="text-grey hover:text-ink">About</Link>
               <Link href="/privacy" className="text-grey hover:text-ink">Privacy</Link>
               <Link href="/terms" className="text-grey hover:text-ink">Terms</Link>
             </nav>

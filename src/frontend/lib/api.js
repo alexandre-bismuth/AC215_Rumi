@@ -115,8 +115,28 @@ export const apiPut = (path, body) => apiSend("PUT", path, body);
 export const apiPatch = (path, body) => apiSend("PATCH", path, body);
 export const apiDelete = (path) => apiSend("DELETE", path);
 
-// The headers a route handler needs to call the API itself, e.g. to pass on a streamed answer
-// (the chat) or an uploaded file: the Cloud Run token and the user's sign-in.
+// The headers a route handler needs to call the API itself, e.g. to pass on an uploaded file:
+// the Cloud Run token and the user's sign-in.
 export async function apiHeaders() {
   return authHeaders();
+}
+
+// POST a JSON body and return the API's raw Response, unread, for a route handler to pass on a
+// streamed answer (the chat): server actions can't stream. `signal` stops it when the reader
+// leaves. Throws, as apiPost, only when the API can't be reached; the caller reads res.status.
+export async function apiStream(path, body, { signal } = {}) {
+  try {
+    return await fetch(`${apiUrl()}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw error;
+    }
+    throw Object.assign(new Error(`API not reachable for POST ${path}`), { status: 0 });
+  }
 }
