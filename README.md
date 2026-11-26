@@ -161,8 +161,8 @@ data/                  pipeline data (created on the first run, never committed)
 You need Docker Desktop (with Compose 2.20 or later), git and make, and about 25 GB of free disk space for the images and Docker's build cache: without the GPU key (below), the CPU `embed` image and its build cache take most of it, and `embed` needs ~3 GB of Docker's memory.
 
 ```bash
-git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
-cd AC215-RUMI
+git clone https://github.com/alexandre-bismuth/AC215_Rumi.git
+cd AC215_Rumi
 make app
 ```
 

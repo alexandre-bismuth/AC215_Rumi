@@ -21,5 +21,5 @@ ARG GIT_COMMIT=unknown
 ENV GIT_COMMIT=$GIT_COMMIT
 
 USER app
-# Serves on port 9000 (main.py).
+# Serves on $PORT, which Cloud Run sets (--port 9000 in deploy-app.yml); 9000 if unset (main.py).
 CMD ["python", "main.py"]

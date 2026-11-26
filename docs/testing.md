@@ -71,3 +71,5 @@ On every pull request and every push to main, GitHub Actions ([`ci.yml`](../.git
 | `app` | `make setup`, then builds and starts `db`, `api` and `frontend` with Docker Compose, and runs `make test-system` against them |
 
 The `app` job serves example papers (`SEARCH_MODE=mock`): CI has no key for the GPU embed service, and the CPU embed image is too big for the runner.
+
+The deploys ([`deploy-app.yml`](../.github/workflows/deploy-app.yml), [`deploy-embed.yml`](../.github/workflows/deploy-embed.yml)) run the same three jobs first, on the commit they deploy, and deploy nothing unless they pass.
