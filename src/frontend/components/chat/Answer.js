@@ -33,14 +33,17 @@ export function plainAnswer(text, titles) {
   });
 }
 
-// arXiv's HTML pages name sections after their numbers: "2.1 Setup" is #S2.SS1, "Appendix B" #A2.
-// Other headings get no anchor, and the link opens the paper's top.
-const LEVELS = ["S", "SS", "SSS", "P"];
+// arXiv's HTML pages name sections after their numbers: "2.1 Setup" is #S2.SS1, "Appendix B" #A2,
+// "B.1 Data" #A2.SS1 (checked on arxiv.org/html, 11/26). Other headings get no anchor, and the
+// link opens the paper's top.
+const LEVELS = ["S", "SS", "SSS"];
 function arxivAnchor(title) {
-  const numbered = title.match(/^(\d+(?:\.\d+){0,3})\.?\s/);
+  const numbered = title.match(/^(\d+(?:\.\d+){0,2})\.?\s/);
   if (numbered) return numbered[1].split(".").map((n, i) => LEVELS[i] + n).join(".");
-  const appendix = title.match(/^Appendix ([A-Z])\b/);
-  return appendix ? `A${appendix[1].charCodeAt(0) - 64}` : null;
+  const appendix = title.match(/^(?:Appendix ([A-Z])\b|([A-Z])\.(\d+)\s)/);
+  if (!appendix) return null;
+  const letter = (appendix[1] ?? appendix[2]).charCodeAt(0) - 64; // A is 1
+  return appendix[3] ? `A${letter}.SS${appendix[3]}` : `A${letter}`;
 }
 
 function TeX({ tex, display }) {
