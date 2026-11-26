@@ -12,3 +12,13 @@ export function checkItemId(value) {
     return null; // a broken encoding, such as "%E0%A4%A"
   }
 }
+
+// Any other id that goes into an API path, such as a source's number or a topic's slug: one plain
+// path segment. Never "." or "..", which encodeURIComponent keeps and fetch reads as "this folder"
+// or "the one above". The id as a string, or null.
+const PATH_ID = /^[A-Za-z0-9][\w.-]*$/;
+
+export function checkPathId(value) {
+  const id = String(value ?? "");
+  return PATH_ID.test(id) ? id : null;
+}

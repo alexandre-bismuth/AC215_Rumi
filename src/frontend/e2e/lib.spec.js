@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import MathText from "../components/MathText";
 import { apiGet } from "../lib/api";
-import { checkItemId } from "../lib/ids";
+import { checkItemId, checkPathId } from "../lib/ids";
 
 test.skip(({ isMobile }) => isMobile, "runs in Node: the desktop run is enough");
 
@@ -14,6 +14,14 @@ test("only a well-formed arXiv id passes", () => {
   expect(checkItemId("arxiv:2506.05176v2")).toBe("arxiv:2506.05176v2");
   for (const bad of ["..%2Fprofile", "arxiv:..%2F..%2Fme", "arxiv:2506.05176%2F..", "%E0%A4%A", "", undefined, 42]) {
     expect(checkItemId(bad), String(bad)).toBeNull();
+  }
+});
+
+test("other ids in API paths are one plain segment", () => {
+  expect(checkPathId(42)).toBe("42");
+  expect(checkPathId("reasoning-models")).toBe("reasoning-models");
+  for (const bad of [".", "..", "../me", "a/b", "", undefined, null]) {
+    expect(checkPathId(bad), String(bad)).toBeNull();
   }
 });
 

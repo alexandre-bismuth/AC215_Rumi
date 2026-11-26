@@ -4,6 +4,7 @@
 "use server";
 
 import { apiFetch } from "@/lib/api";
+import { checkPathId } from "@/lib/ids";
 
 const OFFLINE = "Rumi's server isn't answering. Try again in a minute.";
 
@@ -56,8 +57,12 @@ export async function addNotes(title, text, notes) {
   return call("POST", "/sources/notes", { title, text, notes });
 }
 
+// Ids come from the browser: checked before they go into the path (lib/ids.js).
+const NO_SUCH = { error: "That didn't work. Reload the page and try again." };
+
 export async function removeSource(id) {
-  return call("DELETE", `/sources/${encodeURIComponent(id)}`);
+  const sourceId = checkPathId(id);
+  return sourceId ? call("DELETE", `/sources/${encodeURIComponent(sourceId)}`) : NO_SUCH;
 }
 
 export async function saveDescription(text) {
@@ -71,7 +76,8 @@ export async function searchTopics(query) {
 }
 
 export async function followTopic(id, follow) {
-  return call(follow ? "PUT" : "DELETE", `/topics/followed/${encodeURIComponent(id)}`);
+  const topicId = checkPathId(id);
+  return topicId ? call(follow ? "PUT" : "DELETE", `/topics/followed/${encodeURIComponent(topicId)}`) : NO_SUCH;
 }
 
 // The browser's time zone and the weekly-email choice, saved with the account's preferences
