@@ -85,7 +85,7 @@ flowchart LR
 
 - **Pipeline:** each step runs in its own container, once per day of papers, and passes data to the next only through files in `data/`.
 - **Search:** chunks are embedded with Qwen3-Embedding-0.6B on a cloud GPU (`embed`) and stored in Postgres with pgvector. `/search` returns the chunks closest to the user's profile ([Retrieval example](#retrieval-example)). `/context-search` lets an LLM (Gemini) choose and read the papers instead ([In-context retrieval](#in-context-retrieval-like-skills)).
-- **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. With `SEARCH_MODE=live` (`.env.example`), "Relevant to you" comes from `/search` over the latest indexed day; with `SEARCH_MODE=mock`, it shows example papers and needs no database.
+- **App:** the frontend shows the day's papers as a digest, ranked by the API against what the user wrote about their research. With `SEARCH_MODE=live` (`.env.example`), "Relevant to you" comes from `/search` over the latest indexed day; with `SEARCH_MODE=mock`, it shows example papers. Profiles and 👍/👎 are kept in Postgres in both modes.
 - **Placeholders in Milestone 2:** summaries and reasons (the start of the abstract, the passage that matched) until an LLM writes them, and "Must see" (example papers) until Milestone 4.
 
 ## Pipeline
