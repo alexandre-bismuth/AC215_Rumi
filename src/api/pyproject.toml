@@ -11,6 +11,7 @@ dependencies = [
     "google-auth[requests]>=2.40",  # identity token for the embed service
     "jinja2>=3.1",  # the weekly email's HTML template
     "google-genai>=2.31",  # /context-search calls Gemini on Vertex AI
+    "pylatexenc>=2.11",  # the weekly email's math as plain text (app_routes.py)
 ]
 
 [dependency-groups]

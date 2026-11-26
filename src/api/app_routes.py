@@ -9,6 +9,7 @@ them, and every copy of the API sees the same ones.
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Annotated
 
@@ -18,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from models import Digest, Feedback, Item, Profile, User
+from pylatexenc.latex2text import LatexNodes2Text
 from users import get_current_user
 
 log = logging.getLogger("app")
@@ -35,6 +37,33 @@ templates = Environment(
     loader=FileSystemLoader(Path(__file__).parent / "templates"),
     autoescape=select_autoescape(),
 )
+
+# What is math in paper text: $$...$$, \(...\) or $...$ (not \$), as in the frontend's MathText.js.
+# The capture group makes split() return the math at odd positions.
+MATH = re.compile(r"(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)")
+latex = LatexNodes2Text()
+
+
+def plain_math(text: str) -> str:
+    """Paper text with its math as plain characters, "$\\alpha$-divergence" as "α-divergence".
+
+    For the email: the app renders math with KaTeX, which needs its stylesheet and fonts, and
+    email clients drop both. Outside math, LaTeX's text escapes and ranges are undone, as in
+    MathText.js: "72--76\\%" is "72–76%".
+    """
+    parts = MATH.split(text)
+    for i, part in enumerate(parts):
+        if i % 2:
+            tex = part[2:-2] if part.startswith(("$$", "\\(")) else part[1:-1]
+            # A bare % would start a LaTeX comment and hide the rest of the math.
+            parts[i] = latex.latex_to_text(re.sub(r"(?<!\\)%", r"\\%", tex))
+        else:
+            part = re.sub(r"\\([%$&_#])", r"\1", part)
+            parts[i] = re.sub(r"(?:(?<=\w)|^)--(?=\w|$)", "–", part)
+    return "".join(parts)
+
+
+templates.filters["plain_math"] = plain_math  # used in the template as {{ text | plain_math }}
 
 CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_current_user
 
