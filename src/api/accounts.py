@@ -6,13 +6,14 @@ The columns are described in README.md (Accounts tables). The app's routes read 
 with the functions below.
 """
 
+import psycopg
 import search
 from models import Feedback, Profile, User
 
 SCHEMA = """
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- One row per account. The email comes verified from the sign-in provider.
+-- One row per account. The email comes from the sign-in provider (Google or GitHub).
 CREATE TABLE IF NOT EXISTS users (
     user_id    text PRIMARY KEY,               -- the Firebase uid
     email      text NOT NULL UNIQUE,           -- one account per email
@@ -50,8 +51,12 @@ CREATE TABLE IF NOT EXISTS feedback (
 """
 
 
-# A user's row, made by their first write (nothing else makes it before sign-in exists).
-ADD_USER = "INSERT INTO users (user_id, email) VALUES (%s, %s) ON CONFLICT (user_id) DO NOTHING"
+# A user's row, made by their first write. Later writes keep its email current: the provider's
+# email can change.
+ADD_USER = """
+INSERT INTO users (user_id, email) VALUES (%s, %s)
+ON CONFLICT (user_id) DO UPDATE SET email = excluded.email WHERE users.email <> excluded.email
+"""
 
 # Saving again replaces the profile. In DO UPDATE, profiles is the saved row and excluded the new
 # one. New interests make a stored vector stale: it is cleared with its model (the CHECK keeps
@@ -77,6 +82,10 @@ SET vote = excluded.vote, score = excluded.score, comment = excluded.comment,
 """
 
 
+class EmailTaken(Exception):
+    """Another account has this email already (users.email is unique): a 409 (main.py)."""
+
+
 def create_tables() -> None:
     """Create the tables that don't exist yet; existing tables and rows are left as they are."""
     with search.connect() as conn:
@@ -84,8 +93,15 @@ def create_tables() -> None:
 
 
 def _add_user(conn, user: User) -> None:
-    """Give the user their row if they have none. Lowercased: the UNIQUE rule is case-sensitive."""
-    conn.execute(ADD_USER, (user.id, user.email.lower()))
+    """Give the user their row if they have none. Lowercased: the UNIQUE rule is case-sensitive.
+
+    Another uid with the same email happens when an account is deleted in Firebase and made
+    again: the old row keeps the email, so the new account is refused rather than merged.
+    """
+    try:
+        conn.execute(ADD_USER, (user.id, user.email.lower()))
+    except psycopg.errors.UniqueViolation:
+        raise EmailTaken(user.email) from None
 
 
 def save_profile(user: User, profile: Profile) -> Profile:

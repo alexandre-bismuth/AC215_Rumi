@@ -28,7 +28,7 @@ def app_is_running():
 def test_api_is_healthy():
     response = httpx.get(f"{API}/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "sign_in": "optional"}  # make app needs no sign-in
 
 
 def test_home_page_answers_and_reaches_the_api():

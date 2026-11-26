@@ -181,6 +181,23 @@ def test_votes_are_read_back_for_the_papers_asked_only(db):
     assert accounts.get_votes(ADA.id, []) == {}
 
 
+def test_a_new_email_from_the_provider_replaces_the_old(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    moved = ADA.model_copy(update={"email": "ada@new.example"})
+    accounts.save_vote(moved, Feedback(item_id=PAPER, vote="down"))
+    assert db.execute("SELECT email FROM users").fetchall() == [{"email": "ada@new.example"}]
+
+
+def test_another_account_with_the_same_email_is_refused_and_writes_nothing(db):
+    accounts.save_profile(ADA, RETRIEVAL)
+    again = User(id="uid-2", email="ada@example.com")  # e.g. deleted in Firebase and made again
+    with pytest.raises(accounts.EmailTaken):
+        accounts.save_profile(again, RETRIEVAL)
+    with pytest.raises(accounts.EmailTaken):
+        accounts.save_vote(again, Feedback(item_id=PAPER, vote="up"))
+    assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 1, 0)
+
+
 def test_a_vote_before_any_profile(db):
     accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
     assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 0, 1)
