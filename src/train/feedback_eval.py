@@ -221,7 +221,7 @@ def run(args: argparse.Namespace, client: httpx.Client) -> dict:
             n, len(users), at5["profile"]["mean"], at5["titles"]["mean"], best, at5[best]["mean"],
         )  # fmt: skip
 
-    # The winner: the largest NDCG@5 gain over the profile alone (on val, ADR 0029's rule).
+    # The winner: the largest NDCG@5 gain over the profile alone. Chosen on val, then test runs once.
     winner = max(
         (
             {"feedback": int(n), "ranking": name, **value["minus_profile"]}
