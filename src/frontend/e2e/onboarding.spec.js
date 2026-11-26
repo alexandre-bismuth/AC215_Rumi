@@ -101,12 +101,14 @@ test.describe("onboarding flows", () => {
     await open(page, "/topics");
     const yours = page.getByRole("region", { name: "Your topics" });
     const topic = page.getByRole("region", { name: "Research areas" }).getByRole("button", { name: "Causal inference" });
-    await topic.click();
+    // The chip changes at once; the save (a server action, POSTed to this page) answers after.
+    const saved = () => page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/topics"));
+    await Promise.all([saved(), topic.click()]);
     await expect(topic).toHaveAttribute("aria-pressed", "true");
     await page.reload();
     await hydrated(page);
     await expect(yours.getByRole("button", { name: "Causal inference" })).toBeVisible();
-    await yours.getByRole("button", { name: "Causal inference" }).click();
+    await Promise.all([saved(), yours.getByRole("button", { name: "Causal inference" }).click()]);
     await page.reload();
     await hydrated(page);
     await expect(yours.getByRole("button", { name: "Causal inference" })).toHaveCount(0);
