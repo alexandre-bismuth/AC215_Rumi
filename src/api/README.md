@@ -250,7 +250,7 @@ Tables, created at startup: `conversations` (one per user, paper and mode, with 
 | `DATABASE_URL` | `postgresql://rumi@db:5432/rumi` | The Postgres the API uses (the index, and the accounts tables in both modes), without the password; set in `docker-compose.yml`, and on Cloud Run to Cloud SQL's socket (`deploy-app.yml`) |
 | `POSTGRES_PASSWORD_FILE` | `/secrets/postgres_password` | The database password |
 | `EMBED_URL` | none | The `embed` service; set in `docker-compose.yml`. `/search` answers 503 without it |
-| `EMBED_MODEL` | `Qwen/Qwen3-Embedding-0.6B@97b0c614…` | The model and revision `embed` serves: a profile's stored vector from another one is computed again |
+| `EMBED_MODEL`, `EMBED_MODEL_REVISION` | `Qwen/Qwen3-Embedding-0.6B`, `97b0c614…` | The model and revision `embed` serves, as `embed` and `index` read them: a profile's stored vector from another one is computed again |
 | `PORT` | `9000` | The port the API serves on; Cloud Run sets it |
 | `APP_URL` | `http://localhost:3000` | Where the weekly email's links point |
 | `GOOGLE_APPLICATION_CREDENTIALS` | none | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`); outside Docker, your own login (`gcloud auth application-default login`); on Cloud Run, unset: the service's own account |
