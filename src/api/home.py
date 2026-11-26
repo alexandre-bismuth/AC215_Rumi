@@ -6,10 +6,12 @@ saved papers (/saved) and paper search (/search/papers).
   GET /digest never waits for Gemini: it sends what is cached, else the title and the summary's
   first sentence, plus the ids still without texts. The page then asks POST /digest/texts to
   write those, and reloads.
-- **Topics** come from lane A's catalog (tables `topics` and `user_topics`). A paper is on a topic
-  when its closest passage is close to the topic's name, as /search compares a profile with the
-  chunks. Each topic is compared with a day's papers once, the first time someone who follows it
-  opens the home that day; the scores are kept in `item_topics`.
+- **Topics** come from lane A's catalog (tables `topics` and `user_topics`), of three kinds. A
+  paper is on an arXiv category's topic when it is listed in that category; on a lab's when the
+  lab is named in its title block (where the authors' affiliations are); on an area's when its
+  closest passage is close to the area's name and other names, as /search compares a profile with
+  the chunks. Each topic is compared with a day's papers the first time someone who follows it
+  opens the home that day; the matches are kept in `item_topics`.
 - **Saved papers** are kept per user in `saved`.
 The tables are created when the API starts (main.py), like the accounts tables.
 """
@@ -40,12 +42,13 @@ CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_cu
 # The front page: a lead story and a grid of 12, which fills rows of 2, 3 or 4. search_client
 # leaves out papers too far from the profile, so there are often fewer.
 HOME_SIZE = 13
-# A paper is on a topic when its closest passage scores this much against the topic's name. On the
-# example day (12 topic names, 112 papers, judged from the titles), about 7 in 10 papers above it
-# were on the topic; broad topics ("Evaluation") are the noisiest.
+# A paper is on an area when its closest passage scores this much against the area's names. On the
+# example day (12 area names, 112 papers, judged from the titles), about 7 in 10 papers above it
+# were on the area; broad ones ("Evaluation") are the noisiest. Category and lab matches score 1.
 TOPIC_MIN_SCORE = 0.60
-# The papers kept per topic and day, best first. Far more than a day has above the cutoff, and a
-# topic with rows for a day is a topic already compared with that day's papers.
+# The papers kept per area and day, best first: far more than a day has above the cutoff. An area
+# with rows for a day was compared with its papers already; categories and labs are matched again
+# while they have none, which needs no embedding.
 TOPIC_KEEP = 50
 SEARCH_LIMIT = 30  # papers a search returns
 SOURCE_NAMES = {"arxiv": "arXiv"}  # the source is the start of each paper's id, "arxiv:2610.13672"
@@ -80,9 +83,9 @@ CREATE TABLE IF NOT EXISTS saved (
 );
 """
 
-# The topics a user follows (lane A's tables). The ids are cast to text, whatever lane A uses.
+# The topics a user follows (lane A's tables).
 FOLLOWED_SQL = """
-SELECT t.topic_id::text AS id, t.name
+SELECT t.topic_id AS id, t.name, t.kind, t.aliases
 FROM user_topics u JOIN topics t USING (topic_id)
 WHERE u.user_id = %s
 ORDER BY t.name
@@ -95,8 +98,8 @@ FROM item_topics JOIN items USING (item_id)
 WHERE items.day = %s AND topic_id = ANY(%s)
 """
 
-# One topic against one day's papers: each paper's closest chunk, the TOPIC_KEEP closest papers.
-TAG_SQL = """
+# An area against one day's papers: each paper's closest chunk, the TOPIC_KEEP closest papers.
+TAG_AREA_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
 FROM chunks c JOIN items i USING (item_id)
@@ -104,6 +107,21 @@ WHERE i.day = %(day)s
 GROUP BY c.item_id
 ORDER BY 3 DESC
 LIMIT %(keep)s
+ON CONFLICT DO NOTHING
+"""
+# An arXiv category's topic (its id is the category's code): the day's papers listed in it.
+TAG_CATEGORY_SQL = """
+INSERT INTO item_topics (topic_id, item_id, score)
+SELECT %(topic)s, item_id, 1 FROM items WHERE day = %(day)s AND %(topic)s = ANY(categories)
+ON CONFLICT DO NOTHING
+"""
+# A lab: the day's papers whose title block (their first chunk) names it, by any of its names.
+TAG_LAB_SQL = """
+INSERT INTO item_topics (topic_id, item_id, score)
+SELECT DISTINCT %(topic)s, c.item_id, 1
+FROM chunks c JOIN items i USING (item_id)
+WHERE i.day = %(day)s AND c.ord = 0
+  AND c.tsv @@ ANY(ARRAY(SELECT phraseto_tsquery('english', n) FROM unnest(%(names)s::text[]) n))
 ON CONFLICT DO NOTHING
 """
 
@@ -115,8 +133,9 @@ WHERE item_id = ANY(%s) AND topic_id = ANY(%s) AND score >= %s
 ORDER BY score DESC
 """
 
-# Papers by words of their title, an author's name, or a topic's name, over every indexed day:
-# title matches first (ranked), then the newest. {topics} is filled only when lane A's table exists.
+# Papers by words of their title, an author's name, or a topic's name (an arXiv category's, or one
+# papers were matched with), over every indexed day: title matches first (ranked), then the newest.
+# {topics} is filled only when lane A's table exists.
 SEARCH_SQL = """
 SELECT i.item_id
 FROM items i, websearch_to_tsquery('english', %(q)s) AS query
@@ -127,9 +146,12 @@ ORDER BY ts_rank(to_tsvector('english', i.title), query) DESC, i.day DESC, i.ite
 LIMIT %(limit)s
 """
 SEARCH_TOPICS = """
+   OR i.categories && ARRAY(SELECT topic_id FROM topics
+                            WHERE kind = 'category' AND (name ILIKE %(like)s OR topic_id ILIKE %(like)s))
    OR i.item_id IN (SELECT it.item_id
-                    FROM item_topics it JOIN topics t ON t.topic_id::text = it.topic_id
-                    WHERE t.name ILIKE %(like)s AND it.score >= %(min)s)
+                    FROM item_topics it JOIN topics t USING (topic_id)
+                    WHERE it.score >= %(min)s AND (t.name ILIKE %(like)s
+                          OR EXISTS (SELECT FROM unnest(t.aliases) a WHERE a ILIKE %(like)s)))
 """
 
 # For Gemini: what a headline and a summary are. Only public paper text goes with it.
@@ -172,10 +194,12 @@ _writing_lock = threading.Lock()
 
 
 class Topic(BaseModel):
-    """A topic from lane A's catalog."""
+    """A topic from lane A's catalog. Its kind and other names are only for matching papers."""
 
     id: str
     name: str
+    kind: str = Field("area", exclude=True)  # "area", "category" (an arXiv category) or "lab"
+    aliases: list[str] = Field(default_factory=list, exclude=True)  # "RAG", "dense retrieval"
 
 
 class TopicToday(Topic):
@@ -299,18 +323,25 @@ def followed_topics(user_id: str) -> list[Topic]:
 
 def topics_on(item_ids: list[str], topics: list[Topic], day: str) -> dict[str, list[Topic]]:
     """Each paper's topics among these, closest first. Topics not yet compared with the day's
-    papers are compared first: one embedding each, by the embed service, as /search. None in mock
-    mode, which has no chunks to compare with."""
+    papers are compared first (an area: one embedding, by the embed service, as /search). None in
+    mock mode, which has no chunks to compare with."""
     if os.environ.get("SEARCH_MODE") != "live":
         return {}
     by_id = {topic.id: topic for topic in topics}
     with retrieval.connect() as conn:
         done = {row["topic_id"] for row in conn.execute(TAGGED_SQL, (day, list(by_id)))}
         for topic in topics:
-            if topic.id not in done:
-                vector = retrieval.embed_profile(topic.name)
-                params = {"topic": topic.id, "vector": str(vector), "day": day, "keep": TOPIC_KEEP}
-                conn.execute(TAG_SQL, params)
+            if topic.id in done:
+                continue
+            params = {"topic": topic.id, "day": day}
+            if topic.kind == "category":
+                conn.execute(TAG_CATEGORY_SQL, params)
+            elif topic.kind == "lab":
+                conn.execute(TAG_LAB_SQL, params | {"names": [topic.name, *topic.aliases]})
+            else:
+                text = ", ".join([topic.name, *topic.aliases])  # "Retrieval, RAG, dense retrieval"
+                vector = retrieval.embed_profile(text)
+                conn.execute(TAG_AREA_SQL, params | {"vector": str(vector), "keep": TOPIC_KEEP})
         rows = conn.execute(ON_TOPICS_SQL, (item_ids, list(by_id), TOPIC_MIN_SCORE)).fetchall()
     found: dict[str, list[Topic]] = {}
     for row in rows:

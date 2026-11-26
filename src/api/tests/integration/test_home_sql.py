@@ -29,21 +29,31 @@ CREATE TABLE items (
     title        text NOT NULL,
     abstract     text NOT NULL,
     published_at timestamptz NOT NULL,
+    categories   text[] NOT NULL,
     details      jsonb
 );
 CREATE TABLE chunks (
     chunk_id  text PRIMARY KEY,
     item_id   text NOT NULL REFERENCES items ON DELETE CASCADE,
-    embedding vector(3) NOT NULL
+    ord       int NOT NULL,
+    text      text NOT NULL,
+    embedding vector(3) NOT NULL,
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
 );
 """
+# Lane A's tables, with the columns home.py reads.
 TOPICS = """
-CREATE TABLE topics (topic_id text PRIMARY KEY, name text NOT NULL);
+CREATE TABLE topics (topic_id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL,
+                     aliases text[] NOT NULL);
 CREATE TABLE user_topics (user_id text, topic_id text REFERENCES topics);
-INSERT INTO topics VALUES ('speech', 'Speech recognition'), ('agents', 'LLM agents');
+INSERT INTO topics VALUES ('speech', 'Speech recognition', 'area', '{ASR}'),
+                          ('agents', 'LLM agents', 'area', '{}'),
+                          ('cs.RO', 'Robotics', 'category', '{}'),
+                          ('deepmind', 'Google DeepMind', 'lab', '{DeepMind}');
 """
-# Papers of two days, each with the vector of its chunks: arxiv:1 is on speech ([1, 0, 0]), arxiv:2
-# half on it, arxiv:3 not at all; arxiv:0 is on speech but from the day before.
+# Papers of two days, each with the vector of its chunk: arxiv:1 is on speech ([1, 0, 0]), arxiv:2
+# half on it, arxiv:3 not at all; arxiv:0 is on speech but from the day before. arxiv:3 is the only
+# one in cs.RO, and arxiv:2's title block names DeepMind.
 PAPERS = [
     (
         "arxiv:1",
@@ -80,11 +90,15 @@ def db(monkeypatch):
     with connect() as conn:
         conn.execute(SCHEMA)
         for item_id, day, title, authors, vector in PAPERS:
-            conn.execute("INSERT INTO items VALUES (%s, %s, %s, 'An abstract.', %s, %s)",
-                         (item_id, day, title, day, psycopg.types.json.Jsonb(
-                             {"authors": authors, "primary_category": "cs.CL"})))  # fmt: skip
-            conn.execute("INSERT INTO chunks VALUES (%s, %s, %s)",
-                         (f"{item_id}#c0001", item_id, str(vector)))  # fmt: skip
+            categories = ["cs.RO"] if item_id == "arxiv:3" else ["cs.CL", "cs.AI"]
+            conn.execute("INSERT INTO items VALUES (%s, %s, %s, 'An abstract.', %s, %s, %s)",
+                         (item_id, day, title, day, categories, psycopg.types.json.Jsonb(
+                             {"authors": authors, "primary_category": categories[0]})))  # fmt: skip
+            block = f"{title}. {authors[0]}, " + (
+                "Google DeepMind" if item_id == "arxiv:2" else "MIT"
+            )
+            conn.execute("INSERT INTO chunks VALUES (%s, %s, 0, %s, %s)",
+                         (f"{item_id}#c0000", item_id, block, str(vector)))  # fmt: skip
         with TestClient(app):  # "with" runs the API's startup, which creates the tables
             pass
         conn.embedded = embedded
@@ -125,21 +139,33 @@ def test_without_lane_as_tables_no_topics_are_followed(db):
 def test_followed_topics_are_read_from_lane_as_tables(db):
     db.execute(TOPICS)
     db.execute("INSERT INTO user_topics VALUES ('uid-ada', 'speech'), ('uid-ada', 'agents')")
-    assert [t.name for t in home.followed_topics(ADA.id)] == ["LLM agents", "Speech recognition"]
+    followed = home.followed_topics(ADA.id)
+    assert [t.name for t in followed] == ["LLM agents", "Speech recognition"]
+    assert (followed[1].kind, followed[1].aliases) == ("area", ["ASR"])
+    assert followed[1].model_dump() == {"id": "speech", "name": "Speech recognition"}
 
 
-def test_a_topic_is_compared_with_a_days_papers_once(db, monkeypatch):
+def test_an_area_is_compared_with_a_days_papers_once(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
-    speech = home.Topic(id="speech", name="Speech recognition")
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
     ids = ["arxiv:1", "arxiv:2", "arxiv:3"]
     assert home.topics_on(ids, [speech], "2026-10-09") == {"arxiv:1": [speech], "arxiv:2": [speech]}
     assert home.topics_on(ids, [speech], "2026-10-09") == {"arxiv:1": [speech], "arxiv:2": [speech]}
-    assert db.embedded == ["Speech recognition"]  # once for the day
+    assert db.embedded == ["Speech recognition, ASR"]  # once for the day, with its other names
     scores = db.execute("SELECT item_id, score FROM item_topics ORDER BY score DESC").fetchall()
     # The day's papers only, all kept, each with its closest chunk's similarity.
     assert [(r["item_id"], round(r["score"], 3)) for r in scores] == [
         ("arxiv:1", 1.0), ("arxiv:2", 0.707), ("arxiv:3", 0.0)
     ]  # fmt: skip
+
+
+def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    robotics = home.Topic(id="cs.RO", name="Robotics", kind="category")
+    deepmind = home.Topic(id="deepmind", name="Google DeepMind", kind="lab", aliases=["DeepMind"])
+    found = home.topics_on(["arxiv:1", "arxiv:2", "arxiv:3"], [robotics, deepmind], "2026-10-09")
+    assert found == {"arxiv:3": [robotics], "arxiv:2": [deepmind]}
+    assert db.embedded == []
 
 
 def test_topics_are_not_compared_in_mock_mode(db):
@@ -155,10 +181,13 @@ def test_search_finds_titles_authors_and_topics_over_every_day(db):
     assert home.matching_ids("%") == []  # a character, not a wildcard that would match them all
     assert home.matching_ids("speech recognition") == []  # no topics table yet
     db.execute(TOPICS)
+    assert home.matching_ids("robotics") == ["arxiv:3"]  # an arXiv category, by its name
+    assert home.matching_ids("cs.ro") == ["arxiv:3"]  # or its code
     db.execute(
         "INSERT INTO item_topics VALUES ('speech', 'arxiv:1', 0.9), ('speech', 'arxiv:3', 0.1)"
     )
     assert home.matching_ids("speech recognition") == ["arxiv:1"]
+    assert home.matching_ids("asr") == ["arxiv:1"]  # an area's other name
 
 
 def test_the_routes_save_and_search_in_live_mode(db, monkeypatch):
