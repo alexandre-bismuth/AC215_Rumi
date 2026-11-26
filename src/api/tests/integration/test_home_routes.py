@@ -47,6 +47,12 @@ def test_texts_are_written_for_the_ids_sent(fake_home, monkeypatch):
     assert client.get("/digest").json()["relevant"][0]["headline"] == "Qwen3 turns into a retriever"
 
 
+def test_texts_are_written_only_for_the_latest_days_papers(fake_home, monkeypatch):
+    monkeypatch.setattr(llm, "generate", lambda *args, **kwargs: pytest.fail("Gemini called"))
+    fake_home.older.add(PAPER)
+    assert client.post("/digest/texts", json={"ids": [PAPER]}).json() == {"written": 0}
+
+
 def test_texts_take_a_page_of_ids_at_most():
     assert client.post("/digest/texts", json={"ids": []}).status_code == 422
     too_many = [f"arxiv:{n}" for n in range(home.HOME_SIZE + 1)]

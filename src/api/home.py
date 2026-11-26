@@ -43,8 +43,9 @@ CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_cu
 # leaves out papers too far from the profile, so there are often fewer.
 HOME_SIZE = 13
 # A paper is on an area when its closest passage scores this much against the area's names. On the
-# example day (12 area names, 112 papers, judged from the titles), about 7 in 10 papers above it
-# were on the area; broad ones ("Evaluation") are the noisiest. Category and lab matches score 1.
+# example day's 112 papers, judged from their titles: with names alone (12 areas), about 7 in 10
+# papers above it were on the area, broad ones ("Evaluation") the noisiest; with a few other names
+# each (4 areas), 22 in 26. Category and lab matches score 1.
 TOPIC_MIN_SCORE = 0.60
 # The papers kept per area and day, best first: far more than a day has above the cutoff. An area
 # with rows for a day was compared with its papers already; categories and labs are matched again
@@ -299,6 +300,17 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
                          "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
 
 
+def of_latest_day(item_ids: list[str]) -> list[str]:
+    """The ids among these of the latest indexed day's papers: Gemini writes texts for those only,
+    so a day costs at most its own papers. All of them in mock mode, whose papers have no day."""
+    if os.environ.get("SEARCH_MODE") != "live":
+        return item_ids
+    with retrieval.connect() as conn:
+        rows = conn.execute("SELECT item_id FROM items WHERE item_id = ANY(%s) "
+                            "AND day = (SELECT max(day) FROM items)", (item_ids,))  # fmt: skip
+        return [row["item_id"] for row in rows]
+
+
 def save_paper(user: User, item_id: str) -> None:
     """Save a paper for the user. Saving it again changes nothing."""
     with retrieval.connect() as conn, conn.transaction():  # a failed save leaves no new user row
@@ -471,8 +483,9 @@ def digest(user: CurrentUser, source: str | None = None, topic: str | None = Non
 
 @router.post("/digest/texts")
 def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
-    """Write the missing headlines and summaries of these papers (the ids GET /digest gave)."""
-    return {"written": write_texts(search_client.get_items(request.ids))}
+    """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
+    they are of the latest day."""
+    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)))}
 
 
 @router.get("/saved")

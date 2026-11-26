@@ -41,8 +41,12 @@ CREATE TABLE chunks (
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
 );
 """
-# Lane A's tables, with the columns home.py reads.
-TOPICS = """
+# Lane A's tables, with the columns home.py reads: replacing the real ones, if the API's startup
+# made them, so these tests don't depend on lane A's catalog.
+NO_TOPICS = "DROP TABLE IF EXISTS home_test.user_topics, home_test.topics CASCADE"
+TOPICS = (
+    NO_TOPICS
+    + """;
 CREATE TABLE topics (topic_id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL,
                      aliases text[] NOT NULL);
 CREATE TABLE user_topics (user_id text, topic_id text REFERENCES topics);
@@ -51,6 +55,7 @@ INSERT INTO topics VALUES ('speech', 'Speech recognition', 'area', '{ASR}'),
                           ('cs.RO', 'Robotics', 'category', '{}'),
                           ('deepmind', 'Google DeepMind', 'lab', '{DeepMind}');
 """
+)
 # Papers of two days, each with the vector of its chunk: arxiv:1 is on speech ([1, 0, 0]), arxiv:2
 # half on it, arxiv:3 not at all; arxiv:0 is on speech but from the day before. arxiv:3 is the only
 # one in cs.RO, and arxiv:2's title block names DeepMind.
@@ -133,6 +138,7 @@ def test_saved_papers_last_first_then_removed_and_deleted_with_the_user(db):
 
 
 def test_without_lane_as_tables_no_topics_are_followed(db):
+    db.execute(NO_TOPICS)
     assert home.followed_topics(ADA.id) == []
 
 
@@ -168,6 +174,11 @@ def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     assert db.embedded == []
 
 
+def test_only_the_latest_days_papers_get_texts(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    assert home.of_latest_day(["arxiv:0", "arxiv:1", "arxiv:9"]) == ["arxiv:1"]
+
+
 def test_topics_are_not_compared_in_mock_mode(db):
     assert home.topics_on(["arxiv:1"], [home.Topic(id="speech", name="Speech")], "2026-10-09") == {}
     assert db.embedded == []
@@ -179,6 +190,7 @@ def test_search_finds_titles_authors_and_topics_over_every_day(db):
     assert home.matching_ids("lovelace") == ["arxiv:1", "arxiv:0"]
     assert home.matching_ids("100%") == ["arxiv:3"]
     assert home.matching_ids("%") == []  # a character, not a wildcard that would match them all
+    db.execute(NO_TOPICS)
     assert home.matching_ids("speech recognition") == []  # no topics table yet
     db.execute(TOPICS)
     assert home.matching_ids("robotics") == ["arxiv:3"]  # an arXiv category, by its name

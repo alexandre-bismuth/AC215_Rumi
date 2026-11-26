@@ -43,9 +43,9 @@ def fake_accounts(monkeypatch):
 def fake_home(monkeypatch):
     """home.py's database functions on dicts instead of Postgres, and no Gemini, so route tests
     need neither (test_home_sql.py tests the real ones). Returns the dicts: written texts by paper,
-    saved papers by user (newest first), topics followed by user, each paper's topic ids, and the
-    ids a paper search finds."""
-    data = SimpleNamespace(texts={}, saved={}, follows={}, on={}, matches=[])
+    saved papers by user (newest first), topics followed by user, each paper's topic ids, the ids a
+    paper search finds, and papers not of the latest day."""
+    data = SimpleNamespace(texts={}, saved={}, follows={}, on={}, matches=[], older=set())
 
     def save_paper(user, item_id):
         if item_id not in data.saved.setdefault(user.id, []):
@@ -68,4 +68,5 @@ def fake_home(monkeypatch):
     monkeypatch.setattr(home, "followed_topics", lambda user_id: data.follows.get(user_id, []))
     monkeypatch.setattr(home, "topics_on", topics_on)
     monkeypatch.setattr(home, "matching_ids", lambda q: data.matches)
+    monkeypatch.setattr(home, "of_latest_day", lambda ids: [i for i in ids if i not in data.older])
     return data
