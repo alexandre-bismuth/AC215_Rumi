@@ -44,10 +44,11 @@ CANDIDATES = 50  # the most chunks one request can ask for
 # Connections kept open per API copy. Cloud SQL's db-f1-micro allows 25 in all, and a deploy runs
 # two copies for a moment, beside index and teammates.
 POOL_SIZE = 4
-# The embedding model embed serves, "model@revision", as index and embed pin it. A profile's
-# stored vector is reused only while this is unchanged (search_client.py).
-EMBED_MODEL = os.environ.get(
-    "EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B@97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+# The embedding model embed serves, as "model@revision", from the same settings as embed and
+# index. A profile's stored vector is reused only while this is unchanged (search_client.py).
+EMBED_MODEL = "{}@{}".format(
+    os.environ.get("EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
+    os.environ.get("EMBED_MODEL_REVISION", "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"),
 )
 
 # One day's chunks, closest first.
