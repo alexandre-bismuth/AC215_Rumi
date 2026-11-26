@@ -171,17 +171,24 @@ def test_the_full_text_is_read_with_numbered_sections(db, gemini):
 
 
 def test_research_mode_reads_the_users_sources(db, gemini):
-    db.execute("CREATE TABLE sources (user_id text, name text, text text, created_at timestamptz)")
+    # Lane A's table (sources.py), with only the columns read here.
     db.execute(
-        "INSERT INTO sources VALUES ('dev-user', 'cv-2026.pdf', 'I work on rerankers.', now())"
+        "CREATE TABLE sources (user_id text, kind text, title text, text text, created_at "
+        "timestamptz DEFAULT now())"
     )
-    db.execute("INSERT INTO sources VALUES ('someone-else', 'theirs.pdf', 'Private.', now())")
+    db.execute(
+        "INSERT INTO sources (user_id, kind, title, text) VALUES "
+        "('dev-user', 'pdf', 'cv-2026.pdf', 'I work on rerankers.'), "
+        "('dev-user', 'description', 'Description', 'Already in the profile text.'), "
+        "('someone-else', 'pdf', 'theirs.pdf', 'Private.')"
+    )
     assert client.get(f"/chat/{PAPER}").json()["research"]["using"] == [
         "This paper, abstract only", "cv-2026.pdf",
     ]  # fmt: skip
     ask(mode="research")
     system = gemini.streams[0]["system"]
     assert "I work on rerankers." in system and "Private." not in system
+    assert "Already in the profile text." not in system
     assert chat.MODES["research"] in system
 
 

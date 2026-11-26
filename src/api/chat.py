@@ -264,11 +264,14 @@ def paper_text(conn: psycopg.Connection, item: Item) -> tuple[str, list[Section]
 
 
 def user_sources(conn: psycopg.Connection, user_id: str) -> list[dict]:
-    """The user's sources (lane A's table): [{name, text}], cut at SOURCES_CHARS in all. None
-    until that table exists."""
+    """The user's sources (lane A's table, sources.py): [{title, text}], cut at SOURCES_CHARS in
+    all. Not their description, which is in their profile text already. None until that table
+    exists."""
     try:
         rows = conn.execute(
-            "SELECT name, text FROM sources WHERE user_id = %s ORDER BY created_at", (user_id,)
+            "SELECT title, text FROM sources WHERE user_id = %s AND kind <> 'description' "
+            "ORDER BY created_at",
+            (user_id,),
         ).fetchall()
     except psycopg.errors.UndefinedTable:
         return []
@@ -276,7 +279,7 @@ def user_sources(conn: psycopg.Connection, user_id: str) -> list[dict]:
     for row in rows:
         text = (row["text"] or "")[: SOURCES_CHARS - size]
         if text:
-            kept.append({"name": row["name"], "text": text})
+            kept.append({"title": row["title"], "text": text})
             size += len(text)
     return kept
 
@@ -301,8 +304,8 @@ def about_user(conn, user_id: str, mode: Mode, interests: str | None) -> tuple[s
         using.append("Your description")
     if mode == "research":
         for source in user_sources(conn, user_id):
-            parts.append(f"Their source {source['name']}:\n{source['text']}")
-            using.append(source["name"])
+            parts.append(f"Their source {source['title']}:\n{source['text']}")
+            using.append(source["title"])
         votes = user_votes(conn, user_id)
         if votes:
             liked = [v["title"] for v in votes if v["vote"] == "up"]

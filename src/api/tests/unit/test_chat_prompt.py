@@ -72,7 +72,7 @@ def test_a_long_paper_is_cut_at_a_chunk_and_says_so(monkeypatch):
 
 def test_research_mode_adds_sources_and_votes_and_names_them():
     conn = FakeConn(
-        sources=[{"name": "cv.pdf", "text": "I build recommenders."}],
+        sources=[{"title": "cv.pdf", "text": "I build recommenders."}],
         feedback=[{"vote": "up", "title": "Liked"}, {"vote": "down", "title": "Disliked"}],
     )
     text, using = chat.about_user(conn, "u1", "research", "I study retrieval.")
@@ -87,12 +87,12 @@ def test_research_mode_adds_sources_and_votes_and_names_them():
 def test_sources_are_cut_in_all_at_the_cap(monkeypatch):
     monkeypatch.setattr(chat, "SOURCES_CHARS", 10)
     rows = [
-        {"name": "a", "text": "1234567"},
-        {"name": "b", "text": "89abcdef"},
-        {"name": "c", "text": "z"},
+        {"title": "a", "text": "1234567"},
+        {"title": "b", "text": "89abcdef"},
+        {"title": "c", "text": "z"},
     ]
     assert chat.user_sources(FakeConn(sources=rows), "u1") == [
-        {"name": "a", "text": "1234567"}, {"name": "b", "text": "89a"},
+        {"title": "a", "text": "1234567"}, {"title": "b", "text": "89a"},
     ]  # fmt: skip
 
 
