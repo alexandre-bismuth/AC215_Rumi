@@ -5,12 +5,22 @@
 // so the page waits only for the paper and its related papers (Postgres, never Gemini).
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import ChatPanel from "@/components/chat/Chat";
 import MathText from "@/components/MathText";
 import VoteButtons from "@/components/paper/VoteButtons";
 import { Button, Icon, Notice, Page } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
+
+// The paper, fetched once per request for both the page and its title: cache() keeps the answer.
+const getItem = cache((itemId) => apiGet(`/items/${itemId}`));
+
+// The browser tab's title: the paper's ("<title> | Rumi", app/layout.js).
+export async function generateMetadata({ params }) {
+  const { data: item } = await getItem(decodeURIComponent((await params).id));
+  return { title: item?.title ?? "Paper" };
+}
 
 // "5 June 2025". UTC: the date is arXiv's, not the reader's.
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -20,7 +30,7 @@ export default async function ItemPage({ params }) {
   const { id } = await params;
   const itemId = decodeURIComponent(id);
   const [{ status, data: item }, { data: related }] = await Promise.all([
-    apiGet(`/items/${itemId}`),
+    getItem(itemId),
     apiGet(`/items/${itemId}/related`),
   ]);
 

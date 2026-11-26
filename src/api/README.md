@@ -15,6 +15,8 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `GET /digest` | The two sections: `must_see` and `relevant` (5 each at most, no paper in both), each paper with the user's `vote` (`up`, `down` or `null`), and the date of the papers (in live mode, the latest indexed day). 503 if the database is down, or in live mode if search is | Done |
 | `GET /items/{id}` | One paper for its detail page, with the user's `vote`, or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
+| `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
+| `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
 | `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview. Its math is plain text ("α-divergence"): email clients can't render LaTeX | Done |
 
 `/me`, `/profile`, `/digest`, `/items`, `/feedback` and `/email/preview` act for the signed-in user ([Sign-in](#sign-in-userspy)).
@@ -194,6 +196,23 @@ When it starts, the API creates three tables in its Postgres, if they don't exis
 
 A new vote on the same paper replaces the old row, every column (`INSERT ... ON CONFLICT (user_id, item_id) DO UPDATE`, in `accounts.py`), so the table holds one training label per user and paper, ordered by `voted_at`. The API doesn't set `score` and `comment` yet.
 
+## Paper chat (`chat.py`)
+
+"Ask Rumi" on each paper page, in two modes: **About this paper** (the paper's text, the user's description and level) and **For my research** (also their sources and votes). Gemini is called through `llm.py` (`CHAT_MODEL` for answers, `SUGGEST_MODEL` for suggested questions).
+
+| Route | What it does |
+|---|---|
+| `GET /chat/{id}` | Both conversations, what each mode reads (shown as chips), the paper's sections, the user's level, answers used today and the limit. `available: false` without a Gemini key |
+| `POST /chat/{id}` with `{"mode": "paper", "text": ...}` | The answer, streamed as NDJSON: `start`, `delta` pieces, then `done` or `error`, then `followups`. `"retry": true` answers the last question again. 429 past the daily limit, 503 without a key |
+| `GET /chat/{id}/suggestions?mode=paper` | Three questions to start with, written once per user, paper and mode, then kept |
+| `PUT /chat/level`, `DELETE /chat/{id}/{mode}` | How answers are pitched (`newcomer`, `practitioner`, `expert`); start a conversation over |
+
+- **What the model reads:** the paper's title, authors and abstract, then its full text from `chunks`, each section marked `[S1]`, `[S2]`… for citations, at most 120,000 characters. Papers without text in the database get the abstract only, and the chat says so.
+- **Daily limit:** 20 answers per user, from midnight in their time zone. Stopped and failed answers count; starting over doesn't reset it.
+- **Privacy:** questions, answers and sources are never logged. `chat_calls` keeps token counts only. `delete_user()` removes a user's rows.
+
+Tables, created at startup: `conversations` (one per user, paper and mode, with its suggested questions), `messages` (questions and answers, each `done`, `stopped` or `failed`), `chat_calls` (each Gemini call's tokens and time to first word; NULL when Gemini sent no counts, as for a stopped answer) and `chat_settings` (each user's level).
+
 ## Files
 
 - `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s, and serves it on port 9000.
@@ -204,6 +223,8 @@ A new vote on the same paper replaces the old row, every column (`INSERT ... ON 
 - `accounts.py`: the accounts tables (above), the function that creates them, and those that save and read profiles and votes.
 - `search.py`: Retrieval's `/search` route and the search itself (above).
 - `context_search.py`: the `/context-search` route and its loop (above).
+- `chat.py`: the paper chat: its routes, tables, prompts and daily limit (above).
+- `paper.py`: related papers, from the average of each paper's chunk vectors.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
 - `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. For now, the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results"), there are no figures, and "Must see" is the example papers.
