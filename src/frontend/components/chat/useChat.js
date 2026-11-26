@@ -64,10 +64,12 @@ export function useChat(itemId, initial) {
     const m = mode;
     update(setNotices, m, null);
     update(setFollowups, m, []);
+    // A retry replaces the last answer: it is put back if the server refuses.
+    const replaced = retry && threads[m].at(-1)?.role === "model" ? threads[m].at(-1) : null;
     setThreads((all) => {
       const thread = all[m];
       if (!retry) return { ...all, [m]: [...thread, { id: `new-${thread.length}`, role: "user", text }] };
-      return thread.at(-1)?.role === "model" ? { ...all, [m]: thread.slice(0, -1) } : all;
+      return replaced ? { ...all, [m]: thread.slice(0, -1) } : all;
     });
     setDraft("");
     setLive({ mode: m, text: "" });
@@ -126,6 +128,8 @@ export function useChat(itemId, initial) {
       if (!retry) {
         setThreads((all) => ({ ...all, [m]: all[m].slice(0, -1) }));
         setDraft(text);
+      } else if (replaced) {
+        setThreads((all) => ({ ...all, [m]: [...all[m], replaced] }));
       }
       if (response.status === 429) setUsed(initial.limit);
       update(setNotices, m, response.status === 429 ? "limit" : REFUSED[response.status] ?? REFUSED[503]);
