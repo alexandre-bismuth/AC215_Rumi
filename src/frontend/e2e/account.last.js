@@ -58,7 +58,8 @@ test.describe("changes", () => {
 
     await page.getByRole("button", { name: "Delete my data" }).click();
     await dialog.getByRole("button", { name: "Delete my data" }).click();
-    await expect(page.getByText("Your data is deleted.")).toBeVisible();
+    await expect(page).toHaveURL(/\/account\/deleted$/);
+    await expect(page.getByRole("heading", { name: "Your data is deleted" })).toBeVisible();
 
     await page.goto("/account"); // a new, empty account: the defaults
     await expect(page.getByLabel("What you work on")).toHaveValue("");

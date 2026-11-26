@@ -3,6 +3,7 @@
 "use server";
 
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { SESSION_COOKIE, apiGet, apiDelete, apiPatch, apiPost } from "@/lib/api";
 
 const ERRORS = {
@@ -43,15 +44,25 @@ export async function saveDescription(previous, formData) {
   }
 }
 
-// Delete everything Rumi keeps about the user (DELETE /me), then end the session here. The
-// browser then deletes the Firebase sign-in itself (components/account/DeleteData.js).
+// Delete everything Rumi keeps about the user (DELETE /me). The session stays until leave(): the
+// browser deletes the Firebase sign-in first (components/account/DeleteData.js).
 export async function deleteMyData() {
   try {
     await apiDelete("/me");
+    return { deleted: true };
   } catch (error) {
     const reason = error.status === 401 ? "your sign-in has expired. Sign in again" : "Rumi's server isn't answering. Try again in a minute";
     return { error: `Nothing was deleted: ${reason}.` };
   }
+}
+
+// Where each way of leaving ends: signing out on the landing page, deleting on its confirmation.
+const AFTER = { signOut: "/", deleted: "/account/deleted" };
+
+// End the session, then open a public page. Called once Firebase has signed out (or deleted the
+// sign-in) in the browser, or /signin would quietly sign the user in again. The redirect matters:
+// without it, Next.js renders /account again without the cookie, which sends them to /signin.
+export async function leave(reason) {
   (await cookies()).delete(SESSION_COOKIE);
-  return { deleted: true };
+  redirect(AFTER[reason] ?? "/");
 }

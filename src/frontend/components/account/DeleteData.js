@@ -3,16 +3,16 @@
 // 1. Firebase asks Google or GitHub to confirm it's them (a pop-up). It must open on the click
 //    itself, or browsers block it. It also lets step 3 delete the sign-in, which Firebase allows
 //    only just after one.
-// 2. The API deletes their data (deleteMyData), and the session cookie goes.
+// 2. The API deletes their data (deleteMyData).
 // 3. Firebase deletes the sign-in, so this browser can't quietly sign them in again.
-// Without a Firebase key (make app), there is no sign-in: only step 2.
+// 4. The session ends, and the confirmation page opens (leave).
+// Without a Firebase key (make app), there is no sign-in: only steps 2 and 4.
 // "use client": Firebase and the dialog live in the browser.
 "use client";
 
 import { deleteUser, GithubAuthProvider, GoogleAuthProvider, reauthenticateWithPopup, signOut } from "@firebase/auth";
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { deleteMyData } from "@/app/account/actions";
+import { deleteMyData, leave } from "@/app/account/actions";
 import { ConfirmDialog, Notice } from "@/components/ui";
 import { firebaseAuth } from "@/lib/firebase";
 
@@ -21,7 +21,6 @@ const CANCELLED = ["auth/popup-closed-by-user", "auth/cancelled-popup-request", 
 
 export default function DeleteData({ apiKey, providerName }) {
   const [error, setError] = useState(null);
-  const [deleted, setDeleted] = useState(false);
 
   // Firebase finds the saved sign-in as the page opens, so it is there when the click comes.
   useEffect(() => {
@@ -50,16 +49,9 @@ export default function DeleteData({ apiKey, providerName }) {
     }
     // The data is gone either way. If Firebase still refuses, signing out at least ends it here.
     if (user) await deleteUser(user).catch(() => signOut(auth));
-    setDeleted(true);
+    await leave("deleted");
   }
 
-  if (deleted) {
-    return (
-      <Notice title="Your data is deleted." action={<Link href="/" className="text-ink underline">Back to Rumi</Link>}>
-        Rumi no longer keeps anything about you, and you’re signed out.
-      </Notice>
-    );
-  }
   return (
     <div className="flex flex-col items-start gap-4">
       {error && <Notice tone="error" title={error} />}
