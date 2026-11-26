@@ -19,7 +19,7 @@ test("the sign-in page says what Rumi keeps, and links to privacy and terms", as
   await expect(page).toHaveTitle("Sign in | Rumi");
   await expect(page.getByRole("heading", { name: "Sign in to Rumi" })).toBeVisible();
   await expect(page.getByText("From your Google or GitHub account, Rumi keeps only your email address.")).toBeVisible();
-  await page.getByRole("main").getByRole("link", { name: "Privacy" }).click();
+  await page.getByRole("main").getByRole("link", { name: "privacy" }).click();
   await expect(page.getByRole("heading", { name: "What Rumi keeps" })).toBeVisible();
 });
 
