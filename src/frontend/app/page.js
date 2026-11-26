@@ -1,11 +1,14 @@
 // URL: /  — Onboarding (wireframe screen 1, ticket #4).
 // The form (components/OnboardingForm.js) saves the profile with POST /profile, then opens the digest.
 import OnboardingForm from "@/components/OnboardingForm";
-import { apiGet } from "@/lib/api";
+import { apiGet, signInFirst } from "@/lib/api";
 
 export default async function OnboardingPage() {
   // Who is signed in, and what they wrote last time (to edit it). Both may be missing.
   const [me, profile] = await Promise.all([apiGet("/me"), apiGet("/profile")]);
+  if (me.status === 401) {
+    signInFirst("/");
+  }
 
   return (
     <section>

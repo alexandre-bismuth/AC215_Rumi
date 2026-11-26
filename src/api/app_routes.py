@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from models import Digest, Feedback, Item, Profile, User
 from pylatexenc.latex2text import LatexNodes2Text
-from users import get_current_user
+from users import get_current_user, sign_in_required
 
 log = logging.getLogger("app")
 router = APIRouter()
@@ -70,13 +70,14 @@ CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_cu
 
 @router.get("/health")
 def health() -> dict:
-    """Liveness check. The frontend's footer calls this to show "API connected"."""
-    return {"status": "ok"}
+    """Liveness check, and whether visitors must sign in. The frontend's footer shows "API
+    connected"; its sign-in page offers the development user only when sign-in is optional."""
+    return {"status": "ok", "sign_in": "required" if sign_in_required() else "optional"}
 
 
 @router.get("/me")
 def me(user: CurrentUser) -> User:
-    """The signed-in user (the development user until sign-in exists)."""
+    """The signed-in user, or the development user when sign-in is optional and none is sent."""
     return user
 
 
@@ -106,7 +107,7 @@ def build_digest(user: User) -> Digest:
     shown = {item.id for item in must_see}
     # Without a profile there is nothing to match: an empty query would return arbitrary papers.
     # A paper already in "Must see" isn't repeated in "Relevant to you".
-    found = search_client.search(profile.interests, DIGEST_SIZE * 2) if profile else []
+    found = search_client.search(profile.interests, DIGEST_SIZE * 2, user.id) if profile else []
     relevant = [item for item in found if item.id not in shown]
     return Digest(date=search_client.day(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
 
@@ -128,7 +129,7 @@ def digest(user: CurrentUser) -> Digest:
 @router.get("/items/{item_id}")
 def item(item_id: str, user: CurrentUser) -> Item:
     """One paper, for its detail page, with the user's vote. Ids look like "arxiv:2506.05176"."""
-    found = search_client.get_item(item_id)
+    found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")
     return with_votes(user, [found])[0]

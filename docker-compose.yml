@@ -94,6 +94,9 @@ services:
       # the embed service below (make app sets EMBED_URL=http://embed:8080).
       EMBED_URL: ${EMBED_URL-https://embed-924630456969.us-east4.run.app}
       GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json # allowed to call it
+      # No sign-in needed on a laptop: requests without one act as the development user. A
+      # sign-in, if sent, is still checked. On Cloud Run sign-in is required (src/api/users.py).
+      SIGN_IN: optional
     volumes:
       - ../secrets:/secrets:ro # postgres_password, embed-invoker.json, llm-service-account.json
     ports:
@@ -112,6 +115,9 @@ services:
     build: src/frontend
     environment:
       API_URL: http://api:9000 # the pages call the API from inside Docker, by service name
+      # Firebase's web key, which turns sign-in on. make app reads it from ../secrets; without it,
+      # sign-in is off (src/frontend/README.md).
+      FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
     ports:
       - "127.0.0.1:3000:3000" # open http://localhost:3000
     depends_on:

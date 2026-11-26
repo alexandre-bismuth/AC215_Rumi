@@ -46,7 +46,7 @@ class Item(BaseModel):
 
 
 class User(BaseModel):
-    """The signed-in user: the development user until sign-in exists."""
+    """The signed-in user (users.py): their Firebase uid and email, or the development user."""
 
     id: str
     email: str

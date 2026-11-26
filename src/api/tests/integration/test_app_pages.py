@@ -17,7 +17,7 @@ pytestmark = pytest.mark.usefixtures("fake_accounts")
 def test_health_says_ok():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "sign_in": "optional"}
 
 
 def test_me_returns_development_user():

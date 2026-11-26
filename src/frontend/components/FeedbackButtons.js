@@ -3,16 +3,23 @@
 // "use client": it reacts to clicks in the browser.
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { sendFeedback } from "@/app/actions";
 
 export default function FeedbackButtons({ itemId, saved = null, label }) {
   const [vote, setVote] = useState(saved); // null, "up" or "down": the saved vote
   const [state, setState] = useState("idle"); // "idle", "sending", "saved" or "failed"
+  const pathname = usePathname();
+  const router = useRouter();
 
   async function send(choice) {
     setState("sending");
-    const { ok } = await sendFeedback(itemId, choice);
+    const { ok, signIn } = await sendFeedback(itemId, choice);
+    if (signIn) {
+      router.push(`/signin?next=${encodeURIComponent(pathname)}`); // the sign-in expired
+      return;
+    }
     if (ok) {
       setVote(choice);
     }

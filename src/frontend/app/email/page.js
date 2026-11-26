@@ -2,10 +2,13 @@
 // The API renders the email's HTML (GET /email/preview, a Jinja template); this page shows it
 // in an <iframe> at an email's width, so the email's own styles don't mix with the app's.
 // While the API answers, Next.js shows email/loading.js.
-import { apiGetText } from "@/lib/api";
+import { apiGetText, signInFirst } from "@/lib/api";
 
 export default async function EmailPreviewPage() {
-  const html = await apiGetText("/email/preview");
+  const { status, text: html } = await apiGetText("/email/preview");
+  if (status === 401) {
+    signInFirst("/email");
+  }
 
   return (
     <section>

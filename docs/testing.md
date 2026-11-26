@@ -19,11 +19,11 @@ A service with only one kind of test keeps them in `tests/`, until it gets the o
 | `src/process_papers` | 13 unit | Reading arXiv's HTML, converting it with Docling, chunking, a whole run on a saved paper, offline |
 | `src/index` | 3 unit | The rows it loads, and its requests to the embed service: at most 256 texts each, in order, from the right model |
 | `src/embed` | 6 unit | Its routes: health, documents embedded without a prompt, profiles with the prompt training uses, oversized requests refused |
-| `src/api` | 33 unit, 58 integration | Every route through `TestClient` (onboarding, digest, paper page, 👍/👎 and the saved vote coming back, email preview, `/search`, `/context-search`); live mode with a fake search; the accounts and search SQL on a real Postgres; the time-zone and `embed` token rules; the email's math as plain text |
+| `src/api` | 42 unit, 71 integration | Every route through `TestClient` (onboarding, digest, paper page, 👍/👎 and the saved vote coming back, email preview, `/search`, `/context-search`), with sign-in required or optional; sign-in tokens signed by a test key (expired, another project, another key, no email); live mode with a fake search; the accounts and search SQL on a real Postgres; the time-zone and `embed` token rules; the email's math as plain text |
 | `src/pipeline` | 11 unit | The pipeline's steps and settings (GPU or CPU, reusing a snapshot) and the register step's rule |
 | `src/train` | 18 unit | Training triplets and weights, NDCG and the baselines it is compared with |
 | `src/prepare_data` | 37 unit | Cleaning the ratings, the train, validation and test split (with its leak checks), paper metadata and profiles with their caches and budget, the snapshot |
-| `tests/system` | 8 system | The running app: API health, the onboarding and digest pages, a paper's page, the not-found page (a real 404), the email preview, a 👍 shown pressed on the paper page, a blank profile refused |
+| `tests/system` | 8 system | The running app (sign-in optional, as in `make app`): API health, the onboarding and digest pages, a paper's page, the not-found page (a real 404), the email preview, a 👍 shown pressed on the paper page, a blank profile refused |
 
 The frontend has no unit tests: the system tests load its pages.
 

@@ -19,6 +19,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **One command:** on a fresh clone, `make app` creates its settings and loads a real day of papers (the 112 of 2026-10-09). Without the key to our GPU, it embeds queries on the laptop's CPU and says so in a large banner.
 - **Accounts:** profiles and 👍/👎 are kept in Postgres (Cloud SQL once deployed), so a restart or a second copy of the API no longer loses them.
 - **Tests and CI:** each service's tests are split into unit and integration, and system tests call the running app. CI lints and builds the frontend, fails any service under 50% coverage, and runs the system tests against the app built with Docker Compose.
+- **Sign-in:** with Google or GitHub, through Firebase. Each person has their own profile and votes, and the API checks the sign-in on every request.
 - **App:** every page has a loading screen or indicator, says what to do when the API is down, and guides you when it has nothing to show. 👍/👎 stay pressed after a reload, and the weekly email writes math as plain text ("α-divergence").
 
 ## Milestone 3
@@ -173,6 +174,8 @@ Nothing else is needed. The first `make app` (or `make run`) creates what is mis
 |---|---|---|---|
 | `embed-invoker.json` | Calling our GPU embedding service | `index`, and the API's `/search` | `make app` embeds search queries on this machine's CPU, in an `embed` container, and says so in a large banner: a much longer first start, and slightly slower searches ([Run](#run)). For `index`, add `EMBED_URL=` to `.env`: it embeds on this machine's CPU (same model, ~2 hours for a whole day), and `/search` then works in `make app` only |
 | `llm-service-account.json` | Using Vertex AI (Gemini) | The API's `/context-search` | `/context-search` answers 503; everything else works |
+
+**Sign-in.** On a laptop, sign-in is off and everyone is a built-in development user, unless `../secrets/firebase_api_key` holds Firebase's web key (ask the team). The live app requires signing in with Google or GitHub.
 
 Run outside Docker, `index` uses your own Google login instead, after `gcloud auth application-default login` once. The Gemini model is set in `.env` (`LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING`).
 

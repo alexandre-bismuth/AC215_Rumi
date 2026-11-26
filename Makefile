@@ -2,6 +2,10 @@
 # "-dirty" means git status shows changes, including new files not committed yet.
 export GIT_COMMIT := $(shell git rev-parse --short HEAD)$(if $(shell git status --porcelain),-dirty)
 
+# Firebase's web key, for signing in on this laptop: in ../secrets, never in the repository (README,
+# Setup). Without it, sign-in is off and everyone is the development user.
+export FIREBASE_API_KEY ?= $(shell cat ../secrets/firebase_api_key 2>/dev/null)
+
 # The example day that make app loads into a new database: the 112 papers of 2026-10-09, already
 # indexed (built by src/index/example_day.sh). Public; checked against its SHA-256.
 EXAMPLE_DAY := data/example-day/2026-10-09-v1.sql.gz

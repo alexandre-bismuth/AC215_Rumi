@@ -3,6 +3,7 @@
 // "use client": the form shows "Saving…" while it waits, and the action's error without reloading.
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { saveProfile } from "@/app/actions";
@@ -27,7 +28,11 @@ export default function OnboardingForm({ saved, email }) {
 
   return (
     <>
-      {state?.error && <p className="placeholder error" role="alert">{state.error}</p>}
+      {state?.error && (
+        <p className="placeholder error" role="alert">
+          {state.error} {state.signIn && <Link href="/signin?next=/">Sign in again</Link>}
+        </p>
+      )}
       <form action={formAction} className="form">
         <label htmlFor="interests">Research focus &amp; methodology</label>
         <textarea

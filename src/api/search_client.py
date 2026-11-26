@@ -10,8 +10,8 @@ Switching is a config change, not a code change.
 
 search.search() returns chunks; the digest shows papers. So live mode groups the chunks by
 paper, keeps each paper's best chunk, and reads the paper's abstract and category from the
-items table. Until the LLM judge exists (MS3), the summary and description are the start of
-the abstract, and the reasons quote the passage closest to the profile.
+items table. For now, the summary and description are the start of the abstract, and the
+reasons quote the passage closest to the profile.
 """
 
 import json
@@ -41,10 +41,10 @@ FROM items
 WHERE item_id = ANY(%s)
 """
 
-# The reasons of the last live search, by paper id, so the detail page can show
-# its closest passage without searching again. Paper text only, never the query.
-# One dict for everyone is enough in MS2 (one development user); per user once sign-in exists.
-_reasons: dict[str, tuple[str, str]] = {}
+# Each user's reasons from their last live search, by user id then paper id, so the detail page
+# can show its closest passage without searching again. Paper text only, never the query. A new
+# search replaces the user's reasons, so each user keeps one digest's worth.
+_reasons: dict[str, dict[str, tuple[str, str]]] = {}
 
 
 def _mode() -> str:
@@ -92,7 +92,7 @@ def _reasons_for(result: retrieval.Result) -> tuple[str, str]:
     return f"Closest passage: {where}", f"From {where}: “{excerpt}”"
 
 
-def _live_search(query: str, limit: int) -> list[Item]:
+def _live_search(query: str, limit: int, user_id: str) -> list[Item]:
     # Chunks come best first, so the first chunk seen for a paper is its best one.
     best: dict[str, retrieval.Result] = {}
     for result in retrieval.search(query, CHUNKS):
@@ -102,9 +102,10 @@ def _live_search(query: str, limit: int) -> list[Item]:
 
     rows = _paper_rows(ids)
     items = []
+    _reasons[user_id] = {}
     for item_id in ids:
         reason_short, reason_long = _reasons_for(best[item_id])
-        _reasons[item_id] = (reason_short, reason_long)
+        _reasons[user_id][item_id] = (reason_short, reason_long)
         item = _to_item(rows[item_id])
         items.append(item.model_copy(update={"reason_short": reason_short,
                                              "reason_long": reason_long}))  # fmt: skip
@@ -120,23 +121,23 @@ def day() -> str:
     return (latest or date.today()).isoformat()
 
 
-def search(query: str, limit: int = 5) -> list[Item]:
-    """Papers matching the query, best first ("Relevant to you")."""
+def search(query: str, limit: int = 5, user_id: str = "") -> list[Item]:
+    """Papers matching the query, best first ("Relevant to you"), for this user."""
     if _mode() == "live":
-        return _live_search(query, limit)
+        return _live_search(query, limit, user_id)
     # The mock ignores the query and returns the example papers in order.
     relevant = [item for item in _mock_items() if item.section == "relevant"]
     return relevant[:limit]
 
 
 def must_see(limit: int = 5) -> list[Item]:
-    """The field's headlines ("Must see"). Mock data in both modes until MS4 (engagement data)."""
+    """The field's headlines ("Must see"). The example papers in both modes for now."""
     headlines = [item for item in _mock_items() if item.section == "must_see"]
     return headlines[:limit]
 
 
-def get_item(item_id: str) -> Item | None:
-    """One paper by id, or None if it doesn't exist."""
+def get_item(item_id: str, user_id: str = "") -> Item | None:
+    """One paper by id, with the reasons of this user's last search, or None if it doesn't exist."""
     if _mode() == "mock":
         return next((item for item in _mock_items() if item.id == item_id), None)
 
@@ -147,6 +148,6 @@ def get_item(item_id: str) -> Item | None:
     row = _paper_rows([item_id]).get(item_id)
     if row is None:
         return None
-    reason_short, reason_long = _reasons.get(item_id, (None, None))
+    reason_short, reason_long = _reasons.get(user_id, {}).get(item_id, (None, None))
     return _to_item(row).model_copy(update={"reason_short": reason_short,
                                             "reason_long": reason_long})  # fmt: skip

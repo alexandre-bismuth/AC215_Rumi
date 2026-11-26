@@ -1,9 +1,11 @@
 // The frame shared by every page: top bar, page content, footer.
 // In Next.js, app/layout.js wraps all pages; each app/**/page.js is one URL.
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
+import AccountMenu from "@/components/AccountMenu";
 import NavLinks from "@/components/NavLinks";
-import { isApiUp } from "@/lib/api";
+import { SESSION_COOKIE, isApiUp } from "@/lib/api";
 import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
 
@@ -27,13 +29,29 @@ async function ApiStatus() {
   );
 }
 
-export default function RootLayout({ children }) {
+// When the session cookie's token expires (its "exp", in seconds), read without checking it: the
+// account menu only compares it with Firebase's current token. The token itself stays on the server.
+function expiryOf(token) {
+  try {
+    return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).exp;
+  } catch {
+    return null;
+  }
+}
+
+export default async function RootLayout({ children }) {
+  const session = (await cookies()).get(SESSION_COOKIE)?.value;
+
   return (
     <html lang="en">
       <body>
         <header className="topbar">
           <Link href="/" className="logo">Rumi</Link>
-          <NavLinks />
+          <div className="topbar-end">
+            <NavLinks />
+            {/* Firebase's web key: sign-in is off without it (src/frontend/README.md). */}
+            <AccountMenu apiKey={process.env.FIREBASE_API_KEY} sessionExpiry={session ? expiryOf(session) : null} />
+          </div>
         </header>
 
         <main className="page">{children}</main>

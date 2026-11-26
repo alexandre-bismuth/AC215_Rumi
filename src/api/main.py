@@ -49,10 +49,17 @@ def unavailable(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": f"Service unavailable: {error}"})
 
 
+def email_taken(request: Request, error: Exception) -> JSONResponse:
+    """The signed-in account's email belongs to another account (accounts.EmailTaken)."""
+    detail = "This email address already belongs to another Rumi account"
+    return JSONResponse(status_code=409, content={"detail": detail})
+
+
 # The embed service or Gemini (httpx), their keys (google.auth), the database (psycopg).
 for error in (search.Unavailable, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
               psycopg.OperationalError):  # fmt: skip
     app.add_exception_handler(error, unavailable)
+app.add_exception_handler(accounts.EmailTaken, email_taken)
 
 
 if __name__ == "__main__":
