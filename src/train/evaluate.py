@@ -97,10 +97,7 @@ def bm25_scores(users: list[dict]) -> list[list[float]]:
     return scores
 
 
-def embedding_scores(
-    model_path: str, revision: str | None, users: list[dict], batch_size: int, gpu: bool
-) -> list[list[float]]:
-    """Cosine similarity between each profile (with the training instruction) and each paper."""
+def load_model(model_path: str, revision: str | None, gpu: bool) -> SentenceTransformer:
     model = SentenceTransformer(
         model_path,
         revision=revision,
@@ -109,6 +106,13 @@ def embedding_scores(
         model_kwargs={"dtype": torch.bfloat16 if gpu else torch.float32},
     )
     model.max_seq_length = MAX_TOKENS
+    return model
+
+
+def embedding_scores(
+    model: SentenceTransformer, users: list[dict], batch_size: int
+) -> list[list[float]]:
+    """Cosine similarity between each profile (with the training instruction) and each paper."""
     corpus = sorted({paper for user in users for paper in user["papers"]})
     position = {paper: i for i, paper in enumerate(corpus)}
     # The base model doesn't know the "profile" prompt, so it is passed as text to both models.
@@ -191,23 +195,31 @@ def main() -> None:
     manifest = data / "manifest.json"
     cutoff = json.loads(manifest.read_text())["params"]["cutoff"][:7] if manifest.exists() else ""
     gpu = pick_device(args.device) == "cuda"
-    splits = {}
+    users_by_split = {}
     for split in ("test", "val"):
         users, dropped = group_users(read_jsonl(data / f"{split}.jsonl"))
         if not users:
             raise SystemExit(f"no {split} user with both a 👍 and a 👎 in {args.data}")
         log.info("%s: %d users (%d dropped: no 👍 or no 👎)", split, len(users), dropped)
+        users_by_split[split] = users, dropped
 
-        # Every system's score for every candidate of every user.
-        scores = {"bm25": bm25_scores(users)}
-        scores["base"] = embedding_scores(
-            args.base_model, args.base_revision, users, args.batch_size, gpu
-        )
-        if args.model != "base":
-            model = str(local_path(args.model))
-            scores["fine_tuned"] = embedding_scores(model, None, users, args.batch_size, gpu)
+    # Every system's score for every candidate of every user. Each model is loaded once for both
+    # splits, and freed before the next one is loaded.
+    scores_by_split = {split: {"bm25": bm25_scores(u)} for split, (u, _) in users_by_split.items()}
+    models = {"base": (args.base_model, args.base_revision)}
+    if args.model != "base":
+        models["fine_tuned"] = (str(local_path(args.model)), None)
+    for system, (path, revision) in models.items():
+        model = load_model(path, revision, gpu)
+        for split, (users, _) in users_by_split.items():
+            scores_by_split[split][system] = embedding_scores(model, users, args.batch_size)
+        del model
+        torch.cuda.empty_cache()  # does nothing on CPU
 
-        def subset(keep, users=users, scores=scores):
+    splits = {}
+    for split, (users, dropped) in users_by_split.items():
+
+        def subset(keep, users=users, scores=scores_by_split[split]):
             return score_subset(users, scores, keep, args.bootstrap, rng)
 
         months = sorted({m for user in users for m in user["rated"] if m})
@@ -221,7 +233,7 @@ def main() -> None:
         for name, value in splits[split]["all"]["metrics"].items():
             log.info("%s %s %s", split, name, {s: v["mean"] for s, v in value.items()})
 
-    metrics = splits["test"]["all"]["metrics"]  # what register reads
+    metrics = splits["test"]["all"]["metrics"]  # reported; register decides on splits["val"]
     out = local_path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     result = {

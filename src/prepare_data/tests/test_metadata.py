@@ -124,3 +124,30 @@ def test_cache_lines_are_plain_json(tmp_path):
         "title": "Title 2410.00001 part two",
         "abstract": "An abstract of Title 2410.00001.",
     }
+
+
+def test_a_bad_request_fails_at_once_with_arxivs_message(no_sleeping):
+    # Before: 6 attempts and 31 min of waiting for an answer that can't change.
+    calls = []
+    error = (
+        '<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/api/errors#'
+        "incorrect_id_format_for_1234</id><summary>incorrect id format for 1234</summary>"
+        "</entry></feed>"
+    )
+
+    def arxiv(request):
+        calls.append(request)
+        return httpx.Response(400, text=error)
+
+    api = ArxivApi("me@example.org", transport=httpx.MockTransport(arxiv))
+    with pytest.raises(ValueError, match="arXiv API error: incorrect id format for 1234"):
+        parse_feed(api.fetch(["1234"]))
+    assert len(calls) == 1 and [w for w in no_sleeping if w >= 60] == []
+
+
+def test_a_long_retry_after_is_capped(no_sleeping):
+    replies = [httpx.Response(503, headers={"Retry-After": "86400"}),
+               httpx.Response(200, content=feed({"2004.12909": "A"}))]  # fmt: skip
+    api = ArxivApi("me@example.org", transport=httpx.MockTransport(lambda r: replies.pop(0)))
+    api.fetch(["2004.12909"])
+    assert max(no_sleeping) == 960.0

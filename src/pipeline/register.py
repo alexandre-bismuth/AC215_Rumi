@@ -1,8 +1,10 @@
 """The register step: a new model becomes the champion only if it beats the current one.
 
-Every real model is recorded as a version of `rumi-embedder` in the Vertex AI Model Registry; the
-`champion` alias moves only when the rule passes. The decision is written next to the model.
-A Python component calling the Vertex AI SDK, like the course's model-deploy step.
+Models are compared on the validation users; the test score is only reported (ADR 0029), so it
+stays an honest estimate for the model we keep. Every real model is recorded as a version of
+`rumi-embedder` in the Vertex AI Model Registry; the `champion` alias moves only when the rule
+passes. The decision is written next to the model. A Python component calling the Vertex AI
+SDK, like the course's model-deploy step.
 """
 
 from kfp import dsl
@@ -24,8 +26,9 @@ def register(
     def local(uri: str) -> Path:  # Vertex mounts the bucket at /gcs/<bucket>/
         return Path(uri.replace("gs://", "/gcs/", 1))
 
-    def ndcg5(result: dict) -> dict:
-        return result["metrics"]["ndcg@5"]
+    def val_ndcg5(result: dict) -> dict:
+        """NDCG@5 on the validation users, the score models are chosen on."""
+        return result["splits"]["val"]["all"]["metrics"]["ndcg@5"]
 
     aiplatform.init(project=project, location=region)
     result = json.loads(local(metrics).read_text())
@@ -38,36 +41,38 @@ def register(
             pass
 
     # The rule, in order.
-    if (low := ndcg5(result)["fine_tuned_minus_base"]["ci95"][0]) <= 0:
-        promoted, reason = False, f"gain over base not clearly above 0 (95% interval from {low})"
+    ours = val_ndcg5(result)
+    if (low := ours["fine_tuned_minus_base"]["ci95"][0]) <= 0:
+        promoted, reason = False, f"val gain not clearly above 0 (95% interval from {low})"
     elif champion is None:
-        promoted, reason = True, f"beats the base model (gain's 95% interval from {low})"
+        promoted, reason = True, f"beats the base model on val (gain's 95% interval from {low})"
     else:
         # The champion's own metrics.json sits next to its model/ directory.
-        champion_result = json.loads((local(champion.uri).parent / "metrics.json").read_text())
-        ours = ndcg5(result)["fine_tuned"]["mean"]
-        theirs = ndcg5(champion_result)["fine_tuned"]["mean"]
-        if champion_result["data"] != result["data"]:
-            promoted, reason = False, "champion scored on another snapshot: evaluate it on this one"
-        elif ours < theirs:
-            promoted, reason = False, f"NDCG@5 {ours} < champion's {theirs}"
+        try:
+            champion_result = json.loads((local(champion.uri).parent / "metrics.json").read_text())
+            theirs = val_ndcg5(champion_result)["fine_tuned"]["mean"]
+        except (FileNotFoundError, KeyError):  # no metrics.json, or scored before val was
+            champion_result, theirs = {}, None
+        if theirs is None or champion_result["data"] != result["data"]:
+            promoted, reason = False, "champion has no val score on this snapshot: evaluate it"
+        elif ours["fine_tuned"]["mean"] <= theirs:  # a tie keeps the champion
+            promoted, reason = False, f"val NDCG@5 {ours['fine_tuned']['mean']} <= {theirs}"
         else:
-            promoted, reason = True, f"NDCG@5 {ours} >= champion's {theirs}"
+            promoted, reason = True, f"val NDCG@5 {ours['fine_tuned']['mean']} > {theirs}"
 
-    decision = {"run_id": run_id, "promoted": promoted, "reason": reason, "version": None}
+    test = result["metrics"]["ndcg@5"]["fine_tuned"]["mean"]  # reported, never used to decide
+    decision = {"run_id": run_id, "promoted": promoted, "reason": reason, "test_ndcg@5": test}
     version = aiplatform.Model.upload(
         display_name="rumi-embedder",
         parent_model=parents[0].resource_name if parents else None,
         artifact_uri=model,
         serving_container_image_uri=serving_image,  # required; we serve with embed, no endpoint
+        # One call moves both: an alias given to a new version leaves the version that had it.
         is_default_version=promoted,
+        version_aliases=["champion"] if promoted else None,
         labels={"run_id": run_id},
-        description=reason,
+        description=f"{reason}; test NDCG@5 {test}",
     )
-    if promoted:
-        aiplatform.models.ModelRegistry(version.resource_name).add_version_aliases(
-            ["champion"], version=version.version_id
-        )
     decision["version"] = version.version_id
     local(model).parent.joinpath("decision.json").write_text(json.dumps(decision, indent=2))
     print(decision)

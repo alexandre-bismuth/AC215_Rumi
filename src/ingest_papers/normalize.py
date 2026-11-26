@@ -28,6 +28,10 @@ def required(element: ET.Element | None, what: str) -> ET.Element:
 def parse_listing(xml_bytes: bytes) -> tuple[int, list[dict]]:
     """Return (total results for the query, papers on this page)."""
     root = ET.fromstring(xml_bytes)
+    # arXiv reports a bad query as a feed with one entry whose id is .../api/errors#...
+    for entry in root.findall("atom:entry", NS):
+        if "/api/errors" in entry.findtext("atom:id", "", NS):
+            raise ValueError(f"arXiv API error: {entry.findtext('atom:summary', '', NS).strip()}")
     total = int(
         required(root.find("opensearch:totalResults", NS), "<opensearch:totalResults>").text or 0
     )

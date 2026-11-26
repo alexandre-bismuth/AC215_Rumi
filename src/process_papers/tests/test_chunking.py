@@ -1,5 +1,6 @@
 """chunking.py, with an in-memory tokenizer (conftest.py) so nothing is downloaded."""
 
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -62,3 +63,19 @@ def test_chunk_document_drops_repeats_and_near_empty_chunks(word_tokenizer):
         doc.add_text(label=DocItemLabel.PARAGRAPH, text=text)
     chunks = chunk_document(doc, ITEM, word_tokenizer, set(), "process_papers-test")
     assert [(c.ord, c.section_path) for c in chunks] == [(0, ["2 Results"])]
+
+
+def test_clean_text_takes_linear_time_on_long_spaces():
+    # The old pattern took 1.7 s on 2,000 spaces after a "[", 8 times longer per doubling.
+    start = time.perf_counter()
+    assert clean_text("[" + " " * 20_000 + "x") == "[ x"
+    assert time.perf_counter() - start < 1
+
+
+def test_a_very_long_title_still_leaves_room_for_text(word_tokenizer):
+    doc = DoclingDocument(name="t")
+    doc.add_heading("1 Intro")
+    doc.add_text(label=DocItemLabel.PARAGRAPH, text="Some words about the method we propose here.")
+    long_title = ITEM.model_copy(update={"title": " ".join(["word"] * 600)})  # > MAX_TOKENS
+    chunks = chunk_document(doc, long_title, word_tokenizer, set(), "process_papers-test")
+    assert [c.text for c in chunks] == ["Some words about the method we propose here."]

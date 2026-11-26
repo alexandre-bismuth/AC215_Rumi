@@ -110,6 +110,8 @@ def build(
             register_task()
             return
         prepare_task = step("prepare-data", ["--out", data])() if prepare else None
+        if prepare_task:  # the default machine's size, written out: pandas over 765k ratings
+            prepare_task.set_cpu_limit("4").set_memory_limit("16G")
 
         train = step(
             "train",
@@ -138,6 +140,8 @@ def build(
             ],
         )
         train_task = (on_l4(train, flex_start) if gpu else train)()
+        # A failed attempt is run once more; it resumes from train's last checkpoint.
+        train_task.set_retry(num_retries=1)
         if not gpu:  # fine-tuning 0.6B needs ~10 GB: more than the default machine has
             train_task.set_cpu_limit("8").set_memory_limit("32G")
         if prepare_task:
@@ -155,6 +159,8 @@ def build(
         evaluate = step("evaluate", eval_args)
         # embeds every test user's papers with two models: hours on a CPU at full size
         eval_task = (on_l4(evaluate, flex_start) if gpu else evaluate)().after(train_task)
+        if not gpu:  # two models in memory, one after the other, as on the L4 machine
+            eval_task.set_cpu_limit("8").set_memory_limit("32G")
 
         if steps == "all":
             register_task().after(eval_task)

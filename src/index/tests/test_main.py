@@ -84,5 +84,56 @@ def test_remote_embedding_refuses_another_model():
     def handler(request):
         return httpx.Response(200, json=HEALTH | {"model_revision": "main"})
 
-    with pytest.raises(RuntimeError, match="serves"):
+    with pytest.raises(RuntimeError, match="set EMBED_MODEL and EMBED_MODEL_REVISION"):
         main.embed_remote([chunk(0)], embed_client(handler))
+
+
+def test_an_item_without_details_gets_empty_details_never_null():
+    item = Item(item_id="arxiv:2610.13672", kind="paper", source="arxiv", title="A title",
+                text="An abstract", url="https://arxiv.org/abs/2610.13672",
+                published_at=datetime(2026, 10, 9, tzinfo=UTC),
+                ingested_at=datetime(2026, 10, 13, tzinfo=UTC),
+                run_id="ingest_papers-20261013T000000Z")  # fmt: skip
+    row = main.item_row(item, date(2026, 10, 9), "index-x")
+    assert row[8] == [] and row[9].obj == {}
+
+
+def test_every_request_to_embed_gets_a_fresh_token(monkeypatch):
+    # A token lasts 1 h: a long day must not keep using the first one.
+    tokens = iter(["first", "second"])
+    monkeypatch.setattr(main, "embed_token", lambda: next(tokens))
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["Authorization"])
+        return httpx.Response(200, json={})
+
+    client = httpx.Client(base_url="https://embed.test", auth=main.add_token,
+                          transport=httpx.MockTransport(handler))  # fmt: skip
+    client.get("/health")
+    client.get("/health")
+    assert seen == ["Bearer first", "Bearer second"]
+
+
+def test_the_model_comes_from_the_environment(monkeypatch):
+    # Promoting a fine-tuned model: embed and index get the same two settings.
+    import importlib
+
+    monkeypatch.setenv("EMBED_MODEL", "/app/embed/model")
+    monkeypatch.setenv("EMBED_MODEL_REVISION", "20261107-120000-abc1234")
+    try:
+        configured = importlib.reload(main)
+        assert (configured.MODEL, configured.MODEL_REVISION) == (
+            "/app/embed/model", "20261107-120000-abc1234")  # fmt: skip
+        # An empty line in .env (EMBED_MODEL=) means the base model, as when unset.
+        monkeypatch.setenv("EMBED_MODEL", "")
+        monkeypatch.setenv("EMBED_MODEL_REVISION", "")
+        configured = importlib.reload(main)
+        assert (configured.MODEL, configured.MODEL_REVISION) == (
+            main.BASE_MODEL,
+            main.BASE_REVISION,
+        )
+    finally:
+        monkeypatch.delenv("EMBED_MODEL")
+        monkeypatch.delenv("EMBED_MODEL_REVISION")
+        importlib.reload(main)

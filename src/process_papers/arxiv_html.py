@@ -18,6 +18,20 @@ from bs4 import BeautifulSoup, Tag
 # "Figure 3: …" or "Fig. 3 : …" at the start of a caption.
 FIGURE_LABEL = re.compile(r"^\s*(?:Figure|Fig\.)\s*(\d+)")
 
+# What an inline SVG figure keeps (safe_svg): drawing elements, and the HTML text LaTeXML puts in
+# <foreignObject> labels. Written in SVG's own case, which the HTML parser lowercased.
+SVG_TAGS = {name.lower(): name for name in (
+    "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text",
+    "tspan", "defs", "pattern", "use", "clipPath", "symbol", "linearGradient", "radialGradient",
+    "stop", "mask", "marker", "title", "desc", "foreignObject",
+)}  # fmt: skip
+LABEL_TAGS = {"span", "div", "p", "br", "em", "strong", "b", "i", "sub", "sup", "pre", "code",
+              "cite", "small", "table", "tbody", "tr", "td"}  # fmt: skip
+SVG_ATTRIBUTES = {name.lower(): name for name in (
+    "viewBox", "preserveAspectRatio", "patternUnits", "patternContentUnits", "patternTransform",
+    "clipPathUnits", "gradientUnits", "gradientTransform", "markerWidth", "markerHeight",
+)} | {"xlink:href": "href"}  # fmt: skip
+
 
 def clean_article(html: bytes) -> Tag:
     """The paper part of the page, with every formula replaced by its LaTeX source."""
@@ -89,8 +103,36 @@ def figures(article: Tag, vid: str) -> list[HtmlFigure]:
             if parsed.netloc == "arxiv.org" and parsed.path.startswith(f"/html/{vid}/"):
                 url = absolute
         elif figure.find("svg") is not None:
-            drawing = figure.find("svg")
-            drawing["xmlns"] = "http://www.w3.org/2000/svg"  # needed in a standalone .svg file
-            svg = str(drawing)
+            svg = safe_svg(figure.find("svg"))
         found.append(HtmlFigure(number, caption, url, svg))
     return found
+
+
+def safe_svg(drawing: Tag) -> str:
+    """An inline SVG figure as a standalone .svg file that runs and loads nothing: we may
+    publish it (ADR 0046), and a browser opening it directly would run its scripts.
+
+    Only SVG_TAGS and LABEL_TAGS stay (others are unwrapped: a link keeps its text; scripts and
+    styles go entirely), with no event handlers (on*) and nothing pointing out of the file (an
+    href, or a url() in a style, other than "#..."). Names get SVG's case back, so a browser
+    reads viewBox and the labels.
+    """
+    for tag in drawing.find_all(["script", "style"]):
+        tag.decompose()
+    for tag in [drawing, *drawing.find_all(True)]:
+        if tag.name not in SVG_TAGS and tag.name not in LABEL_TAGS:
+            tag.unwrap()
+            continue
+        tag.name = SVG_TAGS.get(tag.name, tag.name)
+        tag.attrs = {
+            SVG_ATTRIBUTES.get(name, name): value
+            for name, value in tag.attrs.items()
+            if not name.startswith("on")
+            and (name not in ("href", "xlink:href", "src") or str(value).startswith("#"))
+            and not re.search(r"url\(\s*['\"]?\s*(?!#)", str(value))
+        }
+    for label in drawing.find_all("foreignObject"):
+        for html in label.find_all(True, recursive=False):  # HTML, not SVG, inside a label
+            html["xmlns"] = "http://www.w3.org/1999/xhtml"
+    drawing["xmlns"] = "http://www.w3.org/2000/svg"  # needed in a standalone .svg file
+    return str(drawing)

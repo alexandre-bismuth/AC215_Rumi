@@ -68,5 +68,17 @@ def test_a_snapshot_is_never_overwritten(tmp_path):
     write_snapshot(out, snapshot_rows(ROWS, TEXTS, PAPERS), {})
     with pytest.raises(SystemExit, match="already holds"):
         ensure_new(out)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(SystemExit, match="already holds"):
         write_snapshot(out, snapshot_rows(ROWS, TEXTS, PAPERS), {})
+
+
+def test_a_retry_rewrites_what_a_stopped_run_left(tmp_path):
+    out = tmp_path / "snap"
+    out.mkdir()
+    (out / "train.jsonl").write_text('{"half": ')  # stopped halfway: no manifest
+    (out / ".val.jsonl.tmp").write_text("partial")
+    ensure_new(out)  # no manifest: not a snapshot yet
+    write_snapshot(out, snapshot_rows(ROWS, TEXTS, PAPERS), {})
+    assert len((out / "train.jsonl").read_text().splitlines()) == 2
+    assert sorted(p.name for p in out.iterdir()) == [
+        "manifest.json", "test.jsonl", "train.jsonl", "val.jsonl"]  # fmt: skip

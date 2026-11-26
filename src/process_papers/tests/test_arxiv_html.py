@@ -1,5 +1,6 @@
 """arxiv_html.py on a small saved page: no network, no Docling."""
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -47,3 +48,29 @@ def test_figure_captions_are_the_figures_own():
     found = {f.number: f for f in figures(clean_article(PAGE), "2610.00001v1")}
     assert found[1].caption == "Figure 1: A raster figure with $\\alpha$ ."
     assert found[2].caption.startswith("Fig. 2")  # not the panel's "(a) Left panel"
+
+
+def test_inline_svg_keeps_drawing_and_labels_but_nothing_that_runs_or_loads():
+    page = b"""<html><body><article class="ltx_document">
+    <figure class="ltx_figure"><svg viewBox="0 0 10 10" onload="alert(1)">
+      <script>alert(2)</script><style>svg{background:url(https://evil.test/x)}</style>
+      <defs><clipPath id="c"><path d="M0 0"/></clipPath></defs>
+      <path d="M1 1" style="fill:url(https://evil.test/x.png)"/><path d="M2 2" fill="url(#c)"/>
+      <use href="#c"/><use href="https://evil.test/sprite.svg#x"/>
+      <image href="https://evil.test/track.png"/>
+      <set attributeName="href" to="javascript:alert(3)"/>
+      <a href="javascript:alert(4)"><text>linked label</text></a>
+      <foreignObject width="9" height="9"><span onclick="alert(5)">a label</span>
+        <iframe src="javascript:alert(6)"></iframe></foreignObject>
+    </svg><figcaption>Figure 1: A drawing.</figcaption></figure>
+    </article></body></html>"""
+    [figure] = figures(clean_article(page), "2610.00001v1")
+    svg = figure.svg
+    for gone in ("alert", "evil.test", "<script", "<style", "<image", "<set", "<a ", "<iframe"):
+        assert gone not in svg
+    assert "linked label" in svg and "a label" in svg  # the text stays
+    assert '<use href="#c"' in svg and 'fill="url(#c)"' in svg  # links inside the file stay
+    # SVG's case is back (an .svg file is XML: viewbox and foreignobject would mean nothing).
+    assert 'viewBox="0 0 10 10"' in svg and "<clipPath" in svg and "<foreignObject" in svg
+    assert '<span xmlns="http://www.w3.org/1999/xhtml">' in svg  # a label is HTML
+    ET.fromstring(svg)  # a well-formed file
