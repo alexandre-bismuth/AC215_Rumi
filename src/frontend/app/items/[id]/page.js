@@ -13,14 +13,21 @@ import SaveButton from "@/components/home/SaveButton";
 import { Button, Icon, Notice, Page } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
+import { checkItemId } from "@/lib/ids";
 
 // The paper, fetched once per request for both the page and its title: cache() keeps the answer.
-const getItem = cache((itemId) => apiGet(`/items/${itemId}`));
+const getItem = cache((itemId) => apiGet(`/items/${encodeURIComponent(itemId)}`));
+
+// The paper's id in the URL ("arxiv%3A2506.05176" decodes to "arxiv:2506.05176"), checked before
+// it goes into an API path (lib/ids.js): anything else is an unknown page, app/not-found.js.
+async function idFrom(params) {
+  return checkItemId((await params).id) ?? notFound();
+}
 
 // The browser tab's title: the paper's ("<title> | Rumi", app/layout.js), without the dollar signs
 // around its math, which a tab can't render: "Evo$^2$" shows as "Evo^2".
 export async function generateMetadata({ params }) {
-  const { data: item } = await getItem(decodeURIComponent((await params).id));
+  const { data: item } = await getItem(await idFrom(params));
   return { title: item?.title.replace(/\$/g, "") ?? "Paper" };
 }
 
@@ -28,12 +35,11 @@ export async function generateMetadata({ params }) {
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 export default async function ItemPage({ params }) {
-  // params holds the URL variables; decode turns "arxiv%3A2506.05176" back into "arxiv:2506.05176".
-  const { id } = await params;
-  const itemId = decodeURIComponent(id);
+  // params holds the URL variables.
+  const itemId = await idFrom(params);
   const [{ status, data: item }, { data: related }] = await Promise.all([
     getItem(itemId),
-    apiGet(`/items/${itemId}/related`),
+    apiGet(`/items/${encodeURIComponent(itemId)}/related`),
   ]);
 
   if (status === 401) {

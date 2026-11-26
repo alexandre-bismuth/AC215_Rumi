@@ -82,6 +82,18 @@ test("More like this and Less like this keep the last choice after a reload", as
   await expect(lead(page).getByRole("button", { name: "More like this" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a vote that can't be sent says so, and the buttons still work", async ({ page }) => {
+  await page.goto("/");
+  const more = lead(page).getByRole("button", { name: "More like this" });
+  const before = await more.getAttribute("aria-pressed");
+  // Server actions are POSTs to the page: cut them off, as a lost connection would.
+  await page.route("**/*", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await more.click();
+  await expect(lead(page).getByText("Not saved, try again")).toBeVisible();
+  await expect(more).toHaveAttribute("aria-pressed", before); // the saved vote, not the one tried
+  await expect(more).toHaveAttribute("aria-busy", "false");
+});
+
 test("Save works from the keyboard", async ({ page }, testInfo) => {
   onlyOnDesktop(testInfo);
   await page.goto("/");

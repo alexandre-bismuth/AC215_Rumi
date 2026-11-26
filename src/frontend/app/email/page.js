@@ -28,7 +28,14 @@ export default async function EmailPreviewPage() {
       <Link href="/account#email" className="mt-3 inline-block text-body text-ink underline">Change it in your account</Link>
       <div className="mt-8">
         {html ? (
-          <iframe title="Weekly email" srcDoc={html} className="h-[1100px] w-full max-w-[680px] rounded-md border border-line bg-[#f1f4f9]" />
+          // sandbox: the email's HTML runs no script and can't reach this page; its links still open
+          // in a new tab, outside the sandbox. Shorter than the screen on phones, where it scrolls.
+          <iframe
+            title="Weekly email"
+            srcDoc={html}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            className="h-[75dvh] w-full max-w-[680px] rounded-md border border-line bg-[#f1f4f9] sm:h-[1100px]"
+          />
         ) : (
           <Notice tone="error" title="The preview can’t be loaded: Rumi’s server isn’t answering." action={<a href="/email" className="text-ink underline">Try again</a>} />
         )}

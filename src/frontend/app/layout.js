@@ -7,7 +7,7 @@ import { Suspense } from "react";
 import AccountMenu from "@/components/AccountMenu";
 import NavLinks from "@/components/NavLinks";
 import SearchBox from "@/components/SearchBox";
-import { SESSION_COOKIE, isApiUp } from "@/lib/api";
+import { SESSION_COOKIE, isApiUp, tokenClaims } from "@/lib/api";
 import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
 
@@ -41,7 +41,7 @@ export const viewport = { colorScheme: "dark", themeColor: "#0F1216" };
 // in the footer is always current.
 export const dynamic = "force-dynamic";
 
-// The footer's API status. It waits for GET /health (up to 2 s), so it sits in a <Suspense>:
+// The footer's API status. It waits for GET /health (up to 10 s), so it sits in a <Suspense>:
 // the page is sent without waiting for it, and the status fills in when it is known. The class
 // names are what the system tests look for.
 async function ApiStatus() {
@@ -54,18 +54,11 @@ async function ApiStatus() {
   );
 }
 
-// When the session cookie's token expires (its "exp", in seconds), read without checking it: the
-// account menu only compares it with Firebase's current token. The token itself stays on the server.
-function expiryOf(token) {
-  try {
-    return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).exp;
-  } catch {
-    return null;
-  }
-}
-
 export default async function RootLayout({ children }) {
-  const session = (await cookies()).get(SESSION_COOKIE)?.value;
+  // The session cookie's email and expiry (its "exp", in seconds), read without checking the token:
+  // the account menu shows the email from the first paint, rather than "Sign in" until Firebase
+  // loads, and compares the expiry with Firebase's current token. The token stays on the server.
+  const claims = tokenClaims((await cookies()).get(SESSION_COOKIE)?.value);
 
   return (
     <html lang="en" className={`${serif.variable} ${sans.variable}`}>
@@ -80,7 +73,7 @@ export default async function RootLayout({ children }) {
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
               <SearchBox />
               {/* Firebase's web key: sign-in is off without it (src/frontend/README.md). */}
-              <AccountMenu apiKey={process.env.FIREBASE_API_KEY} sessionExpiry={session ? expiryOf(session) : null} />
+              <AccountMenu apiKey={process.env.FIREBASE_API_KEY} session={claims && { email: claims.email, expiry: claims.exp }} />
             </div>
           </div>
           {/* On phones the page links get their own row, under the bar. */}

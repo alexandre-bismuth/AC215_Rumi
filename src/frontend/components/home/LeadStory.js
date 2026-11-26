@@ -40,7 +40,7 @@ export default function LeadStory({ item }) {
         )}
         {item.why && (
           <p className="rounded-sm bg-raised px-3 py-2.5 text-body text-ink">
-            Why for you: {item.why}
+            Why for you: <MathText text={item.why} />
           </p>
         )}
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">

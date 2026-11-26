@@ -5,10 +5,21 @@
 // the answer must reach the browser as it is written. The sign-in is added on this server
 // (lib/api.js), as for actions, and the API's stream is passed on as it comes.
 import { apiGet, apiStream } from "@/lib/api";
+import { checkItemId } from "@/lib/ids";
+
+// The API path of this paper's chat, or null if the URL's id isn't a paper's (lib/ids.js).
+async function chatPath(params) {
+  const id = checkItemId((await params).id);
+  return id && `/chat/${encodeURIComponent(id)}`;
+}
+const unknown = () => Response.json({ detail: "No such paper" }, { status: 404 });
 
 export async function GET(request, { params }) {
-  const { id } = await params;
-  const { status, data } = await apiGet(`/chat/${decodeURIComponent(id)}`);
+  const path = await chatPath(params);
+  if (!path) {
+    return unknown();
+  }
+  const { status, data } = await apiGet(path);
   return Response.json(data ?? {}, { status: status || 502 }); // 0: the API can't be reached
 }
 
@@ -21,12 +32,15 @@ export async function POST(request, { params }) {
     return Response.json({ detail: "Not from this site" }, { status: 403 });
   }
 
-  const { id } = await params;
+  const path = await chatPath(params);
+  if (!path) {
+    return unknown();
+  }
   let answer;
   try {
     // request.signal: Stop in the browser closes this call too, which stops Gemini.
     const question = await request.json().catch(() => ({})); // the API refuses a bad one (422)
-    answer = await apiStream(`/chat/${decodeURIComponent(id)}`, question, {
+    answer = await apiStream(path, question, {
       signal: request.signal,
     });
   } catch (error) {

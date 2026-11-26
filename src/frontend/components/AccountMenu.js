@@ -19,8 +19,9 @@ let cookieExpiry = null;
 
 const MENU_ITEM = "block w-full rounded px-3 py-2 text-left text-body text-ink no-underline hover:bg-line";
 
-export default function AccountMenu({ apiKey, sessionExpiry }) {
-  const [email, setEmail] = useState(null);
+// `session`: the session cookie's { email, expiry }, or null (app/layout.js).
+export default function AccountMenu({ apiKey, session }) {
+  const [email, setEmail] = useState(session?.email ?? null);
   const pathname = usePathname();
   // The page the menu was opened on: it is open only there, so moving to another page closes it.
   const [openOn, setOpenOn] = useState(null);
@@ -34,22 +35,28 @@ export default function AccountMenu({ apiKey, sessionExpiry }) {
     if (!apiKey || pathname === "/signin") {
       return undefined;
     }
-    cookieExpiry ??= sessionExpiry; // what the server saw in the cookie (app/layout.js)
+    cookieExpiry ??= session?.expiry; // what the server saw in the cookie (app/layout.js)
     return onIdTokenChanged(firebaseAuth(apiKey), async (user) => {
       setEmail(user?.email ?? null);
-      if (user) {
-        const { token, expirationTime } = await user.getIdTokenResult();
-        const expiry = Date.parse(expirationTime) / 1000;
-        if (expiry !== cookieExpiry) {
-          cookieExpiry = expiry;
-          await refreshSession(token);
+      try {
+        if (user) {
+          const { token, expirationTime } = await user.getIdTokenResult();
+          const expiry = Date.parse(expirationTime) / 1000;
+          // Noted only once the cookie has it: if not, the next token change tries again.
+          if (expiry !== cookieExpiry && (await refreshSession(token))) {
+            cookieExpiry = expiry;
+          }
+        } else if (cookieExpiry) {
+          // Signed out, here or in another tab. Ending the session re-renders the page (Next.js
+          // does after a cookie changes), and a private page then sends to the sign-in page.
+          cookieExpiry = null;
+          await endSession();
         }
-      } else if (cookieExpiry) {
-        cookieExpiry = null; // signed out, here or in another tab
-        await endSession();
+      } catch (error) {
+        console.error("The session couldn't be updated:", error);
       }
     });
-  }, [apiKey, pathname, sessionExpiry]);
+  }, [apiKey, pathname, session?.expiry]);
 
   // The menu also closes on a click outside it, and on Escape (focus back on its button).
   useEffect(() => {
@@ -73,7 +80,9 @@ export default function AccountMenu({ apiKey, sessionExpiry }) {
 
   async function leave() {
     cookieExpiry = null; // so the listener above doesn't end the session a second time
-    await endSession(); // the server forgets the sign-in first, even if Firebase's sign-out fails
+    // The server forgets the sign-in first, even if Firebase's sign-out fails. If it can't be
+    // reached, the sign-in page ends the session once it can.
+    await endSession().catch((error) => console.error("The session couldn't be ended:", error));
     await signOut(firebaseAuth(apiKey)).catch(() => {});
     router.push("/signin");
   }

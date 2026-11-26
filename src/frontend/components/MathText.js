@@ -2,9 +2,10 @@
 // $...$, and the app showed it raw. Runs on the server, so KaTeX isn't sent to the browser.
 import katex from "katex";
 
-// $$...$$, \(...\) or $...$ (not \$, a literal dollar sign). The capture group makes split()
-// return the math at odd positions and the text around it at even ones.
-const MATH = /(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)/;
+// $$...$$, \(...\) or $...$ (not \$, a literal dollar sign). A $...$ has no space just inside
+// either dollar (Pandoc's rule), so prices aren't math: "$5 to $10" stays text. The capture
+// group makes split() return the math at odd positions and the text around it at even ones.
+const MATH = /(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?=\S)(?:\\.|[^$\\])+?(?<=\S)\$)/;
 
 export default function MathText({ text }) {
   if (!text) return null;

@@ -30,7 +30,7 @@ export default function PaperCard({ item, footnote = item.why }) {
         </p>
       )}
       <div className="mt-auto flex flex-col gap-1 pt-2">
-        {footnote && <p className="text-meta text-grey">{footnote}</p>}
+        {footnote && <p className="text-meta text-grey"><MathText text={footnote} /></p>}
         <div className="flex items-center justify-between gap-3">
           <MoreLess itemId={item.id} vote={item.vote} />
           <SaveButton itemId={item.id} saved={item.saved} compact />
