@@ -113,8 +113,9 @@ def safe_svg(drawing: Tag) -> str:
     publish it (ADR 0046), and a browser opening it directly would run its scripts.
 
     Only SVG_TAGS and LABEL_TAGS stay (others are unwrapped: a link keeps its text; scripts and
-    styles go entirely), with no event handlers (on*) and no link out of the file (an href
-    other than "#..."). Names get SVG's case back, so a browser reads viewBox and the labels.
+    styles go entirely), with no event handlers (on*) and nothing pointing out of the file (an
+    href, or a url() in a style, other than "#..."). Names get SVG's case back, so a browser
+    reads viewBox and the labels.
     """
     for tag in drawing.find_all(["script", "style"]):
         tag.decompose()
@@ -128,6 +129,7 @@ def safe_svg(drawing: Tag) -> str:
             for name, value in tag.attrs.items()
             if not name.startswith("on")
             and (name not in ("href", "xlink:href", "src") or str(value).startswith("#"))
+            and not re.search(r"url\(\s*['\"]?\s*(?!#)", str(value))
         }
     for label in drawing.find_all("foreignObject"):
         for html in label.find_all(True, recursive=False):  # HTML, not SVG, inside a label

@@ -55,6 +55,7 @@ def test_inline_svg_keeps_drawing_and_labels_but_nothing_that_runs_or_loads():
     <figure class="ltx_figure"><svg viewBox="0 0 10 10" onload="alert(1)">
       <script>alert(2)</script><style>svg{background:url(https://evil.test/x)}</style>
       <defs><clipPath id="c"><path d="M0 0"/></clipPath></defs>
+      <path d="M1 1" style="fill:url(https://evil.test/x.png)"/><path d="M2 2" fill="url(#c)"/>
       <use href="#c"/><use href="https://evil.test/sprite.svg#x"/>
       <image href="https://evil.test/track.png"/>
       <set attributeName="href" to="javascript:alert(3)"/>
@@ -68,7 +69,7 @@ def test_inline_svg_keeps_drawing_and_labels_but_nothing_that_runs_or_loads():
     for gone in ("alert", "evil.test", "<script", "<style", "<image", "<set", "<a ", "<iframe"):
         assert gone not in svg
     assert "linked label" in svg and "a label" in svg  # the text stays
-    assert '<use href="#c"' in svg  # links inside the file stay
+    assert '<use href="#c"' in svg and 'fill="url(#c)"' in svg  # links inside the file stay
     # SVG's case is back (an .svg file is XML: viewbox and foreignobject would mean nothing).
     assert 'viewBox="0 0 10 10"' in svg and "<clipPath" in svg and "<foreignObject" in svg
     assert '<span xmlns="http://www.w3.org/1999/xhtml">' in svg  # a label is HTML

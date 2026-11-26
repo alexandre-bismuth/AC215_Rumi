@@ -12,7 +12,7 @@ from pathlib import Path
 from arxiv_html import FIGURE_LABEL, to_html
 from bs4 import Tag
 from docling.datamodel.accelerator_options import AcceleratorOptions
-from docling.datamodel.base_models import DocumentStream, InputFormat
+from docling.datamodel.base_models import ConversionStatus, DocumentStream, InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling_core.types.doc import DoclingDocument, SectionHeaderItem
@@ -21,9 +21,9 @@ from PIL.Image import Image
 # A numbered heading: "3.1.2. Text Modification" or "4 Results".
 HEADING_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s")
 # Limits for one PDF, so a huge or broken file can't hold up the day (arXiv PDFs took 6-30 s
-# each, ADR 0019). Docling checks the time between pages and keeps what it converted so far.
+# each, ADR 0019). Docling checks the time between pages; a paper it stops is skipped.
 PDF_TIMEOUT_S = 300
-PDF_MAX_PAGES = 100  # pages after it (the end of a long appendix) are left out
+PDF_MAX_PAGES = 200  # pages after it are left out; 2026-10-09's longest PDF has 128
 
 
 def make_converter() -> DocumentConverter:
@@ -50,7 +50,10 @@ def convert_html(converter: DocumentConverter, article: Tag, name: str) -> Docli
 
 
 def convert_pdf(converter: DocumentConverter, path: Path) -> DoclingDocument:
-    doc = converter.convert(path, page_range=(1, PDF_MAX_PAGES)).document
+    result = converter.convert(path, page_range=(1, PDF_MAX_PAGES))
+    if result.status != ConversionStatus.SUCCESS:  # e.g. stopped by the timeout: part of a paper
+        raise ValueError(f"Docling: {result.status.value}")
+    doc = result.document
     rebuild_heading_levels(doc)
     return doc
 

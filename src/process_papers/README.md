@@ -64,7 +64,7 @@ On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 5 min 22 s
 - **Junk chunks are dropped:** those with fewer than 20 letters or digits (a citation split from its sentence, "Di et al. (2019) ."; 24 on 2026-10-09), and exact repeats of another chunk of the same paper (the pieces of a long table repeat its header; 31). With the base64 listings, these fixes took the day from 10,197 to 9,749 chunks.
 - **References are dropped**, appendices kept. In-page citation links (`[Xie et al.](#bib.bib22)`) keep only their text.
 - **A paper that fails is skipped and logged** with its traceback (Docling can't convert it, the page isn't arXiv's, a bug on an unusual paper), so one bad file doesn't lose the day. If more than half the papers fail, it is a bug: the run stops before writing anything.
-- **A PDF gets 5 minutes and 100 pages at most** (it took 7 to 69 s): Docling then keeps what it converted so far. Its clock is checked between pages, so it can't stop a page that hangs.
+- **A PDF gets 5 minutes and 200 pages at most** (it took 7 to 69 s; the day's longest has 128 pages). A PDF that runs out of time is skipped. Docling checks its clock between pages, so it can't stop a page that hangs.
 
 ## Known limits
 
