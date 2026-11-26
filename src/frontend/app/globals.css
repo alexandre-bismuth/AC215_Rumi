@@ -47,7 +47,6 @@ html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; ta
 :where(main > section) h1 { font-weight: revert; }
 :where(main > section) p { margin: revert; }
 :where(main > section) a { text-decoration: revert; }
-.feedback button { font: revert; color: revert; }
 
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
    sans-serif text. */
@@ -129,11 +128,6 @@ h2.muted { color: var(--muted); }
 .tag { background: var(--tint); color: var(--navy); font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 4px; }
 .why { background: var(--tint); padding: 0.5rem 0.8rem; border-radius: 4px; font-size: 0.9rem; }
 
-/* 👍/👎 buttons (item detail page). */
-.feedback { margin-left: auto; display: flex; align-items: center; gap: 0.3rem; }
-.feedback button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 0.15rem 0.45rem; cursor: pointer; }
-.feedback button[aria-pressed="true"] { background: var(--tint); border-color: var(--navy); }
-.error { color: #b91c1c; }
 
 
 /* Loading screens: grey bars in the shape of what is coming, pulsing gently. */
@@ -157,7 +151,6 @@ h2.muted { color: var(--muted); }
 .pending-hint.is-pending { animation: blink 1s ease-in-out infinite; }
 @keyframes blink { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
 
-.feedback button:disabled { opacity: 0.6; cursor: wait; }
 
 /* For people who ask their system for less motion: no pulsing, the dot shown still. */
 @media (prefers-reduced-motion: reduce) {
