@@ -262,7 +262,8 @@ def test_stop_keeps_what_was_written(db, gemini):
     tokens = db.execute("SELECT input_tokens FROM chat_calls WHERE call_id = %s", (call,))
     assert tokens.fetchone() == {"input_tokens": 900}
     db.execute("UPDATE chat_calls SET input_tokens = NULL")
-    chat.save_answer(conversation, call, "", "stopped", {**COUNTS, "input": 0}, 1.0)
+    unknown = {**COUNTS, "input": None, "cached": None, "output": None, "thinking": None}
+    chat.save_answer(conversation, call, "", "stopped", unknown, 1.0)  # as llm.py gives them
     tokens = db.execute("SELECT input_tokens, seconds FROM chat_calls WHERE call_id = %s", (call,))
     assert tokens.fetchone() == {"input_tokens": None, "seconds": 1.5}
 
