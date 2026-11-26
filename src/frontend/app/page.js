@@ -7,7 +7,7 @@ import Home from "@/components/home/Home";
 import Landing from "@/components/landing/Landing";
 import { apiGet } from "@/lib/api";
 
-export default async function RootPage() {
+export default async function RootPage({ searchParams }) {
   const me = await apiGet("/me");
   if (me.status === 401) {
     return <Landing />;
@@ -16,5 +16,5 @@ export default async function RootPage() {
   if (profile.status === 404) {
     redirect("/welcome");
   }
-  return <Home />; // it also handles an API that is down
+  return <Home searchParams={searchParams} />; // it also handles an API that is down
 }

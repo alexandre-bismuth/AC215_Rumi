@@ -39,8 +39,10 @@ def test_first_sentence_is_the_summary_until_gemini_writes_one():
 
 def test_why_prefers_a_followed_topic_then_the_closest_passage():
     assert home.why(paper(), [RETRIEVAL, EVALUATION]) == "You follow Retrieval and embeddings."
-    reason = paper(reason_short="Closest passage: 3 Method")
-    assert home.why(reason, []) == "Close to your research description, in “3 Method”."
+    reason = paper(reason_short="Closest passage: 3 Method > 3.2 Loss")
+    assert home.why(reason, []) == "Close to your research description, in “3.2 Loss”."
+    title_block = paper(reason_short="Closest passage: the title block")
+    assert home.why(title_block, []) == "Close to your research description."
     assert (
         home.why(paper(reason_short="Placeholder: x"), []) == "Close to your research description."
     )

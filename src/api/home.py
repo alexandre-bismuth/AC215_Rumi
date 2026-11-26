@@ -367,9 +367,11 @@ def why(item: Item, topics: list[Topic]) -> str:
     """Why a pick is on the front page: a topic the user follows, else their description."""
     if topics:
         return f"You follow {topics[0].name}."
-    # Live mode's reason names the section of the closest passage (search_client.py, ADR 0035).
-    where = (item.reason_short or "").removeprefix("Closest passage: ")
-    if item.reason_short and where != item.reason_short:
+    # Live mode's reason names the closest passage's place, "Closest passage: 4 Experiments >
+    # 4.2 Baselines" (search_client.py, ADR 0035): its last heading is enough.
+    reason = item.reason_short or ""
+    where = reason.removeprefix("Closest passage: ").split(" > ")[-1]
+    if reason.startswith("Closest passage: ") and where != "the title block":
         return f"Close to your research description, in “{where}”."
     return "Close to your research description."
 
