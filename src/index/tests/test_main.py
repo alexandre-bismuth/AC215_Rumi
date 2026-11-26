@@ -125,6 +125,14 @@ def test_the_model_comes_from_the_environment(monkeypatch):
         configured = importlib.reload(main)
         assert (configured.MODEL, configured.MODEL_REVISION) == (
             "/app/embed/model", "20261107-120000-abc1234")  # fmt: skip
+        # An empty line in .env (EMBED_MODEL=) means the base model, as when unset.
+        monkeypatch.setenv("EMBED_MODEL", "")
+        monkeypatch.setenv("EMBED_MODEL_REVISION", "")
+        configured = importlib.reload(main)
+        assert (configured.MODEL, configured.MODEL_REVISION) == (
+            main.BASE_MODEL,
+            main.BASE_REVISION,
+        )
     finally:
         monkeypatch.delenv("EMBED_MODEL")
         monkeypatch.delenv("EMBED_MODEL_REVISION")

@@ -57,7 +57,7 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
 - **Vectors are normalized**, so cosine distance is the search metric (`vector_cosine_ops`).
 - **Documents are embedded without an instruction**; Qwen3 adds its instruction to queries only.
 - **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.
-  - Vector index: HNSW. No keyword index since `/search` went vector only (the GIN index cost every insert for nothing); Postgres still generates the `tsvector` from `text`, ready if keyword search comes back.
+  - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words. `/search` is vector only; the home page matches labs with it (`src/api/home.py`).
   - An index on `items(day)`, since every search filters on one day. `details` is never NULL (`{}` when a paper has none).
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.

@@ -30,8 +30,10 @@ log = logging.getLogger("index")
 
 # The embedding model, the one embed serves (its EMBED_MODEL and EMBED_MODEL_REVISION; by default
 # the base model at a pinned revision), so every vector in the database comes from one model.
-MODEL = os.environ.get("EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B")
-MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION", "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
+BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
+BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+MODEL = os.environ.get("EMBED_MODEL") or BASE_MODEL  # unset or empty: the base model
+MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION") or BASE_REVISION
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
@@ -75,15 +77,14 @@ CREATE TABLE IF NOT EXISTS chunks (
     text_for_embedding text NOT NULL,
     embedding          vector({DIMENSIONS}) NOT NULL,
     -- Keyword search: the stemmed words of the chunk's own text, without the title > section
-    -- prefix, which only the vector side sees. Kept up to date by Postgres; unused for now.
+    -- prefix, which only the vector side sees. Kept up to date by Postgres.
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
     run_id             text NOT NULL
 );
 
--- HNSW: approximate nearest neighbours by cosine distance. No keyword index: /search is vector
--- only, so the GIN index on tsv cost every insert for nothing.
+-- HNSW: approximate nearest neighbours by cosine distance. GIN: which chunks contain a word.
 CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
-DROP INDEX IF EXISTS chunks_tsv;
+CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
 """
 
