@@ -123,7 +123,7 @@ def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):
     PoolTimeout("couldn't get a connection after 5.00 sec"),  # every pooled connection busy
     genai_errors.ServerError(503, {"error": {"message": "overloaded", "status": "UNAVAILABLE"}}),
 ])  # fmt: skip
-def test_a_service_down_is_a_503_with_a_plain_message(monkeypatch, error):
+def test_a_service_down_is_a_503_with_a_plain_message(monkeypatch, caplog, error):
     def down(user_id):
         raise error
 
@@ -131,3 +131,4 @@ def test_a_service_down_is_a_503_with_a_plain_message(monkeypatch, error):
     response = client.get("/digest")
     assert response.status_code == 503
     assert response.json()["detail"] == "Service unavailable: try again in a minute"
+    assert type(error).__name__ in caplog.text and "overloaded" not in caplog.text

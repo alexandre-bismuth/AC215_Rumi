@@ -5,6 +5,7 @@ Skipped unless TEST_DATABASE_URL is set (test_search_sql.py's docstring shows ho
 
 import os
 
+import main
 import psycopg
 import pytest
 import search
@@ -65,3 +66,18 @@ def test_options_in_the_database_url_are_kept(password, monkeypatch):
 def test_health_says_ok_when_the_database_answers(password):
     response = TestClient(app).get("/health")
     assert response.status_code == 200 and response.json()["status"] == "ok"
+
+
+def test_the_startup_makes_the_tables_through_the_pool(password, monkeypatch):
+    # The lock holds one connection while each module takes another.
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as admin:
+        admin.execute("DROP SCHEMA IF EXISTS pool_test CASCADE; CREATE SCHEMA pool_test")
+    url = f"{TEST_DATABASE_URL}?options=-c%20search_path%3Dpool_test%2Cpublic"
+    monkeypatch.setattr(search, "DATABASE_URL", url)
+    monkeypatch.setattr(main, "tables_ready", False)
+    try:
+        with TestClient(app):
+            assert main.tables_ready
+    finally:
+        with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as admin:
+            admin.execute("DROP SCHEMA pool_test CASCADE")

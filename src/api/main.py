@@ -85,7 +85,9 @@ def unavailable(request: Request, error: Exception) -> JSONResponse:
     missing; the others are only logged, as their text can name hosts, accounts or SQL."""
     if isinstance(error, search.Unavailable):
         return JSONResponse(status_code=503, content={"detail": f"Service unavailable: {error}"})
-    log.warning("503 on %s: %s: %s", request.url.path, type(error).__name__, error)
+    # Gemini's error text could quote the request: only its code is logged.
+    text = f"{error.code} {error.status}" if isinstance(error, genai_errors.APIError) else error
+    log.warning("503 on %s: %s: %s", request.url.path, type(error).__name__, text)
     detail = "Service unavailable: try again in a minute"
     return JSONResponse(status_code=503, content={"detail": detail})
 
