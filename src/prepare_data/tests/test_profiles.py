@@ -98,3 +98,29 @@ def test_the_budget_stops_the_run(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="budget"):
         write_profiles(PROFILE_PAPERS, PAPERS, cache, FakeGemini())
     assert len(cache.read_text().splitlines()) == 1  # stopped before the second profile
+
+
+def test_other_papers_for_a_user_write_the_profile_again(tmp_path):
+    # e.g. a new cutoff or profile size: the cached text describes papers the user no longer has.
+    cache = tmp_path / "profiles.jsonl"
+    write_profiles(PROFILE_PAPERS, PAPERS, cache, FakeGemini())
+    moved = PROFILE_PAPERS.replace({"arxiv_id": {"p1": "p3"}})  # u1's papers change, u2's don't
+    gemini = FakeGemini("I study ranking.")
+    texts, stats = write_profiles(moved, PAPERS, cache, gemini)
+    assert len(gemini.prompts) == 1 and texts["u1"] == "I study ranking."
+    assert stats["from_cache"] == 1
+
+
+def test_profiles_cached_before_their_papers_were_listed(tmp_path, monkeypatch):
+    cache = tmp_path / "profiles.jsonl"
+    write_profiles(PROFILE_PAPERS, PAPERS, cache, FakeGemini())
+    records = [json.loads(line) for line in cache.read_text().splitlines()]
+    for record in records:
+        del record["papers"]  # as written before 11/26
+    cache.write_text("".join(json.dumps(r) + "\n" for r in records))
+    # Written with ADR 0024's split, the one splits.py still has: still used.
+    assert write_profiles(PROFILE_PAPERS, PAPERS, cache, None)[1]["from_cache"] == 2
+    # With another profile size they may describe other papers: written again.
+    monkeypatch.setattr(profiles, "PROFILE_SIZE", 10)
+    with pytest.raises(SystemExit, match="2 profiles aren't in the cache"):
+        write_profiles(PROFILE_PAPERS, PAPERS, cache, None)

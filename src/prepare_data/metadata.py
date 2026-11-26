@@ -26,15 +26,18 @@ API_URL = "https://export.arxiv.org/api/query"
 BATCH = 100  # ids per request
 API_INTERVAL_S = 5.0  # arXiv asks for 3 s at least; 5 s to trigger its rate limit less often
 RETRY_BACKOFF_S = 60.0  # without a Retry-After: 1, 2, 4, 8, then 16 min (31 min in all)
+MAX_RETRY_AFTER_S = 960.0  # arXiv's Retry-After, up to our own longest wait (16 min)
 MAX_ATTEMPTS = 6
 ATOM = {"atom": "http://www.w3.org/2005/Atom"}
 
 
 def retry_wait(error: httpx.HTTPError, attempt: int) -> float:
-    """arXiv's Retry-After if it sent one, else 1 min, doubling after each failure."""
+    """arXiv's Retry-After if it sent one (16 min at most), else 1 min, doubling each time."""
     response = getattr(error, "response", None)  # timeouts have no response
     retry_after = response.headers.get("Retry-After", "") if response is not None else ""
-    return float(retry_after) if retry_after.isdigit() else RETRY_BACKOFF_S * 2 ** (attempt - 1)
+    if retry_after.isdigit():
+        return min(float(retry_after), MAX_RETRY_AFTER_S)
+    return RETRY_BACKOFF_S * 2 ** (attempt - 1)
 
 
 class ArxivApi:
@@ -50,7 +53,8 @@ class ArxivApi:
         self._last_request_done = 0.0  # time.monotonic() when the previous request ended
 
     def fetch(self, ids: list[str]) -> bytes:
-        """The API's Atom feed for these ids, with up to 3 attempts."""
+        """The API's Atom feed for these ids. Timeouts, 429 and 5xx are retried; a 4xx is
+        returned at once (asking again won't change it), and parse_feed raises arXiv's error."""
         params = {"id_list": ",".join(ids), "max_results": len(ids)}
         for attempt in range(1, MAX_ATTEMPTS + 1):
             wait = API_INTERVAL_S - (time.monotonic() - self._last_request_done)
@@ -58,8 +62,9 @@ class ArxivApi:
                 time.sleep(wait)
             try:
                 response = self._http.get(API_URL, params=params)
+                if response.status_code != 429 and response.status_code < 500:
+                    return response.content
                 response.raise_for_status()
-                return response.content
             except httpx.HTTPError as err:
                 error = err
             finally:
@@ -75,9 +80,11 @@ class ArxivApi:
 
 def parse_feed(xml_bytes: bytes) -> dict[str, dict]:
     """{arxiv_id: {"title", "abstract"}}, ids without their version. arXiv leaves out the ids
-    it doesn't know (no entry, no error)."""
+    it doesn't know (no entry, no error); a bad request is one entry with an .../api/errors id."""
     papers = {}
     for entry in ET.fromstring(xml_bytes).findall("atom:entry", ATOM):
+        if "/api/errors" in entry.findtext("atom:id", "", ATOM):
+            raise ValueError(f"arXiv API error: {entry.findtext('atom:summary', '', ATOM).strip()}")
         # <id> is http://arxiv.org/abs/2410.01234v2, or .../abs/hep-th/9901001v3 for old ids.
         arxiv_id = entry.findtext("atom:id", "", ATOM).split("/abs/", 1)[1].rsplit("v", 1)[0]
         papers[arxiv_id] = {

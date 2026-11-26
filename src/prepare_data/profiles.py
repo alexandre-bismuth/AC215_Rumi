@@ -3,9 +3,10 @@ it. It imitates what an app user types at onboarding, where the app asks
 for "Research focus & methodology" (src/frontend/app/page.js), so that training, evaluation and
 the app all see the same kind of text.
 
-Cached in profiles.jsonl by (user, model, prompt version): a rerun pays only for the users it
-hasn't written yet, and the snapshot can be rebuilt with the same text, since Gemini's output
-can change from one call to the next. Change PROMPT_VERSION whenever the prompt changes.
+Cached in profiles.jsonl by (user, model, prompt version, papers): a rerun pays only for the
+users it hasn't written yet, and the snapshot can be rebuilt with the same text, since Gemini's
+output can change from one call to the next. Change PROMPT_VERSION whenever the prompt changes;
+a change to the split that picks other papers for a user writes that profile again.
 """
 
 import json
@@ -16,6 +17,7 @@ import pandas as pd
 from google import genai
 from google.genai import types
 from google.oauth2 import service_account
+from splits import CUTOFF, EVAL_MIN_UP, PROFILE_SIZE
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +27,9 @@ PROMPT_VERSION = "v1"
 TEMPERATURE = 0  # the steadiest output; the cache, not this, makes a snapshot rebuildable
 PRICE_PER_M = {"input": 0.30, "output": 2.50}  # USD per 1M tokens
 BUDGET_USD = 25.0  # all profiles together, the team's cap: stop and ask before going over
+# Profiles cached before 11/26 don't list their papers. All were written with ADR 0024's split
+# (cutoff, 👍 needed by an evaluation user, papers per profile), so they count only with it.
+LEGACY_SPLIT = ("2024-09-01", 10, 15)
 
 PROMPT = """A researcher liked the papers below, oldest first. Write what they would type when \
 a paper recommender asks for their "Research focus & methodology", like this example:
@@ -85,13 +90,17 @@ def write_profiles(
     client: gemini_client(), or None (no key, as on Vertex): the cache must hold every profile.
     """
     records = read_cache(cache)
+    spent = sum(cost_usd(r["input_tokens"], r["output_tokens"]) for r in records)
+    by_user = profile_papers.groupby("user_id", sort=True)["arxiv_id"].apply(list)
+    legacy = (CUTOFF.date().isoformat(), EVAL_MIN_UP, PROFILE_SIZE) == LEGACY_SPLIT
+    # A cached profile counts if this model and prompt wrote it from the papers this run picked.
     done = {
         r["user_id"]: r
         for r in records
-        if (r["model"], r["prompt_version"]) == (MODEL, PROMPT_VERSION)
+        if r["user_id"] in by_user.index
+        and (r["model"], r["prompt_version"]) == (MODEL, PROMPT_VERSION)
+        and r.get("papers", by_user[r["user_id"]] if legacy else None) == by_user[r["user_id"]]
     }
-    spent = sum(cost_usd(r["input_tokens"], r["output_tokens"]) for r in records)
-    by_user = profile_papers.groupby("user_id", sort=True)["arxiv_id"].apply(list)
     todo = [u for u in by_user.index if u not in done]
     log.info(
         "%d profiles: %d cached, %d to write ($%.2f spent so far)",
@@ -135,6 +144,7 @@ def write_profiles(
                     "user_id": user_id,
                     "model": MODEL,
                     "prompt_version": PROMPT_VERSION,
+                    "papers": by_user[user_id],
                     "profile_text": text,
                     "input_tokens": usage.prompt_token_count or 0,
                     # Thinking tokens, if any, are billed as output.
