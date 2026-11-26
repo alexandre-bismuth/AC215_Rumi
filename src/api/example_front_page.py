@@ -71,6 +71,7 @@ def main() -> None:
     picked = pick(matches)
     with search.connect() as conn:
         rows = {r["item_id"]: r for r in conn.execute(PAPERS, ([p for p, _ in picked],))}
+        papers = conn.execute("SELECT count(*) FROM items WHERE day = %s", (DAY,)).fetchone()
     items = []
     for paper, topic in picked:
         row, details = rows[paper], rows[paper]["details"]
@@ -85,8 +86,8 @@ def main() -> None:
             "url": row["url"],
         })  # fmt: skip
     topics = [{"name": t, "count": sum(i["topic"] == t for i in items)} for t in TOPICS]
-    print(json.dumps({"day": DAY.isoformat(), "topics": topics, "items": items}, indent=2,
-                     ensure_ascii=False))  # fmt: skip
+    page = {"day": DAY.isoformat(), "papers": papers["count"], "topics": topics, "items": items}
+    print(json.dumps(page, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

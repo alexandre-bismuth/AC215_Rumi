@@ -1,10 +1,16 @@
-// URL: /signin  — Sign-in (wireframe screen 0), with Google or GitHub through Firebase.
-// Pages send visitors here when the API answers 401, with ?next= the page to come back to.
+// URL: /signin — sign in with Google or GitHub, through Firebase. Pages send visitors here when the
+// API answers 401, with ?next= the page to come back to.
 // Without a Firebase key (FIREBASE_API_KEY), sign-in is off: on a laptop, everyone is the
 // development user. That option shows only when the API allows it (GET /health: sign_in).
 import Link from "next/link";
-import SignInButtons from "@/components/SignInButtons";
+import SignInButtons from "@/components/signin/SignInButtons";
+import { Notice } from "@/components/ui";
 import { apiGet } from "@/lib/api";
+
+export const metadata = {
+  title: "Sign in",
+  description: "Sign in to Rumi with Google or GitHub to get today's arXiv papers, picked for your research.",
+};
 
 export default async function SignInPage({ searchParams }) {
   const { next } = await searchParams;
@@ -12,20 +18,28 @@ export default async function SignInPage({ searchParams }) {
   const { data: health } = await apiGet("/health");
 
   return (
-    <section className="narrow">
-      <h1>Sign in to Rumi</h1>
-      <p className="lead">Daily research papers picked for your work.</p>
+    <div className="mx-auto flex w-full max-w-[400px] flex-col gap-8 px-4 py-16 sm:py-24">
+      <div className="flex flex-col gap-2">
+        <h1 className="font-serif text-headline font-normal leading-tight">Sign in to Rumi</h1>
+        <p className="text-body text-grey">Today’s arXiv papers, picked for your research.</p>
+      </div>
 
       {apiKey ? (
         <SignInButtons apiKey={apiKey} next={next} />
       ) : (
-        <p className="placeholder">Sign-in isn&apos;t set up on this copy of Rumi: it has no Firebase key.</p>
+        <Notice title="Sign-in isn’t set up on this copy of Rumi.">It has no Firebase key.</Notice>
       )}
       {health?.sign_in === "optional" && (
-        <p className="note">
-          On this copy you can also <Link href="/">continue as the development user</Link>.
+        <p className="text-body text-grey">
+          On this copy you can also <Link href="/" className="text-ink underline">continue as the development user</Link>.
         </p>
       )}
-    </section>
+
+      <p className="border-t border-line pt-6 text-meta text-grey">
+        From your Google or GitHub account, Rumi keeps only your email address.{" "}
+        <Link href="/privacy" className="text-ink underline">Privacy</Link>{" "}
+        <Link href="/terms" className="text-ink underline">Terms</Link>
+      </p>
+    </div>
   );
 }
