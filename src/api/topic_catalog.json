@@ -131,7 +131,7 @@
 {"id": "stability-ai", "name": "Stability AI", "kind": "lab"},
 {"id": "samsung-research", "name": "Samsung Research", "kind": "lab", "aliases": ["Samsung", "SAIT"]},
 {"id": "shanghai-ai-lab", "name": "Shanghai AI Laboratory", "kind": "lab", "aliases": ["Shanghai AI Lab", "InternLM"]},
-{"id": "mit-csail", "name": "MIT CSAIL", "kind": "lab", "aliases": ["MIT"]},
+{"id": "mit-csail", "name": "MIT CSAIL", "kind": "lab", "aliases": ["MIT Computer Science and Artificial Intelligence Laboratory"]},
 {"id": "berkeley-ai", "name": "Berkeley AI Research", "kind": "lab", "aliases": ["BAIR", "UC Berkeley"]},
 {"id": "cmu", "name": "Carnegie Mellon University", "kind": "lab", "aliases": ["CMU"]},
 {"id": "harvard", "name": "Harvard", "kind": "lab", "aliases": ["Harvard University", "Kempner Institute"]},

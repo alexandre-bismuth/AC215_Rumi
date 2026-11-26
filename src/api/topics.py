@@ -183,8 +183,10 @@ class Picks(BaseModel):
     selected: list[str]  # ids selected when the page opens: the followed, else the top suggestions
 
 
-def picks(conn, user_id: str, suggested: list[str]) -> Picks:
-    """Step 2's sections for this user, from the topics suggested for them (best first)."""
+def picks(conn, user_id: str, suggested: list[str], select_labs: bool = True) -> Picks:
+    """Step 2's sections for this user, from the topics suggested for them (best first).
+    select_labs: whether suggested labs are selected when the page opens, as the top suggestions
+    are."""
     rows = conn.execute("SELECT topic_id, name, kind, related, hot_rank FROM topics").fetchall()
     catalog = {row["topic_id"]: row for row in rows}
     counts = conn.execute(
@@ -233,7 +235,7 @@ def picks(conn, user_id: str, suggested: list[str]) -> Picks:
     labs = list(dict.fromkeys(work_labs + by_popularity(hot_labs)))[:SECTION_SIZE]
     shown |= set(labs)
 
-    selected = mine or from_work[:3] + work_labs[:2]
+    selected = mine or from_work[:3] + (work_labs[:2] if select_labs else [])
     return Picks(
         from_work=[topic(i) for i in from_work],
         hottest=[topic(i) for i in hottest],

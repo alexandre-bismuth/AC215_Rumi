@@ -245,8 +245,9 @@ def test_picks_show_suggestions_first_and_no_topic_twice(client, github):
     shown = [t["id"] for name in sections for t in picks[name]]
     assert len(shown) == len(set(shown))
     assert picks["nearby"]  # related to the suggestions
-    # Nothing followed yet: the top three suggestions and the suggested lab are selected.
-    assert picks["selected"] == [t["id"] for t in picks["from_work"][:3]] + ["nvidia"]
+    # Nothing followed yet: the top three suggestions are selected; a lab only when Gemini
+    # suggested it, not a keyword (this one).
+    assert picks["selected"] == [t["id"] for t in picks["from_work"][:3]]
     assert "count" not in str(picks) and "followers" not in str(picks)
 
 
@@ -271,6 +272,19 @@ def test_followed_topics_are_selected_and_shown_somewhere(client):
     picks = client.get("/topics/picks").json()
     assert picks["selected"] == ["cs.CL", "physics.optics"]
     assert {"cs.CL", "physics.optics"} <= {t["id"] for t in picks["others"]}
+
+
+def test_suggested_labs_are_selected_when_gemini_suggested_them(client, monkeypatch):
+    monkeypatch.setenv("SUGGEST_MODEL", "gemini-test")
+    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(sources, "ask_gemini", lambda shared: ("", ["cs.IR", "anthropic"]))
+    client.put("/sources/description", json={"text": "Retrieval at Anthropic."})
+    assert client.get("/topics/picks").json()["selected"] == ["cs.IR", "anthropic"]
+
+
+def test_search_needs_a_sign_in_where_it_is_required(client, monkeypatch):
+    monkeypatch.setenv("SIGN_IN", "required")
+    assert client.get("/topics/search", params={"q": "rag"}).status_code == 401
 
 
 def test_unknown_topics_are_refused(client):

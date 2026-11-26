@@ -120,7 +120,9 @@ def list_topics(user: CurrentUser) -> list[TopicChoice]:
 
 
 @router.get("/topics/search")
-def search_topics(q: Annotated[str, Query(min_length=1, max_length=100)]) -> list[topics.Topic]:
+def search_topics(
+    q: Annotated[str, Query(min_length=1, max_length=100)], user: CurrentUser
+) -> list[topics.Topic]:
     """Topics matching what the user types: "quantum" finds "Quantum mechanics"."""
     with search.connect() as conn:
         return topics.search(conn, q.strip())
@@ -138,7 +140,9 @@ def topic_picks(user: CurrentUser) -> StepTwo:
     with search.connect() as conn:
         shared = sources.texts(conn, user.id)
         stored = sources.refresh(conn, user.id)
-        picks = topics.picks(conn, user.id, stored["suggested"])
+        # Labs are selected for the user only when Gemini suggested them: a keyword can be a
+        # name in passing ("MIT License", "Apple Silicon").
+        picks = topics.picks(conn, user.id, stored["suggested"], select_labs=bool(stored["model"]))
         based_on = [s["title"] for s in shared if s["kind"] != "description"]
         if sources.description(conn, user.id):
             based_on.append("your description")

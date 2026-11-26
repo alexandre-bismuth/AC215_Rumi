@@ -27,6 +27,10 @@ def test_acronyms_match_only_in_capitals_and_whole_words():
     assert "retrieval-augmented-generation" in sources.keyword_topics("We use RAG.")
 
 
+def test_a_licence_line_suggests_no_lab():
+    assert sources.keyword_topics("Released under the MIT License.") == []
+
+
 def test_labs_are_capped():
     found = sources.keyword_topics("OpenAI, Anthropic, NVIDIA, Google DeepMind", labs=2)
     assert found == ["google-deepmind", "openai"]  # "DeepMind" is also an alias: two mentions
