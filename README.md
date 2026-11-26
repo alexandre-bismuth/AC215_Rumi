@@ -19,6 +19,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **One command:** on a fresh clone, `make app` creates its settings and loads a real day of papers (the 112 of 2026-10-09). Without the key to our GPU, it embeds queries on the laptop's CPU and says so in a large banner.
 - **Accounts:** profiles and 👍/👎 are kept in Postgres (Cloud SQL once deployed), so a restart or a second copy of the API no longer loses them.
 - **Tests and CI:** each service's tests are split into unit and integration, and system tests call the running app. CI lints and builds the frontend, fails any service under 50% coverage, and runs the system tests against the app built with Docker Compose.
+- **App:** every page has a loading screen or indicator, says what to do when the API is down, and guides you when it has nothing to show. 👍/👎 stay pressed after a reload, and the weekly email writes math as plain text ("α-divergence").
 
 ## Milestone 3
 

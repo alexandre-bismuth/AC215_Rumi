@@ -42,6 +42,7 @@ class Item(BaseModel):
     # Only "relevant" items have them.
     reason_short: str | None = None
     reason_long: str | None = None
+    vote: Literal["up", "down"] | None = None  # the user's 👍/👎 on it, if they gave one
 
 
 class User(BaseModel):

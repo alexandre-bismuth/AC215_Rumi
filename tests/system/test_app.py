@@ -4,6 +4,8 @@ Run: `make app`, then in a second terminal `make test-system`.
 They save a profile for the development user, replacing the one typed in the app.
 """
 
+import re
+
 import httpx
 import pytest
 
@@ -75,11 +77,14 @@ def test_email_preview_page_shows_both_sections():
     assert "Must see this week" in page.text and "Relevant to you" in page.text
 
 
-def test_feedback_is_saved():
+def test_feedback_is_saved_and_shown_again_on_the_paper_page():
     vote = {"item_id": "arxiv:2501.12948", "vote": "up"}  # a "Must see" paper, in both modes
     response = httpx.post(f"{API}/feedback", json=vote)
     assert response.status_code == 200
     assert response.json() == {"saved": True}
+    page = httpx.get(f"{FRONTEND}/items/arxiv:2501.12948", timeout=TIMEOUT)
+    # The 👍 button comes pressed, as after a reload.
+    assert re.search(r'<button[^>]*aria-label="Good suggestion"[^>]*aria-pressed="true"', page.text)
 
 
 def test_blank_profile_is_refused():

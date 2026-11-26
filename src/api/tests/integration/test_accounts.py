@@ -171,6 +171,16 @@ def test_the_first_write_creates_the_user_once_with_a_lowercased_email(db):
     assert users == [{"user_id": "uid-1", "email": "ada@example.com"}]
 
 
+def test_votes_are_read_back_for_the_papers_asked_only(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    accounts.save_vote(ADA, Feedback(item_id="arxiv:2610.00001", vote="down"))
+    accounts.save_vote(
+        User(id="uid-2", email="grace@example.com"), Feedback(item_id=PAPER, vote="down")
+    )
+    assert accounts.get_votes(ADA.id, [PAPER, "arxiv:2610.99999"]) == {PAPER: "up"}
+    assert accounts.get_votes(ADA.id, []) == {}
+
+
 def test_a_vote_before_any_profile(db):
     accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
     assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 0, 1)

@@ -12,10 +12,10 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /search` with `{"q": ..., "limit": 10, "day": "2026-10-09"}` | The chunks of one day's papers that best match `q` (at most 2,000 characters; 1–50 results, default 10; `day` defaults to the latest indexed), best first, each with its paper's id, title, url, authors and date, its section, its text and its score (cosine similarity). 503 if the embed service or the database can't be reached | Done |
 | `POST /context-search` with `{"q": ..., "limit": 5}` | The day's papers relevant to `q` (1–10, default 5), best first, chosen and read by Gemini: each with its id, title, url, authors, date, a reason and the passages it relied on; plus the trace of tool calls, token counts and time. 503 without the Gemini key | Done |
 | `POST /profile`, `GET /profile` | Onboarding: the user's research description, weekly-email choice and time zone (an IANA name; unknown ones: 422), saved in Postgres | Done |
-| `GET /digest` | The two sections: `must_see` and `relevant` (5 each at most, no paper in both), and the date of the papers (in live mode, the latest indexed day). 503 if the database is down, or in live mode if search is | Done |
-| `GET /items/{id}` | One paper for its detail page, or 404 | Done |
+| `GET /digest` | The two sections: `must_see` and `relevant` (5 each at most, no paper in both), each paper with the user's `vote` (`up`, `down` or `null`), and the date of the papers (in live mode, the latest indexed day). 503 if the database is down, or in live mode if search is | Done |
+| `GET /items/{id}` | One paper for its detail page, with the user's `vote`, or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
-| `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview | Done |
+| `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview. Its math is plain text ("α-divergence"): email clients can't render LaTeX | Done |
 
 ## Example requests
 
@@ -189,7 +189,7 @@ A new vote on the same paper replaces the old row, every column (`INSERT ... ON 
 - `context_search.py`: the `/context-search` route and its loop (above).
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
-- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. Until the LLM judge (MS3), the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results"), and there are no figures. "Must see" stays mock until MS4.
+- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. For now, the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results"), there are no figures, and "Must see" is the example papers.
 - `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests, in `unit/` and `integration/` ([`docs/testing.md`](../../docs/testing.md)).
 

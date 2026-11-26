@@ -6,13 +6,20 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 
 | URL | Screen | What it does |
 |---|---|---|
-| `/signin` | Sign-in | Buttons shown but disabled; MS2 uses a development user, real sign-in in MS3 |
-| `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently |
+| `/signin` | Sign-in | Google and GitHub buttons, disabled until sign-in is switched on; everyone uses the development user |
+| `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently (UTC if the API doesn't know it) |
 | `/digest` | Daily digest | "Must see" and "Relevant to you" cards with 👍/👎 |
 | `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, the passage closest to your description, the abstract (collapsed), figures, 👍/👎 |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
-The footer shows whether the API answers on `GET /health`.
+The footer shows whether the API answers on `GET /health`. 👍/👎 show the vote the API has saved, so a reload keeps it.
+
+## Loading, errors and empty pages
+
+- **Loading:** `/digest` and `/email` show a loading screen at once (`loading.js`). The paper page and onboarding have none: they must be able to answer 404 or redirect, and a loading screen would send the page before they know. The links to them show a pulsing dot instead (`PendingHint`). Buttons say "Saving…" while they wait.
+- **API down:** each page says so, with a link to try again; the onboarding form keeps what was typed.
+- **Unexpected errors:** `app/error.js` replaces the page and keeps the top bar; `app/global-error.js` replaces everything if the frame itself fails.
+- **Empty:** "Relevant to you" asks for a research description when there is none, and says when no paper is close enough.
 
 ## Configuration
 
@@ -45,13 +52,15 @@ npm run lint    # ESLint with Next.js's recommended rules
 ## Files
 
 - `app/layout.js`: the frame around every page (top bar, footer with API status).
-- `components/NavLinks.js`: the top-bar links, hidden on sign-in and onboarding.
-- `app/**/page.js`: one file per URL; the folder path is the URL.
+- `app/**/page.js`: one file per URL; the folder path is the URL. `loading.js` next to a page is its loading screen.
+- `app/error.js`, `app/global-error.js`, `app/not-found.js`: the error and not-found pages.
+- `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
 - `app/globals.css`: all styles.
+- `components/`: the parts pages share: `ItemCard`, `FeedbackButtons`, `OnboardingForm`, `TimezoneField`, `NavLinks` (the top-bar links, hidden on sign-in and onboarding), `PendingHint`, and `MathText`, which renders the LaTeX math in paper text with [KaTeX](https://katex.org/), on the server.
 - `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`), and adds the identity token on Cloud Run.
-
-**Deployed** on Cloud Run at https://frontend-924630456969.us-east4.run.app, with the API, by `.github/workflows/deploy-app.yml` ([`src/api/README.md`](../api/README.md#deployment-cloud-run)).
-- `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address. If the API refuses or can't be reached, the onboarding form comes back with a message.
-- `components/`: the parts several pages share (`ItemCard`, `FeedbackButtons`, `TimezoneField`, `NavLinks`), and `MathText`, which renders the LaTeX math in paper text with [KaTeX](https://katex.org/), on the server.
 - `lib/format.js`: text helpers (the first three authors, then "et al.").
 - `Dockerfile`: two stages; builds the app, then runs only the compiled server as the non-root `node` user.
+
+## Deployment
+
+On Cloud Run at https://frontend-924630456969.us-east4.run.app, with the API, by `.github/workflows/deploy-app.yml` ([`src/api/README.md`](../api/README.md#deployment-cloud-run)).

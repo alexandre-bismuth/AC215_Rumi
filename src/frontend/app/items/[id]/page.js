@@ -1,5 +1,7 @@
 // URL: /items/<id>, e.g. /items/arxiv:2506.05176  — Item detail (wireframe screen 3, ticket #6).
 // [id] in the folder name tells Next.js this part of the URL is a variable.
+// No loading.js here: it would send the page before the API says whether the paper exists, and
+// an unknown paper would then answer 200 instead of 404. Links here show a PendingHint instead.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import FeedbackButtons from "@/components/FeedbackButtons";
@@ -20,7 +22,10 @@ export default async function ItemPage({ params }) {
     return (
       <section>
         <Link href="/digest">← Today&apos;s papers</Link>
-        <p className="placeholder error">This paper can&apos;t be loaded right now: the API isn&apos;t answering.</p>
+        <p className="placeholder error">
+          This paper can&apos;t be loaded: Rumi&apos;s server isn&apos;t answering.{" "}
+          <a href={`/items/${itemId}`}>Try again</a> in a minute.
+        </p>
       </section>
     );
   }
@@ -39,7 +44,7 @@ export default async function ItemPage({ params }) {
 
       <div className="actions">
         <a href={arxivUrl} className="button" target="_blank" rel="noreferrer">Open on arXiv ↗</a>
-        <FeedbackButtons itemId={item.id} label="How is this suggestion?" />
+        <FeedbackButtons itemId={item.id} saved={item.vote} label="How is this suggestion?" />
       </div>
 
       <h2>About this work</h2>
@@ -59,7 +64,7 @@ export default async function ItemPage({ params }) {
         <p><MathText text={item.abstract} /></p>
       </details>
 
-      {/* Only figures with a url can be shown; some have only a local file for now. */}
+      {/* Only figures with a url can be shown; some have only a local file. */}
       {item.figures.some((figure) => figure.url) && (
         <>
           <h2>Figures</h2>
@@ -68,7 +73,7 @@ export default async function ItemPage({ params }) {
               .filter((figure) => figure.url)
               .map((figure) => (
                 <figure key={figure.url}>
-                  {/* Shown straight from arXiv in MS2, so Next.js's own image optimizer isn't used. */}
+                  {/* Shown straight from their URL: Next.js's own image optimizer isn't used. */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={figure.url} alt={figure.caption ?? "Figure from the paper"} />
                   {figure.caption && <figcaption>{figure.caption}</figcaption>}
@@ -77,9 +82,6 @@ export default async function ItemPage({ params }) {
           </div>
         </>
       )}
-
-      <h2 className="muted">Discussion — coming soon</h2>
-      <p className="note">Discussion from Hacker News, Bluesky and OpenReview will appear here.</p>
     </section>
   );
 }

@@ -24,7 +24,11 @@ def fake_accounts(monkeypatch):
     def save_vote(user, vote):
         votes[user.id, vote.item_id] = vote.vote
 
+    def get_votes(user_id, item_ids):
+        return {i: votes[user_id, i] for i in item_ids if (user_id, i) in votes}
+
     monkeypatch.setattr(accounts, "save_profile", save_profile)
     monkeypatch.setattr(accounts, "get_profile", profiles.get)
     monkeypatch.setattr(accounts, "save_vote", save_vote)
+    monkeypatch.setattr(accounts, "get_votes", get_votes)
     return votes
