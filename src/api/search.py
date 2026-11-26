@@ -12,9 +12,11 @@ Run as a script to search from the command line, with logs:
     uv run python search.py "I study how language models handle long contexts."
 """
 
+import functools
 import logging
 import os
 import sys
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -22,12 +24,13 @@ from pathlib import Path
 import google.auth
 import google.oauth2.credentials
 import httpx
-import psycopg
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
+from users import get_current_user
 
 log = logging.getLogger("search")
 
@@ -38,6 +41,16 @@ EMBED_TIMEOUT = 120  # s: waking the service after it has scaled to zero takes ~
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
 PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
 CANDIDATES = 50  # the most chunks one request can ask for
+# Connections kept open per API copy. Cloud SQL's db-f1-micro allows 25 in all, and a deploy runs
+# two copies for a moment, beside index and teammates.
+POOL_SIZE = 4
+# The embedding model embed serves, as "model@revision", from the same settings as embed and
+# index (empty means unset). A profile's stored vector is reused only while this is unchanged
+# (search_client.py).
+EMBED_MODEL = "{}@{}".format(
+    os.environ.get("EMBED_MODEL") or "Qwen/Qwen3-Embedding-0.6B",
+    os.environ.get("EMBED_MODEL_REVISION") or "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+)
 
 # One day's chunks, closest first.
 # - day: the requested one, or the latest indexed (as /context-search and the digest use).
@@ -48,7 +61,8 @@ CANDIDATES = 50  # the most chunks one request can ask for
 #   of that day than asked: search() turns on pgvector's iterative scan, which keeps searching
 #   until it has enough.
 SQL = """
-SELECT c.chunk_id, c.item_id, i.title, i.url, i.details -> 'authors' AS authors,
+SELECT c.chunk_id, c.item_id, i.title, i.url,
+       coalesce(i.details -> 'authors', '[]') AS authors,
        i.published_at, c.section_path, c.text,
        (1 - (c.embedding <=> %(vector)s::vector))::float AS score
 FROM chunks c JOIN items i USING (item_id)
@@ -58,7 +72,7 @@ ORDER BY c.embedding <=> %(vector)s::vector, c.chunk_id
 LIMIT %(limit)s
 """
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])  # sign-in required, as elsewhere
 
 
 class Unavailable(Exception):
@@ -89,25 +103,31 @@ class Result(BaseModel):
 
 
 # An identity token for embed lasts 1 h; fetching one per search would add a call to Google.
+# The lock makes requests arriving together wait for one fetch instead of each making their own.
 _token = {"value": "", "expires": 0.0}
+_token_lock = threading.Lock()
 
 
 def embed_token() -> str:
     """An identity token for the embed service, which accepts only callers with the Invoker role."""
-    if time.time() < _token["expires"]:
-        return _token["value"]
-    request = Request()
-    credentials, _ = google.auth.default()
-    if isinstance(credentials, google.oauth2.credentials.Credentials):
-        # A teammate's own login (gcloud auth application-default login): its refresh also
-        # returns an identity token.
-        credentials.refresh(request)
-        token = credentials.id_token
-    else:
-        # A service account: the embed-invoker key (GOOGLE_APPLICATION_CREDENTIALS).
-        token = id_token.fetch_id_token(request, EMBED_URL)
-    _token.update(value=token, expires=time.time() + 50 * 60)
-    return token
+    with _token_lock:
+        if time.time() < _token["expires"]:
+            return _token["value"]
+        # At most 10 s per call to Google (google-auth waits 120 s by default).
+        request = functools.partial(Request(), timeout=10)
+        credentials, _ = google.auth.default()
+        if isinstance(credentials, google.oauth2.credentials.Credentials):
+            # A teammate's own login (gcloud auth application-default login): its refresh also
+            # returns an identity token.
+            credentials.refresh(request)
+            token = credentials.id_token
+        else:
+            # A service account: the embed-invoker key (GOOGLE_APPLICATION_CREDENTIALS).
+            token = id_token.fetch_id_token(request, EMBED_URL)
+        if not token:  # never kept: every search would then fail for 50 minutes
+            raise Unavailable("no identity token for the embed service")
+        _token.update(value=token, expires=time.time() + 50 * 60)
+        return token
 
 
 def embed_profile(text: str) -> list[float]:
@@ -123,30 +143,51 @@ def embed_profile(text: str) -> list[float]:
         headers=headers,
         timeout=EMBED_TIMEOUT,
     )
-    return response.raise_for_status().json()["vectors"][0]
+    vectors = response.raise_for_status().json().get("vectors")
+    if not (isinstance(vectors, list) and vectors and isinstance(vectors[0], list)):
+        raise Unavailable("the embed service answered without a vector")
+    return vectors[0]
 
 
-def connect() -> psycopg.Connection:
-    """A connection to the index; gives up after 5 s if the database is down.
+_pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()  # two first requests at once make one pool
 
-    autocommit: each statement ends on its own unless the caller opens a transaction (accounts.py
-    does, for writes), and none stays open while /context-search waits for the model.
+
+def connect():
+    """A connection to the index, for one `with` block, at whose end it goes back to the pool.
+    Waits up to 5 s when all are busy or the database is down (then a 503).
+
+    The pool is made by the first call, which reads the password. Its connections are autocommit:
+    each statement ends on its own unless the caller opens a transaction (accounts.py does, for
+    writes). Each statement may run 10 s at most.
     """
-    try:
-        password = Path(PASSWORD_FILE).read_text().strip()
-    except OSError as error:  # e.g. the API run outside Docker, without ../secrets mounted
-        raise Unavailable(f"no database password: {error}") from None
-    return psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row,
-                           connect_timeout=5, autocommit=True)  # fmt: skip
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            try:
+                password = Path(PASSWORD_FILE).read_text().strip()
+            except OSError:  # e.g. the API run outside Docker, without ../secrets mounted
+                raise Unavailable(f"no database password at {PASSWORD_FILE}") from None
+            _pool = ConnectionPool(
+                DATABASE_URL, min_size=1, max_size=POOL_SIZE, timeout=5, open=True,
+                kwargs={"password": password, "row_factory": dict_row, "autocommit": True,
+                        "connect_timeout": 5},
+                configure=lambda conn: conn.execute("SET statement_timeout = '10s'"),
+                check=ConnectionPool.check_connection,  # one dropped while idle is replaced
+            )  # fmt: skip
+    return _pool.connection()
 
 
-def search(text: str, limit: int = 10, day: date | None = None) -> list[Result]:
+def search(
+    text: str, limit: int = 10, day: date | None = None, vector: list[float] | None = None
+) -> list[Result]:
     """The chunks of one day's papers closest to the profile, best first.
 
     day: the pipeline day to search; None means the latest indexed one.
+    vector: the profile's vector if it is stored already (search_client.py); else it is embedded.
     """
     start = time.perf_counter()
-    vector = embed_profile(text)
+    vector = vector or embed_profile(text)
     embedded = time.perf_counter()
 
     with connect() as conn:

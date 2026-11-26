@@ -1,24 +1,20 @@
-// URL: /  — Onboarding (wireframe screen 1, ticket #4).
-// The form (components/OnboardingForm.js) saves the profile with POST /profile, then opens the digest.
-import OnboardingForm from "@/components/OnboardingForm";
-import { apiGet, signInFirst } from "@/lib/api";
+// URL: / — what a visitor sees here depends on who they are:
+// - signed out (the live site needs a sign-in): the landing page (components/landing, lane D);
+// - signed in without a research description yet: onboarding, at /welcome (lane A);
+// - otherwise: their front page (components/home, lane B).
+import { redirect } from "next/navigation";
+import Home from "@/components/home/Home";
+import Landing from "@/components/landing/Landing";
+import { apiGet } from "@/lib/api";
 
-export default async function OnboardingPage() {
-  // Who is signed in, and what they wrote last time (to edit it). Both may be missing.
-  const [me, profile] = await Promise.all([apiGet("/me"), apiGet("/profile")]);
+export default async function RootPage({ searchParams }) {
+  const me = await apiGet("/me");
   if (me.status === 401) {
-    signInFirst("/");
+    return <Landing />;
   }
-
-  return (
-    <section>
-      {me.data && <p className="note">Signed in as {me.data.email}</p>}
-      <h1>What are you working on?</h1>
-      <p className="lead">
-        Describe your research in a few sentences. Rumi uses this to pick
-        papers for you each day.
-      </p>
-      <OnboardingForm saved={profile.data} email={me.data?.email} />
-    </section>
-  );
+  const profile = await apiGet("/profile");
+  if (profile.status === 404) {
+    redirect("/welcome");
+  }
+  return <Home searchParams={searchParams} />; // it also handles an API that is down
 }

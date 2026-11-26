@@ -8,16 +8,28 @@ import accounts
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
 from main import app
+from psycopg_pool import PoolTimeout
 
 client = TestClient(app)
-pytestmark = pytest.mark.usefixtures("fake_accounts")
+pytestmark = pytest.mark.usefixtures("fake_accounts", "fake_home")
 
 
-def test_health_says_ok():
+def test_health_says_ok(database_up):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "sign_in": "optional"}
+
+
+def test_health_says_when_the_database_is_down(monkeypatch):
+    def down():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(accounts.search, "connect", down)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "database unavailable", "sign_in": "optional"}
 
 
 def test_me_returns_development_user():
@@ -47,19 +59,11 @@ def test_no_profile_yet_is_404():
     assert client.get("/profile").status_code == 404
 
 
-def test_digest_has_both_sections_without_overlap():
+def test_digest_has_the_papers_matched_to_the_profile_with_their_reasons():
     client.post("/profile", json={"interests": "retrieval"})
-    body = client.get("/digest").json()
-    must_see = {item["id"] for item in body["must_see"]}
-    relevant = {item["id"] for item in body["relevant"]}
-    assert len(must_see) == 2 and len(relevant) == 5
-    assert must_see.isdisjoint(relevant)
-    assert all(item["reason_short"] for item in body["relevant"])
-
-
-def test_digest_without_profile_has_no_relevant_papers():
-    body = client.get("/digest").json()
-    assert len(body["must_see"]) == 2 and body["relevant"] == []
+    relevant = client.get("/digest").json()["relevant"]
+    assert len(relevant) == 5
+    assert all(item["reason_short"] for item in relevant)
 
 
 def test_item_detail_and_unknown_id():
@@ -73,15 +77,28 @@ def test_feedback_is_recorded(fake_accounts):
     assert fake_accounts == {("dev-user", "arxiv:2506.05176"): "up"}
 
 
+def test_a_vote_can_be_taken_back(fake_accounts):
+    client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "up"})
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204
+    assert fake_accounts == {}
+    assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204  # none left: still done
+
+
 def test_votes_come_back_with_the_digest_and_the_paper():
     client.post("/profile", json={"interests": "retrieval"})
-    client.post("/feedback", json={"item_id": "arxiv:2501.12948", "vote": "down"})  # a "Must see"
-    body = client.get("/digest").json()
-    votes = {item["id"]: item["vote"] for item in body["must_see"] + body["relevant"]}
-    assert votes.pop("arxiv:2501.12948") == "down"
+    client.post("/feedback", json={"item_id": "arxiv:2112.01488", "vote": "down"})
+    votes = {item["id"]: item["vote"] for item in client.get("/digest").json()["relevant"]}
+    assert votes.pop("arxiv:2112.01488") == "down"
     assert set(votes.values()) == {None}  # the papers not voted on
-    assert client.get("/items/arxiv:2501.12948").json()["vote"] == "down"
+    assert client.get("/items/arxiv:2112.01488").json()["vote"] == "down"
     assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+
+
+@pytest.mark.parametrize("item_id", ["", "2506.05176", "arxiv:", "arxiv:a b", "x" * 101])
+def test_feedback_needs_a_paper_id(item_id):
+    response = client.post("/feedback", json={"item_id": item_id, "vote": "up"})
+    assert response.status_code == 422
 
 
 def test_feedback_vote_must_be_up_or_down():
@@ -96,7 +113,7 @@ def test_email_preview_lists_both_sections_with_links():
     html = response.text
     assert "Must see this week" in html and "Relevant to you" in html
     assert "http://localhost:3000/items/arxiv:2506.05176" in html
-    assert "Unsubscribe" in html
+    assert "http://localhost:3000/account#email" in html  # where to turn it off
 
 
 def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):
@@ -106,4 +123,20 @@ def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):
     monkeypatch.setattr(accounts, "get_profile", down)
     response = client.get("/digest")
     assert response.status_code == 503
-    assert "connection refused" in response.json()["detail"]
+    assert "connection refused" not in response.json()["detail"]  # logged, not sent
+
+
+@pytest.mark.parametrize("error", [
+    psycopg.InterfaceError("the connection is closed"),
+    PoolTimeout("couldn't get a connection after 5.00 sec"),  # every pooled connection busy
+    genai_errors.ServerError(503, {"error": {"message": "overloaded", "status": "UNAVAILABLE"}}),
+])  # fmt: skip
+def test_a_service_down_is_a_503_with_a_plain_message(monkeypatch, caplog, error):
+    def down(user_id):
+        raise error
+
+    monkeypatch.setattr(accounts, "get_profile", down)
+    response = client.get("/digest")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Service unavailable: try again in a minute"
+    assert type(error).__name__ in caplog.text and "overloaded" not in caplog.text

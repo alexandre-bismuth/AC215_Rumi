@@ -4,8 +4,8 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
-import { SESSION_COOKIE, apiGet, apiPost } from "@/lib/api";
+import { SESSION_COOKIE, apiDelete, apiGet, apiPost } from "@/lib/api";
+import { checkItemId } from "@/lib/ids";
 
 // --- Sign-in session (components/SignInButtons.js, components/AccountMenu.js) ---
 
@@ -30,22 +30,30 @@ const SIGN_IN_ERRORS = {
   403: "This account gave Rumi no email address, which the weekly email needs. Use the other provider, or add an email to this account.",
 };
 
+// The API checks the token (GET /me), and only a token it accepts is kept. Returns its status.
+async function keepIfValid(token) {
+  const { status } = await apiGet("/me", { token });
+  if (status === 200) {
+    await setSession(token);
+  }
+  return status;
+}
+
 // After a sign-in in the browser: the API checks the token, then the session starts. Returns
 // { go }, where to go: back where they were (`next`), or their digest, or onboarding if they have
 // no profile. The browser then loads that page in full, so the top bar sees the new session.
 export async function startSession(token, next) {
-  const me = await apiGet("/me", { token });
-  if (me.status !== 200) {
-    return { error: SIGN_IN_ERRORS[me.status] ?? "Rumi's server isn't answering. Try again in a minute." };
+  const status = await keepIfValid(token);
+  if (status !== 200) {
+    return { error: SIGN_IN_ERRORS[status] ?? "Rumi's server isn't answering. Try again in a minute." };
   }
-  await setSession(token);
-  const profile = await apiGet("/profile", { token });
-  return { go: sitePath(next) ?? (profile.status === 200 ? "/digest" : "/") };
+  return { go: sitePath(next) ?? "/" }; // "/" sends a new user on to onboarding (app/page.js)
 }
 
-// Firebase renewed the token (hourly, while a page is open): keep the new one.
+// Firebase renewed the token (hourly, while a page is open): keep the new one. Returns whether it
+// was kept, so the account menu tries again with the next token if not.
 export async function refreshSession(token) {
-  await setSession(token);
+  return (await keepIfValid(token)) === 200;
 }
 
 export async function endSession() {
@@ -54,49 +62,16 @@ export async function endSession() {
 
 // --- Onboarding and 👍/👎 ---
 
-// POST the profile; returns the API's status when it refuses (0 if it can't be reached).
-async function postProfile(profile) {
-  try {
-    await apiPost("/profile", profile);
-    return 200;
-  } catch (error) {
-    return error.status;
-  }
-}
-
-const SAVE_ERRORS = {
-  401: "Not saved: your sign-in has expired.",
-  409: "Not saved: this email address already belongs to another Rumi account.",
-  422: "Not saved: describe your research in at least a few words.",
-};
-
-// Onboarding form (ticket #4): save the profile, then open the digest. Called through
-// useActionState (components/OnboardingForm.js): on failure it returns what the form shows,
-// the message and the text the user typed, so nothing they wrote is lost.
-export async function saveProfile(previous, formData) {
-  const profile = {
-    interests: (formData.get("interests") || "").trim(),
-    weekly_email: formData.get("weekly_email") === "on", // a checked box sends "on"
-    timezone: formData.get("timezone") || "UTC",
-  };
-  let status = await postProfile(profile);
-  // The API refuses a time zone it doesn't know (422), and its list isn't the browser's: rather
-  // than lose the description, save it with UTC. A blank description fails again, as it should.
-  if (status === 422 && profile.timezone !== "UTC") {
-    status = await postProfile({ ...profile, timezone: "UTC" });
-  }
-  if (status === 200) {
-    redirect("/digest");
-  }
-  const error = SAVE_ERRORS[status] ?? "Not saved: Rumi's server isn't answering. Try again in a minute.";
-  return { error, signIn: status === 401, interests: profile.interests, weekly_email: profile.weekly_email };
-}
-
-// 👍/👎 on a paper (tickets #5 and #6). Returns { ok } rather than throwing, so the buttons can
-// say whether the vote was saved, and { signIn: true } when the sign-in has expired.
+// 👍/👎 on a paper (tickets #5 and #6), or null to take the vote back. Returns { ok } rather than
+// throwing, so the buttons can say whether the vote was saved, and { signIn: true } when the
+// sign-in has expired.
 export async function sendFeedback(itemId, vote) {
+  const id = checkItemId(itemId); // from the browser: checked before it goes into a path
+  if (!id) {
+    return { ok: false };
+  }
   try {
-    await apiPost("/feedback", { item_id: itemId, vote });
+    await (vote ? apiPost("/feedback", { item_id: id, vote }) : apiDelete(`/feedback/${encodeURIComponent(id)}`));
     return { ok: true };
   } catch (error) {
     return { ok: false, signIn: error.status === 401 };

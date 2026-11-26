@@ -1,0 +1,90 @@
+{
+  "day": "2026-10-09",
+  "papers": 112,
+  "topics": [
+    {
+      "name": "Retrieval and embeddings",
+      "count": 2
+    },
+    {
+      "name": "LLM evaluation",
+      "count": 3
+    },
+    {
+      "name": "Reasoning and RL",
+      "count": 2
+    }
+  ],
+  "items": [
+    {
+      "id": "arxiv:2610.13303",
+      "title": "Agreement Without Alignment: Label-Free Rubric Clarification Increases LLM-Judge Consensus but Not Agreement with Humans",
+      "first_author": "Sangdo Han",
+      "other_authors": 1,
+      "category": "cs.CL",
+      "summary": "LLM judges are increasingly deployed as panels, and disagreement among panel members is often read as a symptom of an unclear rubric.",
+      "topic": "LLM evaluation",
+      "url": "https://arxiv.org/abs/2610.13303"
+    },
+    {
+      "id": "arxiv:2610.13744",
+      "title": "A Privileged Teacher That Only Scores Cannot Search: Critique-Conditioned On-Policy Self-Distillation for Reasoning",
+      "first_author": "Mayug Maniparambil",
+      "other_authors": 4,
+      "category": "cs.AI",
+      "summary": "On-policy self-distillation promises to replace the sparse outcome signal of verifiable-reward RL with dense token-level credit: a teacher conditioned on the reference solution scores the student's own rollout, and the resulting distributional shift is distilled back into the policy.",
+      "topic": "Reasoning and RL",
+      "url": "https://arxiv.org/abs/2610.13744"
+    },
+    {
+      "id": "arxiv:2610.13277",
+      "title": "Beyond the Final Embedding: Retrieving Memories from Token-Level Evidence",
+      "first_author": "Han Luo",
+      "other_authors": 7,
+      "category": "cs.IR",
+      "summary": "Memory-augmented assistants retrieve evidence from stored conversations and documents to answer queries.",
+      "topic": "Retrieval and embeddings",
+      "url": "https://arxiv.org/abs/2610.13277"
+    },
+    {
+      "id": "arxiv:2610.13627",
+      "title": "AMLworld-Compact: Importance-Weighted Downsampling for Cost-Effective LLM Evaluation and Error Diagnosis",
+      "first_author": "Natapong Nitarach",
+      "other_authors": 5,
+      "category": "cs.CL",
+      "summary": "Evaluating large language models (LLMs) on AMLworld's smallest test splits is costly because each of over a million targets requires a separate graph prompt.",
+      "topic": "LLM evaluation",
+      "url": "https://arxiv.org/abs/2610.13627"
+    },
+    {
+      "id": "arxiv:2610.13672",
+      "title": "Inject a Turn, Not a Token: Learning Where to Redirect LLM Reasoning for Self-Correction",
+      "first_author": "Jiwon Jeon",
+      "other_authors": 3,
+      "category": "cs.CL",
+      "summary": "Large language models struggle to reliably identify and correct errors in their own reasoning.",
+      "topic": "Reasoning and RL",
+      "url": "https://arxiv.org/abs/2610.13672"
+    },
+    {
+      "id": "arxiv:2610.13128",
+      "title": "Locate, Judge, Read: Role-Specialized Tool Agents over a Knowledge-Point Index for Open-Domain Multimodal Document QA",
+      "first_author": "Wenlin Lin",
+      "other_authors": 1,
+      "category": "cs.AI",
+      "summary": "Question answering over large heterogeneous document collections requires first finding the right passages and then reading them, yet current retrieval-augmented agents give one model both kinds of tools and let it schedule itself.",
+      "topic": "Retrieval and embeddings",
+      "url": "https://arxiv.org/abs/2610.13128"
+    },
+    {
+      "id": "arxiv:2610.13057",
+      "title": "CoBe: A Benchmark For Conversational Counterfactual Text Editing",
+      "first_author": "Arvind Raghavan",
+      "other_authors": 8,
+      "category": "cs.CL",
+      "summary": "Counterfactual text editing is the ability to revise a given text in light of a hypothetical change while preserving facts not causally affected by that change.",
+      "topic": "LLM evaluation",
+      "url": "https://arxiv.org/abs/2610.13057"
+    }
+  ]
+}

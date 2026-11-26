@@ -1,19 +1,46 @@
-// URL: /items/<id>, e.g. /items/arxiv:2506.05176  — Item detail (wireframe screen 3, ticket #6).
+// URL: /items/<id>, e.g. /items/arxiv:2506.05176: one paper, and "Ask Rumi", its chat, beside it.
 // [id] in the folder name tells Next.js this part of the URL is a variable.
 // No loading.js here: it would send the page before the API says whether the paper exists, and
-// an unknown paper would then answer 200 instead of 404. Links here show a PendingHint instead.
+// an unknown paper would then answer 200 instead of 404. The chat loads in the browser instead,
+// so the page waits only for the paper and its related papers (Postgres, never Gemini).
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import FeedbackButtons from "@/components/FeedbackButtons";
+import { cache } from "react";
+import ChatPanel from "@/components/chat/Chat";
 import MathText from "@/components/MathText";
+import MoreLess from "@/components/home/MoreLess";
+import SaveButton from "@/components/home/SaveButton";
+import { Button, Icon, Notice, Page } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
+import { checkItemId } from "@/lib/ids";
+
+// The paper, fetched once per request for both the page and its title: cache() keeps the answer.
+const getItem = cache((itemId) => apiGet(`/items/${encodeURIComponent(itemId)}`));
+
+// The paper's id in the URL ("arxiv%3A2506.05176" decodes to "arxiv:2506.05176"), checked before
+// it goes into an API path (lib/ids.js): anything else is an unknown page, app/not-found.js.
+async function idFrom(params) {
+  return checkItemId((await params).id) ?? notFound();
+}
+
+// The browser tab's title: the paper's ("<title> | Rumi", app/layout.js), without the dollar signs
+// around its math, which a tab can't render: "Evo$^2$" shows as "Evo^2".
+export async function generateMetadata({ params }) {
+  const { data: item } = await getItem(await idFrom(params));
+  return { title: item?.title.replace(/\$/g, "") ?? "Paper" };
+}
+
+// "5 June 2025". UTC: the date is arXiv's, not the reader's.
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 export default async function ItemPage({ params }) {
-  // params holds the URL variables; decode turns "arxiv%3A2506.05176" back into "arxiv:2506.05176".
-  const { id } = await params;
-  const itemId = decodeURIComponent(id);
-  const { status, data: item } = await apiGet(`/items/${itemId}`);
+  // params holds the URL variables.
+  const itemId = await idFrom(params);
+  const [{ status, data: item }, { data: related }] = await Promise.all([
+    getItem(itemId),
+    apiGet(`/items/${encodeURIComponent(itemId)}/related`),
+  ]);
 
   if (status === 401) {
     signInFirst(`/items/${itemId}`);
@@ -23,68 +50,94 @@ export default async function ItemPage({ params }) {
   }
   if (!item) {
     return (
-      <section>
-        <Link href="/digest">← Today&apos;s papers</Link>
-        <p className="placeholder error">
-          This paper can&apos;t be loaded: Rumi&apos;s server isn&apos;t answering.{" "}
-          <a href={`/items/${itemId}`}>Try again</a> in a minute.
-        </p>
-      </section>
+      <Page narrow>
+        <Notice tone="error" title="This paper can't be loaded: Rumi's server isn't answering." action={
+          <Button href={`/items/${itemId}`}>Try again</Button>
+        }>
+          It usually comes back within a minute.
+        </Notice>
+      </Page>
     );
   }
 
-  const arxivUrl = `https://arxiv.org/abs/${item.id.replace("arxiv:", "")}`;
+  const arxivId = item.id.replace("arxiv:", "");
+  const headline = item.headline; // written for skimming by Gemini; the title until then (home.py)
+  const figure = item.figures.find((f) => f.url);
+  const meta = [`arXiv ${item.category}`, shortAuthors(item.authors), item.submitted_date && `submitted ${DAY.format(new Date(item.submitted_date))}`];
 
   return (
-    <section>
-      <Link href="/digest">← Today&apos;s papers</Link>
-      <p className="note top-line">
-        <span className="tag">{item.category}</span> {item.id}
-        {item.submitted_date && <> · Submitted {item.submitted_date}</>}
-      </p>
-      <h1 className="paper-title"><MathText text={item.title} /></h1>
-      <p>{shortAuthors(item.authors)}</p>
+    // @container: the layout follows the width it is given, not the window's.
+    <Page className="@container">
+      <div className="flex flex-col gap-10 @min-[60rem]:flex-row @min-[60rem]:items-start">
+        <article className="flex min-w-0 flex-1 flex-col gap-6">
+          <Link href="/" className="inline-flex items-center gap-1 self-start text-meta text-grey hover:text-ink">
+            <Icon name="back" size={14} /> Back to For you
+          </Link>
 
-      <div className="actions">
-        <a href={arxivUrl} className="button" target="_blank" rel="noreferrer">Open on arXiv ↗</a>
-        <FeedbackButtons itemId={item.id} saved={item.vote} label="How is this suggestion?" />
-      </div>
+          <header className="flex flex-col gap-2.5">
+            <p className="text-meta text-grey">{meta.filter(Boolean).join(", ")}</p>
+            <h1 className="font-serif text-headline font-semibold leading-tight"><MathText text={headline} /></h1>
+            {/* The paper's own title always shows under a rewritten headline. */}
+            {headline !== item.title && <p className="text-grey">Paper: <MathText text={item.title} /></p>}
+          </header>
 
-      <h2>About this work</h2>
-      <p><MathText text={item.description} /></p>
-
-      {/* Only papers picked for this user ("Relevant to you") have one. */}
-      {item.reason_long && (
-        <div className="why">
-          <h2>Closest passage to your description</h2>
-          <p><MathText text={item.reason_long} /></p>
-        </div>
-      )}
-
-      {/* <details> is collapsed until clicked: no JavaScript needed. */}
-      <details className="abstract">
-        <summary>Show abstract</summary>
-        <p><MathText text={item.abstract} /></p>
-      </details>
-
-      {/* Only figures with a url can be shown; some have only a local file. */}
-      {item.figures.some((figure) => figure.url) && (
-        <>
-          <h2>Figures</h2>
-          <div className="figures">
-            {item.figures
-              .filter((figure) => figure.url)
-              .map((figure) => (
-                <figure key={figure.url}>
-                  {/* Shown straight from their URL: Next.js's own image optimizer isn't used. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={figure.url} alt={figure.caption ?? "Figure from the paper"} />
-                  {figure.caption && <figcaption>{figure.caption}</figcaption>}
-                </figure>
-              ))}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Button href={`https://arxiv.org/abs/${arxivId}`} target="_blank" rel="noreferrer">
+              Open on arXiv <Icon name="external" size={14} />
+            </Button>
+            <SaveButton itemId={item.id} saved={item.saved} />
+            <MoreLess itemId={item.id} vote={item.vote} />
+            {/* On phones the chat is below the paper: a way to it. */}
+            <a href="#chat" className="text-ink underline @min-[60rem]:hidden">Ask Rumi about it</a>
           </div>
-        </>
-      )}
-    </section>
+
+          {figure && (
+            <figure className="flex flex-col gap-2">
+              {/* Shown straight from its URL: Next.js's own image optimizer isn't used. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={figure.url} alt={figure.caption ?? "The paper's first figure"} className="max-h-[420px] w-full rounded bg-raised object-contain" />
+              <figcaption className="text-meta text-grey">{figure.caption ?? "Figure 1, from the paper"}</figcaption>
+            </figure>
+          )}
+
+          {/* Only the user's picks say why: a topic they follow, or their description. */}
+          {item.why && (
+            <section aria-labelledby="why" className="rounded-md bg-raised px-4.5 py-4">
+              <h2 id="why" className="font-semibold">Why it&apos;s here</h2>
+              <p className="mt-1">{item.why}</p>
+            </section>
+          )}
+
+          <section aria-labelledby="short" className="flex flex-col gap-2">
+            <h2 id="short" className="text-title font-semibold">In short</h2>
+            <p className="max-w-[68ch]"><MathText text={item.summary} /></p>
+            {/* <details> is collapsed until clicked: no JavaScript needed. */}
+            <details className="mt-1 max-w-[68ch]">
+              <summary className="cursor-pointer text-grey hover:text-ink">Show the abstract</summary>
+              <p className="mt-2"><MathText text={item.abstract} /></p>
+            </details>
+          </section>
+
+          {related?.length > 0 && (
+            <section aria-labelledby="related" className="flex flex-col">
+              <h2 id="related" className="mb-2 text-title font-semibold">Related papers from the same day</h2>
+              <ul className="border-b border-line">
+                {related.map((paper) => (
+                  <li key={paper.id} className="border-t border-line">
+                    <Link href={`/items/${paper.id}`} className="block py-3 hover:underline">
+                      <MathText text={paper.title} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </article>
+
+        <div id="chat" className="scroll-mt-4 @min-[60rem]:sticky @min-[60rem]:top-6 @min-[60rem]:w-[26rem] @min-[60rem]:shrink-0 @min-[76rem]:w-[30rem]">
+          <ChatPanel itemId={item.id} />
+        </div>
+      </div>
+    </Page>
   );
 }

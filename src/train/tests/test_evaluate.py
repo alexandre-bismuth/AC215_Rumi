@@ -124,17 +124,14 @@ class FakeModel:
         return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
 
-def test_embedding_scores_put_the_profile_instruction_on_profiles_only(monkeypatch):
-    models = []
-    monkeypatch.setattr(
-        evaluate, "SentenceTransformer", lambda *a, **k: models.append(FakeModel()) or models[-1]
-    )
+def test_embedding_scores_put_the_profile_instruction_on_profiles_only():
+    model = FakeModel()
     users = [
         {"profile": "I study graphs", "papers": ["graphs paper", "speech paper"], "labels": [1, 0]}
     ]
-    [scores] = evaluate.embedding_scores("base", None, users, batch_size=8, gpu=False)
+    [scores] = evaluate.embedding_scores(model, users, batch_size=8)
     assert scores[0] > scores[1]
-    assert models[0].prompts == [evaluate.PROFILE_PROMPT, None]  # profiles, then papers
+    assert model.prompts == [evaluate.PROFILE_PROMPT, None]  # profiles, then papers
 
 
 def eval_row(profile_id, label, title, rated_at, item_id):
@@ -153,13 +150,17 @@ def test_main_writes_metrics_for_both_splits(tmp_path, monkeypatch):
     for split in ("test", "val"):
         (tmp_path / f"{split}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
     (tmp_path / "manifest.json").write_text(json.dumps({"params": {"cutoff": "2024-09-01"}}))
-    monkeypatch.setattr(evaluate, "SentenceTransformer", FakeModel)
+    loaded = []
+    monkeypatch.setattr(
+        evaluate, "SentenceTransformer", lambda path, **k: loaded.append(path) or FakeModel()
+    )
     out = tmp_path / "run" / "metrics.json"
     argv = ["evaluate.py", "--data", str(tmp_path), "--model", str(tmp_path / "model"),
             "--out", str(out), "--bootstrap", "20", "--device", "cpu"]  # fmt: skip
     monkeypatch.setattr("sys.argv", argv)
     evaluate.main()
     result = json.loads(out.read_text())
+    assert loaded == ["Qwen/Qwen3-Embedding-0.6B", str(tmp_path / "model")]  # once each
     assert result["cutoff"] == "2024-09" and result["users"] == 2
     metrics = result["metrics"]["ndcg@5"]
     assert {"random", "bm25", "base", "fine_tuned", "fine_tuned_minus_base"} <= set(metrics)

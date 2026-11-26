@@ -6,9 +6,12 @@
 import { GithubAuthProvider, GoogleAuthProvider, linkWithCredential, signInWithPopup, signOut } from "@firebase/auth";
 import { useEffect, useState } from "react";
 import { endSession, startSession } from "@/app/actions";
+import { Notice } from "@/components/ui";
 import { firebaseAuth } from "@/lib/firebase";
+import { GitHubMark, GoogleMark } from "./BrandMarks";
 
 const PROVIDERS = { Google: GoogleAuthProvider, GitHub: GithubAuthProvider };
+const MARKS = { Google: GoogleMark, GitHub: GitHubMark };
 
 function provider(name) {
   const chosen = new PROVIDERS[name]();
@@ -34,9 +37,10 @@ export default function SignInButtons({ apiKey, next }) {
   // credential }. Signing in with `other` then links `from` to the same account.
   const [link, setLink] = useState(null);
 
-  // The API checks the token and the session starts, then the next page loads in full.
+  // The API checks the token and the session starts, then the next page loads in full. A fresh
+  // token: the one the API just refused (an expired session) may still look valid to Firebase.
   async function finish(user) {
-    const outcome = await startSession(await user.getIdToken(), next);
+    const outcome = await startSession(await user.getIdToken(true), next);
     if (outcome.go) {
       window.location.assign(outcome.go);
       return;
@@ -49,10 +53,13 @@ export default function SignInButtons({ apiKey, next }) {
   useEffect(() => {
     // A visitor this browser has seen sign in before (Firebase keeps it), sent here because their
     // hour-long token expired: get a fresh one without asking. Anyone else: clear any old session.
+    // `active`: false once the visitor has left the page, so a late answer changes nothing.
+    let active = true;
     const auth = firebaseAuth(apiKey);
     auth
       .authStateReady()
       .then(async () => {
+        if (!active) return;
         if (auth.currentUser) {
           await finish(auth.currentUser);
         } else {
@@ -61,12 +68,16 @@ export default function SignInButtons({ apiKey, next }) {
         }
       })
       .catch(async (e) => {
+        if (!active) return;
         // e.g. offline, or the account was deleted: start over with the buttons.
         await signOut(auth).catch(() => {});
         await endSession().catch(() => {});
         setError(`Your saved sign-in couldn't be renewed (${e.code ?? e.message}). Sign in again.`);
         setStep("idle");
       });
+    return () => {
+      active = false;
+    };
     // Once, when the page opens; finish only uses props that don't change on this page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -77,8 +88,9 @@ export default function SignInButtons({ apiKey, next }) {
     try {
       const { user } = await signInWithPopup(firebaseAuth(apiKey), provider(name));
       if (link) {
-        // The same person: their `from` sign-in now opens this account too.
-        await linkWithCredential(user, link.credential).catch((e) => console.warn("not linked:", e.code));
+        // The same person: their `from` sign-in now opens this account too. If that fails, the
+        // error shows below and they can try again, or cancel.
+        await linkWithCredential(user, link.credential);
         setLink(null);
       }
       await finish(user);
@@ -93,28 +105,38 @@ export default function SignInButtons({ apiKey, next }) {
     }
   }
 
+  // Both buttons look the same, as Google asks of other providers next to its own: its dark
+  // button's colours (fill #131314, 1 px #8E918F border, #E3E3E3 text), 14 px text.
   return (
-    <>
-      {step === "checking" && <p className="note" role="status">Checking for a saved sign-in…</p>}
-      {step === "working" && <p className="note" role="status">Signing you in…</p>}
+    <div className="flex flex-col gap-3">
       {link && (
-        <p className="placeholder" role="alert">
-          {link.email ?? "This email"} already has a Rumi account through {link.other}. Continue with{" "}
-          {link.other} to open it: your {link.from} sign-in will then open it too.
-        </p>
-      )}
-      {error && <p className="placeholder error" role="alert">{error}</p>}
-      {Object.keys(PROVIDERS).map((name) => (
-        <button
-          key={name}
-          type="button"
-          className="provider"
-          disabled={step !== "idle" || (link !== null && name !== link.other)}
-          onClick={() => signIn(name)}
+        <Notice
+          title={`${link.email ?? "This email"} already has a Rumi account through ${link.other}.`}
+          action={<button type="button" onClick={() => setLink(null)} className="text-ink underline">Cancel</button>}
         >
-          Continue with {name}
-        </button>
-      ))}
-    </>
+          Continue with {link.other} to open it: your {link.from} sign-in will then open it too.
+        </Notice>
+      )}
+      {error && <Notice tone="error" title={error} />}
+      {Object.keys(PROVIDERS).map((name) => {
+        const Mark = MARKS[name];
+        return (
+          <button
+            key={name}
+            type="button"
+            disabled={step !== "idle" || (link !== null && name !== link.other)}
+            onClick={() => signIn(name)}
+            className="flex h-11 w-full items-center justify-center gap-3 rounded-md border border-[#8E918F] bg-[#131314] px-3 text-[14px] leading-5 font-semibold text-[#E3E3E3] transition-colors hover:border-[#E3E3E3] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Mark />
+            Continue with {name}
+          </button>
+        );
+      })}
+      <p role="status" className="min-h-5 text-meta text-grey">
+        {step === "checking" && "Checking for a saved sign-in…"}
+        {step === "working" && "Signing you in…"}
+      </p>
+    </div>
   );
 }

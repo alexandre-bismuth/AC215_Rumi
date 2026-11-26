@@ -7,8 +7,12 @@ schema, dropped at the end.
 """
 
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import accounts
+import main
 import psycopg
 import pytest
 import search
@@ -64,33 +68,61 @@ def test_the_api_starts_without_a_database(monkeypatch, caplog):
 
     monkeypatch.setattr(search, "connect", unreachable)
     with TestClient(app) as client:
-        assert client.get("/health").status_code == 200
-    assert "accounts tables not created: connection refused" in caplog.text
+        assert client.get("/health").json()["status"] == "database unavailable"
+        assert client.get("/me").status_code == 200  # routes without a database still work
+    assert "tables not created: connection refused" in caplog.text
 
 
 def test_without_a_password_file_the_api_starts_and_profiles_answer_503(monkeypatch):
     monkeypatch.setattr(search, "PASSWORD_FILE", "/nonexistent/postgres_password")
     with TestClient(app) as client:
-        assert client.get("/health").status_code == 200
+        assert client.get("/health").status_code == 503
         response = client.get("/profile")
     assert response.status_code == 503
     assert "no database password" in response.json()["detail"]
+
+
+def test_tables_a_failed_start_left_out_are_made_by_the_next_request(db, monkeypatch):
+    # As if the database had been down when the API started.
+    db.execute("DROP SCHEMA accounts_test CASCADE; CREATE SCHEMA accounts_test")
+    monkeypatch.setattr(main, "tables_ready", False)
+    client = TestClient(app)  # no "with": the startup doesn't run again
+    first = client.get("/profile")
+    assert first.status_code == 503
+    assert first.json()["detail"] == "Service unavailable: try again in a minute"
+    assert client.get("/profile").status_code == 404  # the tables exist: no profile yet
+    assert main.tables_ready
+
+
+def test_one_api_copy_at_a_time_makes_the_tables(db, monkeypatch):
+    monkeypatch.setattr(main, "tables_ready", False)
+    with connect() as other, other.transaction():  # another copy, making the tables
+        other.execute("SELECT pg_advisory_xact_lock(%s)", (main.TABLES_LOCK,))
+        waiting = threading.Thread(target=main.create_tables)
+        waiting.start()
+        waiting.join(timeout=0.5)
+        assert waiting.is_alive() and not main.tables_ready  # it waits for the other copy
+    waiting.join(timeout=5)
+    assert main.tables_ready
 
 
 def test_the_tables_are_created_and_creating_them_again_keeps_the_rows(db):
     tables = db.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'accounts_test'"
     ).fetchall()
-    assert sorted(t["table_name"] for t in tables) == ["feedback", "profiles", "users"]
+    # Other modules create their tables at startup too.
+    assert {"feedback", "profiles", "users"} <= {t["table_name"] for t in tables}
     add_user(db)
     accounts.create_tables()  # raises if the SQL fails, unlike the API's startup
     assert count(db, "users") == 1
 
 
-def test_one_account_per_email(db):
+def test_two_accounts_may_share_an_email_even_in_a_database_made_before(db):
+    db.execute("ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE (email)")  # until 11/26
+    accounts.create_tables()  # as the API's next start
     add_user(db)
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        add_user(db, user_id="uid-2")
+    add_user(db, user_id="uid-2")  # e.g. deleted in Firebase and made again
+    assert count(db, "users") == 2
 
 
 def test_a_profile_has_defaults_and_its_vector_names_its_model(db):
@@ -188,14 +220,59 @@ def test_a_new_email_from_the_provider_replaces_the_old(db):
     assert db.execute("SELECT email FROM users").fetchall() == [{"email": "ada@new.example"}]
 
 
-def test_another_account_with_the_same_email_is_refused_and_writes_nothing(db):
+def test_an_account_with_another_accounts_email_has_its_own_rows(db):
+    # The uid is who the user is: an email someone else signed in with locks no one out.
     accounts.save_profile(ADA, RETRIEVAL)
-    again = User(id="uid-2", email="ada@example.com")  # e.g. deleted in Firebase and made again
-    with pytest.raises(accounts.EmailTaken):
-        accounts.save_profile(again, RETRIEVAL)
-    with pytest.raises(accounts.EmailTaken):
-        accounts.save_vote(again, Feedback(item_id=PAPER, vote="up"))
-    assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (1, 1, 0)
+    again = User(id="uid-2", email="ada@example.com")
+    accounts.save_profile(again, RETRIEVAL.model_copy(update={"interests": "graphs"}))
+    accounts.save_vote(again, Feedback(item_id=PAPER, vote="up"))
+    assert accounts.get_profile(ADA.id) == RETRIEVAL
+    assert (count(db, "users"), count(db, "profiles"), count(db, "feedback")) == (2, 2, 1)
+
+
+def test_a_new_vote_keeps_the_score_and_comment(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    db.execute("UPDATE feedback SET score = 0.7, comment = 'useful'")
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="down"))
+    row = db.execute("SELECT vote, score, comment FROM feedback").fetchone()
+    assert row == {"vote": "down", "score": pytest.approx(0.7), "comment": "useful"}
+
+
+def test_a_profile_vector_is_kept_for_its_text_and_model(db, monkeypatch):
+    accounts.save_profile(ADA, RETRIEVAL)
+    vector = [0.5] * 1024
+    accounts.store_vector(ADA.id, "retrieval", vector)
+    assert accounts.stored_vector(ADA.id, "retrieval") == vector
+    assert accounts.stored_vector(ADA.id, "graphs") is None  # another text
+    # Saved again with new interests: the vector goes, and one made from the old text (a search
+    # that started before the save) isn't kept.
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"interests": "graphs"}))
+    accounts.store_vector(ADA.id, "retrieval", vector)
+    assert db.execute("SELECT embedding FROM profiles").fetchone()["embedding"] is None
+    accounts.store_vector(ADA.id, "graphs", vector)
+    assert accounts.stored_vector(ADA.id, "graphs") == vector
+    monkeypatch.setattr(search, "EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B@retrained")
+    assert accounts.stored_vector(ADA.id, "graphs") is None  # made by another model
+
+
+def test_a_new_users_two_first_writes_at_once_both_succeed(db):
+    # e.g. two tabs: the second write waits for the first's users row, then uses it. With
+    # user_id the only unique index, ON CONFLICT covers every interleaving; while users.email was
+    # unique too, a rare one raised a UniqueViolation (409) instead.
+    with ThreadPoolExecutor(1) as thread:
+        with connect() as first, first.transaction():
+            first.execute(accounts.ADD_USER, (ADA.id, ADA.email.lower()))  # not committed yet
+            second = thread.submit(accounts.save_vote, ADA, Feedback(item_id=PAPER, vote="up"))
+            time.sleep(0.2)  # the second is now waiting on the first
+        second.result()
+    assert (count(db, "users"), count(db, "feedback")) == (1, 1)
+
+
+def test_a_vote_taken_back_is_deleted(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    accounts.delete_vote(ADA.id, PAPER)
+    accounts.delete_vote(ADA.id, PAPER)  # none left: nothing happens
+    assert count(db, "feedback") == 0
 
 
 def test_a_vote_before_any_profile(db):

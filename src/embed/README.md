@@ -1,6 +1,6 @@
 # embed
 
-An HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B. It runs on Cloud Run with one NVIDIA L4 in us-east4 (the only region where the project has GPU quota), so a day of chunks (2.8M tokens on 2026-10-09) embeds in minutes instead of ~2 h on CPU. The same image runs locally on CPU, for tests and the fallback.
+An HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B, or a fine-tuned version of it ([below](#serve-a-fine-tuned-model)). It runs on Cloud Run with one NVIDIA L4 in us-east4 (the only region where the project has GPU quota), so a day of chunks (2.8M tokens on 2026-10-09) embeds in minutes instead of ~2 h on CPU. The same image runs locally on CPU, for tests and the fallback.
 
 **Status:** deployed on Cloud Run (`embed`, us-east4, private). `index` calls it to embed each day's chunks, and the API's `/search` to embed each question.
 
@@ -20,7 +20,9 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 ## Deploy to Cloud Run
 
-**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
+**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it once CI passes, then calls its `/health` ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
+
+**Its account:** `embed` runs as `rumi-embed`, which has no roles: it reads nothing from GCP. A project owner creates it once with [`service_account.sh`](service_account.sh); until then, the deploy keeps the account `embed` has.
 
 **By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 
@@ -32,6 +34,7 @@ IMG=us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
 docker buildx build --platform linux/amd64 -f src/embed/Dockerfile \
   --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA --provenance=false --push src
 gcloud run deploy embed --image $IMG:$SHA --region us-east4 \
+  --service-account rumi-embed@rumi-ac215.iam.gserviceaccount.com \
   --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
   --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
   --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
@@ -53,6 +56,30 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 | `--min-instances 0` | Scales to zero when idle: billed only while it runs. Set 1 only for a live demo (billed the whole time) |
 | `--no-cpu-throttling` | Required with a GPU (instance-based billing) |
 | `--no-allow-unauthenticated` | Private: only accounts with the invoker role can call it |
+| `--service-account rumi-embed@…` | No roles, instead of the default account's Editor role |
+
+## Serve a fine-tuned model
+
+`embed` serves the model its image was built with: `EMBED_MODEL` and `EMBED_MODEL_REVISION`, by default the base model at its pinned revision. `/health` reports both. `index` reads the same two settings and stops if `embed` serves another model, so the database never mixes vectors from two models.
+
+To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo root:
+
+1. Copy it into the build folder (git ignores it):
+   ```bash
+   gcloud storage cp -r gs://rumi-ac215-ml/models/<run_id>/model src/embed/
+   ```
+2. Build and deploy by hand as above, adding `--build-arg EMBED_MODEL=/app/embed/model --build-arg EMBED_MODEL_REVISION=<run_id>`. The automatic deploy builds the base model.
+3. Give `index` the same two settings, in `.env`: `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`.
+4. Re-index every day in the database (each needs its files in `data/`):
+   ```bash
+   for day in $(docker compose exec -T db psql -U rumi -Atc "SELECT DISTINCT day FROM items"); do
+     docker compose run --rm --no-deps -e RUMI_DAY=$day index
+   done
+   ```
+   Until a day is done, searches on it compare vectors from two models.
+5. Give the API the same two settings (`deploy-app.yml`): it recomputes the profile vectors it stored with another model.
+
+To go back: deploy without the two build arguments, remove the two lines from `.env`, and re-index.
 
 ## Measured
 

@@ -27,16 +27,17 @@ log = logging.getLogger(__name__)
 API_INTERVAL_S = 3.0  # API: 3 s between requests
 FULLTEXT_INTERVAL_S = 1.0  # full text: 1 s between requests
 RETRY_BACKOFF_S = 15.0  # without a Retry-After from arXiv: wait 15 s, then 30 s, and retry
+MAX_RETRY_AFTER_S = 300.0  # a longer Retry-After would stall the run: 5 min at most
 MAX_ATTEMPTS = 3
 
 
 def retry_wait(error: httpx.HTTPError, attempt: int) -> float:
     """Seconds to wait before retrying: arXiv's Retry-After if it sent one (with a 429 or
-    503), else 15 s, then 30 s."""
+    503), up to 5 min, else 15 s, then 30 s."""
     response = getattr(error, "response", None)  # timeouts have no response
     retry_after = response.headers.get("Retry-After", "") if response is not None else ""
     if retry_after.isdigit():
-        return float(retry_after)
+        return min(float(retry_after), MAX_RETRY_AFTER_S)
     return RETRY_BACKOFF_S * 2 ** (attempt - 1)
 
 
@@ -65,17 +66,17 @@ class ArxivClient:
     def get(self, url: str, params: dict | None = None) -> httpx.Response:
         """GET at arXiv's rate, with up to 3 attempts.
 
-        404 is returned, not retried: for us it is an answer ("this paper has
-        no HTML version"), not a failure. Other errors (timeouts, 429, 5xx) are
-        retried after the wait `retry_wait` gives.
+        A 4xx other than 429 is returned, not retried: it is an answer (404: "this paper has
+        no HTML version"; 400: a bad query, explained in the feed), and asking again won't
+        change it. Timeouts, 429 and 5xx are retried after the wait `retry_wait` gives.
         """
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self._wait_for_turn(url)
             try:
                 response = self._http.get(url, params=params)
-                if response.status_code != 404:
-                    response.raise_for_status()
-                return response
+                if response.status_code != 429 and response.status_code < 500:
+                    return response
+                response.raise_for_status()
             except httpx.HTTPError as err:
                 error = err
             finally:

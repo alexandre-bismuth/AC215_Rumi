@@ -57,3 +57,37 @@ def test_the_profile_prompt_is_the_one_training_uses():
 @pytest.mark.parametrize("texts", [[], ["x"] * (main.MAX_TEXTS + 1)])
 def test_empty_or_oversized_requests_are_refused(client, texts):
     assert client.post("/embed", json={"texts": texts}).status_code == 422
+
+
+def test_the_model_comes_from_the_image_settings(monkeypatch):
+    # A fine-tuned model is served by building the image with these two settings (README).
+    import importlib
+
+    monkeypatch.setenv("EMBED_MODEL", "/app/embed/model")
+    monkeypatch.setenv("EMBED_MODEL_REVISION", "20261107-120000-abc1234")
+    try:
+        configured = importlib.reload(main)
+        assert (configured.MODEL, configured.MODEL_REVISION) == (
+            "/app/embed/model", "20261107-120000-abc1234")  # fmt: skip
+    finally:
+        monkeypatch.delenv("EMBED_MODEL")
+        monkeypatch.delenv("EMBED_MODEL_REVISION")
+        importlib.reload(main)
+
+
+def test_only_a_hugging_face_model_is_downloaded_at_build(monkeypatch):
+    import importlib
+    import sys
+
+    import huggingface_hub
+
+    downloads = []
+    monkeypatch.setattr(
+        huggingface_hub, "snapshot_download", lambda m, revision: downloads.append(m)
+    )
+    monkeypatch.setenv("EMBED_MODEL_REVISION", "main")
+    for model in ("Qwen/Qwen3-Embedding-0.6B", "/app/embed/model"):  # a folder is copied in
+        monkeypatch.setenv("EMBED_MODEL", model)
+        sys.modules.pop("download_model", None)
+        importlib.import_module("download_model")
+    assert downloads == ["Qwen/Qwen3-Embedding-0.6B"]

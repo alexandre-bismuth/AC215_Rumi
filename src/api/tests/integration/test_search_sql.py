@@ -14,6 +14,7 @@ from datetime import date
 import psycopg
 import pytest
 import search
+import search_client
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -112,3 +113,36 @@ def test_a_search_covers_one_day_the_latest_by_default(database):
     [older] = search.search("I study accents.", day=date(2026, 10, 8))
     assert (older.chunk_id, older.score) == ("arxiv:0#c0001", pytest.approx(1))
     assert search.search("I study accents.", day=date(2026, 10, 7)) == []
+
+
+def test_a_paper_without_details_has_no_authors(database):
+    with connect() as conn:
+        conn.execute("UPDATE items SET details = NULL")
+    assert search.search("I study accents.", limit=1)[0].authors == []
+
+
+def test_a_stored_profile_vector_needs_no_embedding(database, monkeypatch):
+    monkeypatch.setattr(search, "embed_profile", lambda text: pytest.fail("embedded again"))
+    [result] = search.search("I study accents.", limit=1, vector=[0.0, 1.0, 0.0])
+    assert result.chunk_id == "arxiv:1#c0003"
+
+
+def test_the_detail_page_quotes_the_passage_closest_to_the_stored_profile(database):
+    with connect() as conn:
+        conn.execute(
+            "CREATE TABLE profiles (user_id text, embedding vector(3), embedding_model text)"
+        )
+        conn.execute("INSERT INTO profiles VALUES ('uid-ada', '[0,1,0]', %s), "
+                     "('uid-old', '[0,1,0]', 'an older model')", (search.EMBED_MODEL,))  # fmt: skip
+
+        def closest(user_id):
+            params = (user_id, search.EMBED_MODEL, "arxiv:1")
+            return conn.execute(search_client.CLOSEST_SQL, params).fetchone()
+
+        row = closest("uid-ada")
+        assert (row["text"], row["score"]) == (
+            "A classification benchmark for code",
+            pytest.approx(1),
+        )
+        assert closest("uid-old") is None  # its vector is from another model
+        assert closest("uid-grace") is None  # no profile

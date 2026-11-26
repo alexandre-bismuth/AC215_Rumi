@@ -1,4 +1,5 @@
-"""embed: an HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B.
+"""embed: an HTTP service that turns texts into vectors with Qwen3-Embedding-0.6B, or a fine-tuned
+version of it.
 
 Runs on Cloud Run with one NVIDIA L4 in us-east4, or locally on CPU for tests and the
 fallback. index sends it the day's chunks in batches; the API sends it each user's profile.
@@ -21,9 +22,13 @@ from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("embed")
 
-# The same model and revision as index, so the service's vectors match the ones in Postgres.
-MODEL = "Qwen/Qwen3-Embedding-0.6B"
-MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+# The model served, set when the image is built (Dockerfile): a Hugging Face id at a pinned
+# revision, or a fine-tuned model's folder in the image with the id of the run that trained it
+# (README, "Serve a fine-tuned model"). index checks /health against its own copy of these two.
+BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
+BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+MODEL = os.environ.get("EMBED_MODEL") or BASE_MODEL  # unset or empty: the base model
+MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION") or BASE_REVISION
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))  # to tune on the L4
 MAX_TEXTS = 256  # per request: 256 vectors are ~5 MB of JSON, well under Cloud Run's 32 MB

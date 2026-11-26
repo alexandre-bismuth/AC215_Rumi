@@ -1,0 +1,19 @@
+[
+  {
+    "displayName": "Rumi: home page",
+    "monitoredResource": {
+      "type": "uptime_url",
+      "labels": {"project_id": "rumi-ac215", "host": "frontend-924630456969.us-east4.run.app"}
+    },
+    "httpCheck": {
+      "path": "/",
+      "port": 443,
+      "useSsl": true,
+      "validateSsl": true,
+      "acceptedResponseStatusCodes": [{"statusClass": "STATUS_CLASS_2XX"}, {"statusClass": "STATUS_CLASS_3XX"}]
+    },
+    "period": "300s",
+    "timeout": "30s",
+    "selectedRegions": ["USA_OREGON", "USA_IOWA", "USA_VIRGINIA"]
+  }
+]

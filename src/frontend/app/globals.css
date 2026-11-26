@@ -1,12 +1,63 @@
-/* One stylesheet for the whole app. Colours and fonts follow the wireframes:
-   white background, navy accent, serif headings, sans-serif text. */
+/* The app's styles: Tailwind CSS, its theme, then the rules from before Tailwind.
 
+   Cascade layers, lowest priority first. Tailwind fills "theme" (its variables), "base" (Preflight,
+   its reset of the browser's defaults) and "utilities" (its classes). "legacy" holds the rules from
+   before Tailwind: above base, so they still beat Preflight; below utilities, so a class such as
+   text-grey beats them on the same element. Left outside any layer, they would beat every layer,
+   utilities included. This line must come before the import, whose own list has no "legacy". */
+@layer theme, base, legacy, components, utilities;
+@import "tailwindcss";
+
+/* The theme holds only the design tokens (direction B). "initial" switches off Tailwind's default
+   colours and type sizes, so only these exist as classes (bg-ground, text-grey, text-meta, …).
+   No page uses them yet. */
+@theme {
+  --color-*: initial;
+  --color-ground: #0F1216; /* page background */
+  --color-raised: #171B21; /* panels, inputs, figure placeholders */
+  --color-line: #262C35; /* decorative dividers only */
+  --color-edge: #5A6473; /* field and button borders */
+  --color-ink: #E9ECF1; /* titles and text */
+  --color-grey: #A1A9B5; /* secondary text */
+  --color-blue: #A9BCFF; /* only the next action and focus rings; text on it is ground */
+  --color-red: #FFB4A9; /* error text */
+
+  --text-*: initial;
+  --text-headline: 32px; /* page titles and the lead headline (serif) */
+  --text-title: 18px; /* item titles */
+  --text-body: 15px; /* text, buttons, nav */
+  --text-meta: 13px; /* meta lines */
+}
+
+/* The two typefaces, as font-serif and font-sans. next/font (app/layout.js) sets these variables on
+   <html>. "inline", as Tailwind's docs advise for a theme value that is another variable: the
+   classes then use that variable directly. */
+@theme inline {
+  --font-serif: var(--font-source-serif);
+  --font-sans: var(--font-source-sans);
+}
+
+/* ---- The rules from before Tailwind. They leave as each screen is rebuilt. ---- */
+@layer legacy {
+
+/* Preflight undone where these rules rely on the browser's defaults: "revert" puts back the
+   browser's own value. Scoped to the old classes and to the old screens (their root is a
+   <section> directly in <main>), so rebuilt screens get Tailwind's reset. */
+html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; tab-size: revert; }
+:where(main > section) h1 { font-weight: revert; }
+:where(main > section) p { margin: revert; }
+:where(main > section) a { text-decoration: revert; }
+
+/* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
+   sans-serif text. */
+/* Mapped onto direction B's tokens, so the old screens stay readable on the dark shell until each
+   is rebuilt. */
 :root {
-  --navy: #1f3a8a;
-  --text: #1f2937;
-  --muted: #6b7280;
-  --line: #e5e7eb;
-  --tint: #eef2fb;
+  --navy: var(--color-blue);
+  --text: var(--color-ink);
+  --muted: var(--color-grey);
+  --line: var(--color-line);
+  --tint: var(--color-raised);
 }
 
 * { box-sizing: border-box; }
@@ -19,33 +70,17 @@ body {
   line-height: 1.6;
 }
 
-h1 {
+:where(main > section) h1 {
   font-family: Georgia, "Times New Roman", serif;
   color: var(--navy);
   font-size: 2.2rem;
   margin: 0 0 0.5rem;
 }
 
-a { color: var(--navy); }
+:where(main > section) a { color: var(--navy); }
 
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 2rem;
-  border-bottom: 1px solid var(--line);
-}
-.topbar nav { display: flex; gap: 1.5rem; }
-.topbar nav a { text-decoration: none; color: var(--muted); }
-.logo {
-  font-family: Georgia, serif;
-  font-size: 1.4rem;
-  text-decoration: none;
-  color: var(--text);
-}
-
-/* Centered column, like the wireframes. */
-.page {
+/* Centered column, like the wireframes: the old screens, whose root is a <section>. */
+main > section {
   max-width: 720px;
   margin: 3rem auto;
   padding: 0 1rem;
@@ -74,21 +109,11 @@ a { color: var(--navy); }
 }
 .button:disabled { opacity: 0.6; cursor: wait; }
 
-/* Keyboard focus is visible on every link and control. */
-:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
-
-.footer {
-  border-top: 1px solid var(--line);
-  padding: 1.5rem;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-.status-ok { color: #15803d; }
-.status-down { color: #b91c1c; }
+/* Keyboard focus is visible on every link and control: the blue ring. */
+:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
 
 /* Section headings inside a page (digest sections, detail sections). */
-h2 {
+:where(main > section) h2 {
   font-family: Georgia, "Times New Roman", serif;
   font-weight: normal;
   font-size: 1.3rem;
@@ -99,72 +124,17 @@ h2.muted { color: var(--muted); }
 /* Small grey text under headings. */
 .note { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.8rem; }
 
-/* Sign-in page: a narrower column and full-width provider buttons. */
-.narrow { max-width: 420px; margin: 0 auto; }
-.provider {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.6rem;
-  padding: 0.7rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  font: inherit;
-}
-.provider:disabled { color: var(--muted); cursor: not-allowed; }
-
-/* Onboarding form. */
-.form { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.5rem; }
-.form label { font-weight: 600; }
-.form textarea {
-  font: inherit;
-  padding: 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  resize: vertical;
-}
-.form .checkbox { font-weight: normal; display: flex; gap: 0.5rem; align-items: center; margin-top: 0.8rem; }
-.form .button { align-self: flex-start; margin-top: 0.8rem; }
-
-/* Paper cards (digest). */
-.card { border: 1px solid var(--line); border-radius: 8px; padding: 1.1rem 1.3rem; margin: 0.8rem 0; }
-.card h3 { font-family: Georgia, serif; font-size: 1.1rem; margin: 0.4rem 0 0.2rem; }
-.card h3 a { color: var(--text); text-decoration: none; }
-.card h3 a:hover { text-decoration: underline; }
-.card p { margin: 0.3rem 0; }
-.card-top { display: flex; align-items: center; gap: 0.6rem; }
+/* Paper tags and reasons (item detail page). */
 .tag { background: var(--tint); color: var(--navy); font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 4px; }
 .why { background: var(--tint); padding: 0.5rem 0.8rem; border-radius: 4px; font-size: 0.9rem; }
-.end { margin-top: 2rem; text-align: center; }
 
-/* 👍/👎 buttons, pushed to the right of the card's top line. */
-.feedback { margin-left: auto; display: flex; align-items: center; gap: 0.3rem; }
-.feedback button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 0.15rem 0.45rem; cursor: pointer; }
-.feedback button[aria-pressed="true"] { background: var(--tint); border-color: var(--navy); }
-.error { color: #b91c1c; }
 
-/* Item detail page. */
-.top-line { margin-top: 1rem; }
-.paper-title { color: var(--text); font-size: 1.9rem; }
-.actions { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
-.actions .feedback { margin-left: auto; }
-.why h2 { margin-top: 0.3rem; color: var(--navy); }
-.abstract { margin: 1.5rem 0; border-top: 1px solid var(--line); padding-top: 1rem; }
-.abstract summary { cursor: pointer; color: var(--navy); font-family: Georgia, serif; font-size: 1.1rem; }
-.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
-.figures img { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
-.figures figcaption { font-size: 0.85rem; color: var(--muted); font-style: italic; }
-
-/* Weekly email preview: an email-sized frame. */
-.email { width: 100%; max-width: 680px; height: 1100px; border: 1px solid var(--line); border-radius: 6px; }
-.skeleton-frame { height: 480px; } /* the email's frame while it loads */
 
 /* Loading screens: grey bars in the shape of what is coming, pulsing gently. */
 .skeleton { height: 0.9rem; margin: 0.6rem 0; border-radius: 4px; background: var(--line); }
 .skeleton.short { width: 30%; }
 .skeleton-card { border-color: var(--line); }
-.skeleton, .skeleton-frame { animation: pulse 1.5s ease-in-out infinite; }
-.skeleton-frame { background: var(--tint); }
+.skeleton { animation: pulse 1.5s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.5; } }
 
 /* PendingHint: a dot after a link's text, visible while the page it opens loads. */
@@ -181,20 +151,11 @@ h2.muted { color: var(--muted); }
 .pending-hint.is-pending { animation: blink 1s ease-in-out infinite; }
 @keyframes blink { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
 
-.feedback button:disabled { opacity: 0.6; cursor: wait; }
 
 /* For people who ask their system for less motion: no pulsing, the dot shown still. */
 @media (prefers-reduced-motion: reduce) {
-  .skeleton, .skeleton-frame, .pending-hint.is-pending { animation: none; }
+  .skeleton, .pending-hint.is-pending { animation: none; }
   .pending-hint.is-pending { opacity: 1; }
 }
 
-/* Top bar, right: the page links and the account corner (AccountMenu). */
-.topbar-end { display: flex; align-items: center; gap: 1.5rem; }
-.account { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; color: var(--muted); }
-.account button { background: none; border: none; padding: 0; font: inherit; color: var(--navy); cursor: pointer; text-decoration: underline; }
-a.account { color: var(--navy); }
-
-/* Sign-in buttons that can be clicked. */
-.provider:not(:disabled) { cursor: pointer; }
-.provider:not(:disabled):hover { border-color: var(--navy); }
+} /* end of @layer legacy */
