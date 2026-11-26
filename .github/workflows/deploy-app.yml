@@ -1,18 +1,25 @@
 # Build the api and frontend images and deploy both to Cloud Run when they change on main
-# (or by hand). Same setup as deploy-embed.yml.
+# (or by hand), once CI passes on that commit. Same setup as deploy-embed.yml.
 name: Deploy app
 
 on:
   push:
     branches: [main]
-    paths: ["src/api/**", "src/frontend/**", ".github/workflows/deploy-app.yml"]
+    # What the two images are built from (src/.dockerignore filters what api's image gets).
+    paths: ["src/api/**", "src/frontend/**", "src/.dockerignore", ".github/workflows/deploy-app.yml"]
   workflow_dispatch:
 
 concurrency: deploy-app # one deploy at a time; a newer push waits for the running one
 
 jobs:
+  # The same checks as on every pull request (ci.yml): nothing is deployed unless they pass.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-24.04
+    timeout-minutes: 20 # 2-5 min usually
     permissions:
       contents: read
       id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
@@ -31,11 +38,16 @@ jobs:
         env:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
         run: test -n "$FIREBASE_API_KEY" || { echo "::error::Set the repository secret FIREBASE_API_KEY"; exit 1; }
-      # Workload Identity Federation: GCP only trusts this repository's main branch.
-      - uses: google-github-actions/auth@v3
+      # Workload Identity Federation: GCP only trusts this repository's main branch. Also an identity
+      # token for the private api, for the smoke test at the end.
+      - id: auth
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+          token_format: id_token
+          id_token_audience: ${{ env.API_URL }}
+          id_token_include_email: true
       - uses: google-github-actions/setup-gcloud@v3.0.1
       - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
       - name: Build and push
@@ -46,18 +58,9 @@ jobs:
           docker push $REPO/api:$SHA
           docker push $REPO/frontend:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
-      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
-      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
-      # and the signed-in user's token. FIREBASE_API_KEY turns sign-in on. Deployed before the
-      # api: if the api's deploy then fails, the site keeps working as before.
-      - name: Deploy frontend
-        env:
-          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
-        run: |
-          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
-            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
-            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
-            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY,SITE_URL=$APP_URL
+      # The api first: a new frontend may call routes only the new api has. The old frontend keeps
+      # working meanwhile, as long as the api only adds routes. If this deploy fails, the job stops
+      # and the site keeps its old api and frontend.
       # Private: only the frontend's service account may call it. Live search over Cloud SQL,
       # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
       # one instance is enough for now. The database password is a Secret Manager secret, mounted
@@ -71,3 +74,24 @@ jobs:
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "/secrets/postgres_password=${DB_SECRET}:latest" \
             --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"
+      # Public. github-deploy can't change who may call a service, so --allow-unauthenticated only
+      # warns here: an admin made it public once, and a redeploy keeps that. Its pages call the api
+      # with the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
+      # and the signed-in user's token. FIREBASE_API_KEY turns sign-in on.
+      - name: Deploy frontend
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
+            --allow-unauthenticated --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
+            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY,SITE_URL=$APP_URL
+      # Both answer on their real addresses: the api's /health (github-deploy's run.developer role may
+      # call it), and the home page, as a visitor sees it. Retried while a new instance starts.
+      - name: Smoke test
+        env:
+          TOKEN: ${{ steps.auth.outputs.id_token }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors --max-time 60 \
+            -H "Authorization: Bearer $TOKEN" $API_URL/health
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors --max-time 60 -o /dev/null $APP_URL/

@@ -20,7 +20,7 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 ## Deploy to Cloud Run
 
-**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
+**Automatic:** a push to `main` that changes `src/embed/` builds and deploys it once CI passes, then calls its `/health` ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
 
 **By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 

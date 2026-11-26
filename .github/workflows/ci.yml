@@ -1,17 +1,19 @@
 # Lint, test and build the code on every pull request and every push to main:
-# three jobs, side by side (docs/testing.md).
+# three jobs, side by side (docs/testing.md). The deploys run it first, on the commit they deploy.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call: # deploy-app.yml and deploy-embed.yml deploy only if it passes
 
 jobs:
   # Ruff on all the Python code, then each service's unit and integration tests, with their
   # coverage table in the log: make test fails if a service's tests cover under 50% of its code.
   python:
     runs-on: ubuntu-24.04 # pinned: ubuntu-latest moves to Ubuntu 26 on 2026-10-19
+    timeout-minutes: 30 # 5-7 min usually; a hung test fails instead of running for 6 hours
     # A throwaway Postgres with pgvector for the tests of /search's SQL (src/api).
     services:
       db:
@@ -37,6 +39,7 @@ jobs:
   # The web app: ESLint, then the production build.
   frontend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: src/frontend
@@ -56,6 +59,7 @@ jobs:
   # (several GB), and their code is tested in the python job.
   app:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0 # make test-system runs pytest with uv

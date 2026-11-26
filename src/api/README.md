@@ -103,7 +103,7 @@ The frontend sends the user's Firebase ID token as `Authorization: Bearer <token
 
 ## Deployment (Cloud Run)
 
-`.github/workflows/deploy-app.yml` deploys `api` and `frontend` on every push to `main` that changes `src/api/` or `src/frontend/`, or by hand (Actions > Deploy app > Run workflow). It builds both images, pushes them to Artifact Registry and deploys them to Cloud Run in us-east4, like `embed`.
+`.github/workflows/deploy-app.yml` deploys `api` and `frontend` on every push to `main` that changes `src/api/` or `src/frontend/`, or by hand (Actions > Deploy app > Run workflow). Once CI passes on that commit, it builds both images, pushes them to Artifact Registry and deploys them to Cloud Run in us-east4, like `embed`: `api` first, so a new frontend never calls an API without its routes. It then checks the API's `/health` and the home page.
 
 | | `api` | `frontend` |
 |---|---|---|
