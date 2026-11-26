@@ -2,10 +2,10 @@
 // files browsers and search engines ask for.
 import { expect, test } from "@playwright/test";
 
-test("a signed-out visitor sees the landing page with a real example front page", async ({ context, page, baseURL }) => {
-  // An expired sign-in: the API refuses it (401), as it refuses no sign-in on the live site.
-  await context.addCookies([{ name: "rumi_session", value: "expired", url: baseURL }]);
-  await page.goto("/");
+// The landing page shows at / only to signed-out visitors, which make app and CI don't have
+// (sign-in optional): /about shows the same page to everyone.
+test("the landing page says what Rumi is and shows a real example front page", async ({ page }) => {
+  await page.goto("/about");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today’s arXiv papers, picked for your research.");
   await expect(page.getByRole("heading", { name: "A real front page, from the example day" })).toBeVisible();
   await expect(page.getByText("Top pick.")).toBeVisible();
@@ -33,16 +33,12 @@ for (const [path, title] of [["/privacy", "Privacy"], ["/terms", "Terms"], ["/ab
 test.describe("on a 360 px phone", () => {
   test.use({ viewport: { width: 360, height: 780 } });
 
-  test("no page of lane D scrolls sideways", async ({ context, page, baseURL }) => {
-    for (const path of ["/signin", "/privacy", "/terms", "/about", "/account", "/email", "/no-such-page"]) {
+  test("no page of lane D scrolls sideways", async ({ page }) => {
+    for (const path of ["/about", "/signin", "/privacy", "/terms", "/account", "/email", "/account/deleted", "/no-such-page"]) {
       await page.goto(path);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
     }
-    await context.addCookies([{ name: "rumi_session", value: "expired", url: baseURL }]);
-    await page.goto("/"); // the landing page
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(overflow, "the landing page scrolls sideways").toBeLessThanOrEqual(0);
   });
 });
 

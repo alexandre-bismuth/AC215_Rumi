@@ -1,8 +1,8 @@
-// URL: /account — the signed-in user's account: who they are, their research description, the
-// weekly email and time zone, links to their sources and topics, sign out, and deleting their data.
+// URL: /account — the signed-in user's account: who they are, links to what Rumi knows of their
+// research (onboarding and lane A's pages own it), the weekly email and time zone, sign out, and
+// deleting their data.
 import Link from "next/link";
 import DeleteData from "@/components/account/DeleteData";
-import DescriptionForm from "@/components/account/DescriptionForm";
 import PreferencesForm from "@/components/account/PreferencesForm";
 import SignOutButton from "@/components/account/SignOutButton";
 import { Notice, Page, PageTitle } from "@/components/ui";
@@ -27,11 +27,11 @@ function Section({ id, title, children }) {
 }
 
 export default async function AccountPage() {
-  const [me, preferences, profile] = await Promise.all([apiGet("/me"), apiGet("/me/preferences"), apiGet("/profile")]);
-  if ([me.status, preferences.status, profile.status].includes(401)) {
+  const [me, preferences] = await Promise.all([apiGet("/me"), apiGet("/me/preferences")]);
+  if ([me.status, preferences.status].includes(401)) {
     signInFirst("/account");
   }
-  if (!me.data || !preferences.data || ![200, 404].includes(profile.status)) {
+  if (!me.data || !preferences.data) {
     return (
       <Page narrow>
         <PageTitle>Account</PageTitle>
@@ -53,10 +53,11 @@ export default async function AccountPage() {
 
       <div className="mt-8">
         <Section id="research" title="Your research">
-          <DescriptionForm interests={profile.data?.interests ?? ""} />
+          <p className="text-body text-grey">What Rumi ranks each day’s papers against.</p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-body">
-            <li><Link href="/account/sources" className="text-ink underline">Your sources</Link></li>
+            <li><Link href="/welcome" className="text-ink underline">Your description</Link></li>
             <li><Link href="/account/topics" className="text-ink underline">Your topics</Link></li>
+            <li><Link href="/account/sources" className="text-ink underline">Your sources</Link></li>
           </ul>
         </Section>
 

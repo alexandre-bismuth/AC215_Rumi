@@ -1,5 +1,5 @@
 // A form's "Save" button: "Saving…" while the form is sent, then "Saved" next to it until the next
-// change. Secondary, not blue: the account page has several forms and no single next action.
+// save. Secondary, not blue: on the account page, saving isn't the one next action.
 "use client";
 
 import { useFormStatus } from "react-dom";

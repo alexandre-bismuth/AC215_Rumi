@@ -1,5 +1,5 @@
-// What a signed-out visitor sees at / (app/page.js): what Rumi is, one button to start, and a real
-// front page Rumi made from the example day. The example is a file (example-day.json, made by
+// What a signed-out visitor sees at / (app/page.js), and anyone at /about: what Rumi is, one button
+// to start, and a real front page Rumi made from the example day. `children` go at the end (/about). The example is a file (example-day.json, made by
 // src/api/example_front_page.py), so this page never calls the API: it shows even when the API is
 // down, and a visitor can only ever see the example day.
 import { Button, Page } from "@/components/ui";
@@ -66,7 +66,7 @@ function Card({ item }) {
   );
 }
 
-export default function Landing() {
+export default function Landing({ children }) {
   const [lead, ...rest] = example.items;
   return (
     <Page>
@@ -121,6 +121,7 @@ export default function Landing() {
         </p>
         <Button href="/signin" variant="secondary">Build my digest</Button>
       </section>
+      {children}
     </Page>
   );
 }

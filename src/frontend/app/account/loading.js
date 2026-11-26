@@ -8,8 +8,8 @@ export default function AccountLoading() {
       <p role="status" className="sr-only">Loading your account…</p>
       <div className="mt-8 flex flex-col gap-8">
         <Skeleton className="h-5 w-2/3" />
-        <Skeleton className="h-40" />
-        <Skeleton className="h-28" />
+        <Skeleton className="h-16" />
+        <Skeleton className="h-64" />
       </div>
     </Page>
   );

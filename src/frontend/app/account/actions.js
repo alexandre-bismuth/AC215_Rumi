@@ -4,13 +4,13 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE, apiGet, apiDelete, apiPatch, apiPost } from "@/lib/api";
+import { SESSION_COOKIE, apiDelete, apiPatch } from "@/lib/api";
 
 const ERRORS = {
   0: "Not saved: Rumi's server isn't answering. Try again in a minute.",
   401: "Not saved: your sign-in has expired. Sign in again.",
   409: "Not saved: this email address already belongs to another Rumi account.",
-  422: "Not saved: Rumi couldn't read this. Check it and try again.",
+  422: "Not saved: Rumi didn't accept this time zone. Choose another one.",
 };
 const failed = (error) => ERRORS[error.status] ?? ERRORS[0];
 
@@ -25,22 +25,6 @@ export async function savePreferences(previous, formData) {
     return { saved: await apiPatch("/me/preferences", change) };
   } catch (error) {
     return { error: failed(error), signIn: error.status === 401 };
-  }
-}
-
-// The research description (POST /profile). The profile still has its own copy of the weekly-email
-// choice and time zone, which nothing reads any more: they are sent as saved, so they agree.
-export async function saveDescription(previous, formData) {
-  const interests = (formData.get("interests") || "").trim();
-  if (!interests) {
-    return { error: "Not saved: describe your research in a few words.", interests };
-  }
-  const { data: preferences } = await apiGet("/me/preferences");
-  try {
-    await apiPost("/profile", { interests, weekly_email: preferences?.weekly_email ?? false, timezone: preferences?.timezone ?? "UTC" });
-    return { saved: true, interests };
-  } catch (error) {
-    return { error: failed(error), signIn: error.status === 401, interests };
   }
 }
 
