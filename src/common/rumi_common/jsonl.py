@@ -4,10 +4,12 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from rumi_common.files import atomic
+
 
 def write_jsonl(path: Path, records: list[BaseModel]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    # Readers (the next step) see the old file or the new one, never half of it.
+    with atomic(path) as tmp, tmp.open("w", encoding="utf-8") as f:
         for record in records:
             f.write(record.model_dump_json() + "\n")
 

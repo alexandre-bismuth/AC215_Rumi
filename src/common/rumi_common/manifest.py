@@ -13,6 +13,7 @@ so every manifest describes a complete run.
 import hashlib
 import json
 import os
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,7 +25,8 @@ class Run:
         self.step = step
         self.params = params  # e.g. the day, the categories, the model and its revision
         self.started_at = datetime.now(UTC)
-        self.run_id = f"{step}-{self.started_at:%Y%m%dT%H%M%SZ}"
+        # A random suffix: two runs of a step started in the same second get different ids.
+        self.run_id = f"{step}-{self.started_at:%Y%m%dT%H%M%SZ}-{secrets.token_hex(2)}"
         self.inputs = []
         self.outputs = []
 

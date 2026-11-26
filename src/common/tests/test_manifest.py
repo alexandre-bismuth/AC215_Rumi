@@ -33,3 +33,9 @@ def test_a_folder_checksum_changes_when_a_file_changes(data_dir):
     (data_dir / "a.txt").write_text("two")
     run.add_input(data_dir)
     assert run.inputs[0]["sha256"] != run.inputs[1]["sha256"]
+
+
+def test_runs_started_in_the_same_second_get_their_own_manifest():
+    first, second = Run("index", params={}), Run("index", params={})  # within one second
+    assert first.run_id != second.run_id
+    assert first.save() != second.save()  # neither overwrites nor fails
