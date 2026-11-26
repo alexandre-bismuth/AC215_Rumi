@@ -14,7 +14,6 @@ import me
 import psycopg
 import pytest
 import search
-import search_client
 from fastapi.testclient import TestClient
 from main import app
 from models import User
@@ -99,10 +98,10 @@ def test_a_change_saves_only_what_is_sent(db):
     assert client.get("/me/preferences").json() == expected
 
 
-def test_a_change_with_another_accounts_email_is_refused(db):
+def test_another_account_with_the_same_email_blocks_no_change(db):
     db.execute("INSERT INTO users (user_id, email) VALUES ('uid-old', 'dev@rumi.local')")
     response = client.patch("/me/preferences", json={"weekly_email": True})
-    assert response.status_code == 409
+    assert response.status_code == 200
 
 
 def test_the_columns_keep_the_choices_profiles_had_and_are_added_once(db):
@@ -127,12 +126,10 @@ def test_delete_me_deletes_the_user_their_profile_and_votes(db):
     client.post("/profile", json={"interests": "retrieval"})
     client.post("/feedback", json={"item_id": "arxiv:2501.12948", "vote": "up"})
     db.execute("INSERT INTO users (user_id, email) VALUES ('uid-2', 'grace@example.com')")
-    search_client._reasons["dev-user"] = {"arxiv:1": ("short", "long")}
 
     assert client.delete("/me").status_code == 204
     for table in ("users", "profiles", "feedback"):
         assert db.execute(f"SELECT user_id FROM {table}").fetchall() in ([{"user_id": "uid-2"}], [])
-    assert "dev-user" not in search_client._reasons
     assert client.delete("/me").status_code == 204  # nothing left: still done
 
 

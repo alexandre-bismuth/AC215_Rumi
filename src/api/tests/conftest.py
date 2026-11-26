@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import accounts
 import home
 import pytest
+import search
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +21,7 @@ def mock_mode(monkeypatch):
 def fake_accounts(monkeypatch):
     """accounts.py's functions on dicts instead of Postgres, so route tests need no database
     (test_accounts.py tests the real ones). Returns the votes, by (user id, paper id)."""
-    profiles, votes = {}, {}
+    profiles, votes, vectors = {}, {}, {}
 
     def save_profile(user, profile):
         profiles[user.id] = profile
@@ -32,11 +33,35 @@ def fake_accounts(monkeypatch):
     def get_votes(user_id, item_ids):
         return {i: votes[user_id, i] for i in item_ids if (user_id, i) in votes}
 
+    def store_vector(user_id, interests, vector):
+        vectors[user_id, interests] = vector
+
     monkeypatch.setattr(accounts, "save_profile", save_profile)
     monkeypatch.setattr(accounts, "get_profile", profiles.get)
     monkeypatch.setattr(accounts, "save_vote", save_vote)
     monkeypatch.setattr(accounts, "get_votes", get_votes)
+    monkeypatch.setattr(accounts, "stored_vector", lambda *key: vectors.get(key))
+    monkeypatch.setattr(accounts, "store_vector", store_vector)
     return votes
+
+
+class AnsweringDatabase:
+    """A database connection that answers /health's SELECT 1."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql):
+        return self
+
+
+@pytest.fixture
+def database_up(monkeypatch):
+    """search.connect() answers, so /health says ok without a real database."""
+    monkeypatch.setattr(search, "connect", AnsweringDatabase)
 
 
 @pytest.fixture

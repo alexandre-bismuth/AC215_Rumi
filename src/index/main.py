@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
+-- Every search reads one day's papers (the latest, by default): find them without a full scan.
+CREATE INDEX IF NOT EXISTS items_day ON items (day);
 """
 
 

@@ -15,8 +15,10 @@ from typing import Annotated
 
 import accounts
 import home
+import psycopg
+import search as retrieval
 import search_client
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from models import Digest, Feedback, Item, Profile, User
@@ -42,7 +44,7 @@ templates = Environment(
 # What is math in paper text: $$...$$, \(...\) or $...$ (not \$), as in the frontend's MathText.js.
 # The capture group makes split() return the math at odd positions.
 MATH = re.compile(r"(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)")
-latex = LatexNodes2Text()
+latex = LatexNodes2Text()  # shared by every thread: converting only reads its settings
 
 
 def plain_math(text: str) -> str:
@@ -70,10 +72,18 @@ CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_cu
 
 
 @router.get("/health")
-def health() -> dict:
-    """Liveness check, and whether visitors must sign in. The frontend's footer shows "API
-    connected"; its sign-in page offers the development user only when sign-in is optional."""
-    return {"status": "ok", "sign_in": "required" if sign_in_required() else "optional"}
+def health(response: Response) -> dict:
+    """Whether the API and its database answer (else a 503), and whether visitors must sign in.
+    The frontend's footer shows "API connected"; its sign-in page offers the development user only
+    when sign-in is optional."""
+    try:
+        with retrieval.connect() as conn:
+            conn.execute("SELECT 1")
+        status = "ok"
+    except (retrieval.Unavailable, psycopg.Error):
+        response.status_code = 503
+        status = "database unavailable"
+    return {"status": status, "sign_in": "required" if sign_in_required() else "optional"}
 
 
 @router.get("/me")
