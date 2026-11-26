@@ -20,6 +20,7 @@ import google.auth.exceptions
 import home
 import httpx
 import me
+import onboarding
 import paper
 import psycopg
 import search
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
     try:
         accounts.create_tables()
         me.create_columns()  # the preferences, on users
+        onboarding.create_tables()  # topics and sources (they reference users)
         home.create_tables()
         chat.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
@@ -51,6 +53,7 @@ app.include_router(search.router)
 app.include_router(context_search.router)
 app.include_router(home.router)
 app.include_router(me.router)
+app.include_router(onboarding.router)
 app.include_router(chat.router)
 app.include_router(paper.router)
 

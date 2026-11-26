@@ -171,11 +171,9 @@ def test_the_full_text_is_read_with_numbered_sections(db, gemini):
 
 
 def test_research_mode_reads_the_users_sources(db, gemini):
-    # Lane A's table (sources.py), with only the columns read here.
-    db.execute(
-        "CREATE TABLE sources (user_id text, kind text, title text, text text, created_at "
-        "timestamptz DEFAULT now())"
-    )
+    # Lane A's table (sources.py), made at startup; its rows point to users.
+    db.execute("INSERT INTO users (user_id, email) VALUES ('dev-user', 'dev@rumi.local'), "
+               "('someone-else', 'else@example.com')")  # fmt: skip
     db.execute(
         "INSERT INTO sources (user_id, kind, title, text) VALUES "
         "('dev-user', 'pdf', 'cv-2026.pdf', 'I work on rerankers.'), "
