@@ -30,8 +30,9 @@ const SIGN_IN_ERRORS = {
   403: "This account gave Rumi no email address, which the weekly email needs. Use the other provider, or add an email to this account.",
 };
 
-// After a sign-in in the browser: the API checks the token, then the session starts and the user
-// goes back where they were (`next`), or to their digest, or to onboarding if they have no profile.
+// After a sign-in in the browser: the API checks the token, then the session starts. Returns
+// { go }, where to go: back where they were (`next`), or their digest, or onboarding if they have
+// no profile. The browser then loads that page in full, so the top bar sees the new session.
 export async function startSession(token, next) {
   const me = await apiGet("/me", { token });
   if (me.status !== 200) {
@@ -39,7 +40,7 @@ export async function startSession(token, next) {
   }
   await setSession(token);
   const profile = await apiGet("/profile", { token });
-  redirect(sitePath(next) ?? (profile.status === 200 ? "/digest" : "/"));
+  return { go: sitePath(next) ?? (profile.status === 200 ? "/digest" : "/") };
 }
 
 // Firebase renewed the token (hourly, while a page is open): keep the new one.

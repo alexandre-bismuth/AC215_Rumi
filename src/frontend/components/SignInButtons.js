@@ -34,28 +34,39 @@ export default function SignInButtons({ apiKey, next }) {
   // credential }. Signing in with `other` then links `from` to the same account.
   const [link, setLink] = useState(null);
 
-  // The API checks the token and the session starts; startSession redirects when it works.
+  // The API checks the token and the session starts, then the next page loads in full.
   async function finish(user) {
     const outcome = await startSession(await user.getIdToken(), next);
-    if (outcome?.error) {
-      await signOut(firebaseAuth(apiKey));
-      setError(outcome.error);
-      setStep("idle");
+    if (outcome.go) {
+      window.location.assign(outcome.go);
+      return;
     }
+    await signOut(firebaseAuth(apiKey));
+    setError(outcome.error);
+    setStep("idle");
   }
 
   useEffect(() => {
     // A visitor this browser has seen sign in before (Firebase keeps it), sent here because their
     // hour-long token expired: get a fresh one without asking. Anyone else: clear any old session.
     const auth = firebaseAuth(apiKey);
-    auth.authStateReady().then(async () => {
-      if (auth.currentUser) {
-        await finish(auth.currentUser);
-      } else {
-        await endSession();
+    auth
+      .authStateReady()
+      .then(async () => {
+        if (auth.currentUser) {
+          await finish(auth.currentUser);
+        } else {
+          await endSession();
+          setStep("idle");
+        }
+      })
+      .catch(async (e) => {
+        // e.g. offline, or the account was deleted: start over with the buttons.
+        await signOut(auth).catch(() => {});
+        await endSession().catch(() => {});
+        setError(`Your saved sign-in couldn't be renewed (${e.code ?? e.message}). Sign in again.`);
         setStep("idle");
-      }
-    });
+      });
     // Once, when the page opens; finish only uses props that don't change on this page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
