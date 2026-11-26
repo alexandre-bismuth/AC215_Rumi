@@ -9,7 +9,8 @@ import { firebaseAuth } from "@/lib/firebase";
 
 export default function SignOutButton({ apiKey }) {
   async function signOutHere() {
-    await signOut(firebaseAuth(apiKey));
+    // The session ends even if Firebase's sign-out fails, so the button never does nothing.
+    await signOut(firebaseAuth(apiKey)).catch((error) => console.error("Firebase didn't sign out:", error));
     await leave("signOut");
   }
   return <Button onClick={signOutHere}>Sign out</Button>;

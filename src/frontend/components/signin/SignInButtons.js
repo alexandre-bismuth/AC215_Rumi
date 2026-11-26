@@ -37,9 +37,10 @@ export default function SignInButtons({ apiKey, next }) {
   // credential }. Signing in with `other` then links `from` to the same account.
   const [link, setLink] = useState(null);
 
-  // The API checks the token and the session starts, then the next page loads in full.
+  // The API checks the token and the session starts, then the next page loads in full. A fresh
+  // token: the one the API just refused (an expired session) may still look valid to Firebase.
   async function finish(user) {
-    const outcome = await startSession(await user.getIdToken(), next);
+    const outcome = await startSession(await user.getIdToken(true), next);
     if (outcome.go) {
       window.location.assign(outcome.go);
       return;
@@ -52,10 +53,13 @@ export default function SignInButtons({ apiKey, next }) {
   useEffect(() => {
     // A visitor this browser has seen sign in before (Firebase keeps it), sent here because their
     // hour-long token expired: get a fresh one without asking. Anyone else: clear any old session.
+    // `active`: false once the visitor has left the page, so a late answer changes nothing.
+    let active = true;
     const auth = firebaseAuth(apiKey);
     auth
       .authStateReady()
       .then(async () => {
+        if (!active) return;
         if (auth.currentUser) {
           await finish(auth.currentUser);
         } else {
@@ -64,12 +68,16 @@ export default function SignInButtons({ apiKey, next }) {
         }
       })
       .catch(async (e) => {
+        if (!active) return;
         // e.g. offline, or the account was deleted: start over with the buttons.
         await signOut(auth).catch(() => {});
         await endSession().catch(() => {});
         setError(`Your saved sign-in couldn't be renewed (${e.code ?? e.message}). Sign in again.`);
         setStep("idle");
       });
+    return () => {
+      active = false;
+    };
     // Once, when the page opens; finish only uses props that don't change on this page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -80,8 +88,9 @@ export default function SignInButtons({ apiKey, next }) {
     try {
       const { user } = await signInWithPopup(firebaseAuth(apiKey), provider(name));
       if (link) {
-        // The same person: their `from` sign-in now opens this account too.
-        await linkWithCredential(user, link.credential).catch((e) => console.warn("not linked:", e.code));
+        // The same person: their `from` sign-in now opens this account too. If that fails, the
+        // error shows below and they can try again, or cancel.
+        await linkWithCredential(user, link.credential);
         setLink(null);
       }
       await finish(user);
@@ -101,7 +110,10 @@ export default function SignInButtons({ apiKey, next }) {
   return (
     <div className="flex flex-col gap-3">
       {link && (
-        <Notice title={`${link.email ?? "This email"} already has a Rumi account through ${link.other}.`}>
+        <Notice
+          title={`${link.email ?? "This email"} already has a Rumi account through ${link.other}.`}
+          action={<button type="button" onClick={() => setLink(null)} className="text-ink underline">Cancel</button>}
+        >
           Continue with {link.other} to open it: your {link.from} sign-in will then open it too.
         </Notice>
       )}
