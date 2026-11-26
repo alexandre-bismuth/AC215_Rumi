@@ -13,7 +13,7 @@ export default function PrivacyPage() {
     <Prose title="Privacy" lead="Rumi is a student project. It keeps what it needs to pick papers for you, and nothing for anyone else. Last updated 26 November 2026.">
       <Part title="What Rumi keeps">
         <ul>
-          <li><strong>Your account:</strong> your email address and an account number from your sign-in (Google or GitHub), and which of the two you used. Never a password: Google or GitHub checks it.</li>
+          <li><strong>Your account:</strong> your email address, and the account number Firebase gives your sign-in. Never a password: Google or GitHub checks it.</li>
           <li><strong>Your research:</strong> the description you write, the topics you follow, and the sources you add. From an uploaded PDF, Rumi keeps the text, not the file.</li>
           <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
           <li><strong>Your settings:</strong> the weekly email (on or off, the day, the time) and your time zone.</li>
@@ -37,15 +37,20 @@ export default function PrivacyPage() {
       <Part title="Who processes it">
         <ul>
           <li><strong>Google Cloud</strong> runs Rumi and its database, in the United States.</li>
-          <li><strong>Firebase Authentication</strong> (Google) handles sign-in, and keeps your email address and sign-in provider for it.</li>
+          <li><strong>Firebase Authentication</strong> (Google) handles sign-in. It keeps what Google or GitHub shares with it: your email address, name and profile photo. Rumi uses only the email address.</li>
           <li>
             <strong>Gemini</strong> (Google Cloud’s Vertex AI) writes summaries and answers chats.
             To answer you, it receives the paper, your question and, when you ask about your own
             research, your description, topics and sources. Under Google Cloud’s terms, Google
-            doesn’t use them to train its models.
+            doesn’t use them to train its models; it may keep them up to 24 hours to answer faster,
+            and log them to detect abuse.
           </li>
         </ul>
-        <p>Rumi’s logs record errors and how much each Gemini call used, never what you wrote.</p>
+        <p>
+          Rumi’s own logs record errors and how much each Gemini call used, never your description,
+          sources or chats. Google Cloud also logs each page request: its address, which includes
+          what you search for, and the IP address it came from.
+        </p>
       </Part>
 
       <Part title="Cookies">
@@ -58,8 +63,9 @@ export default function PrivacyPage() {
       <Part title="Deleting your data">
         <p>
           In your <Link href="/account">account</Link>, “Delete my data” deletes all of the above at
-          once, along with your sign-in. It can’t be undone. Until then, Rumi keeps your data for
-          as long as you have an account.
+          once. It can’t be undone. Once Google or GitHub confirms it’s you, it also deletes your
+          sign-in at Firebase; if that step fails, sign in again and delete once more. Until then,
+          Rumi keeps your data for as long as you have an account.
         </p>
       </Part>
 

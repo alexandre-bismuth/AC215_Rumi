@@ -14,8 +14,8 @@ export default function AboutPage() {
         <p>
           Hundreds of papers reach arXiv every day in machine learning and language alone. You tell
           Rumi what you work on, and each morning it gives you a front page: the few new papers
-          closest to your work, each with why it’s there. You can ask about any paper, save the ones
-          you want to keep, and get a weekly email.
+          closest to your work, each with why it’s there. You can ask about any paper and save the
+          ones you want to keep. A weekly email is coming soon.
         </p>
       </Part>
 
