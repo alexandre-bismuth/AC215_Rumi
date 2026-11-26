@@ -70,8 +70,9 @@ What the user shared:
 Return JSON with:
 - "summary": what they would type when a paper recommender asks for their research focus and \
 methodology. First person, one to three sentences, at most 60 words. Their fields, problems and \
-methods in general terms. No names of people, employers or schools, no contact details, no paper \
-titles. Empty if what they shared says nothing about research or technical work.
+methods in general terms. Leave out what they want to avoid: the summary is matched against \
+papers, and naming a field draws its papers. No names of people, employers or schools, no contact \
+details, no paper titles. Empty if what they shared says nothing about research or technical work.
 - "topics": up to 10 topic ids from the list, most relevant first, that they would want to follow. \
 Labs and companies only if they work there or clearly follow their work (at most 2)."""
 
@@ -94,7 +95,10 @@ SELECT user_id, 'description', 'Description', left(interests, %s) FROM profiles
 
 
 def create_tables(conn) -> None:
-    new = conn.execute("SELECT to_regclass('sources') IS NULL AS new").fetchone()["new"]
+    # In the schema CREATE TABLE writes to, not anywhere on the search path.
+    new = conn.execute(
+        "SELECT to_regclass(format('%I.sources', current_schema())) IS NULL AS new"
+    ).fetchone()["new"]
     conn.execute(SCHEMA)
     if new:
         conn.execute(ADOPT_OLD_PROFILES, (DESCRIPTION_MAX,))
