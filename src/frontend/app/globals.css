@@ -60,14 +60,22 @@ a { color: var(--navy); }
   border-radius: 6px;
 }
 
+/* A link or a <button>: the same look. */
 .button {
   display: inline-block;
   background: var(--navy);
   color: #fff;
   padding: 0.7rem 1.4rem;
+  border: none;
   border-radius: 6px;
+  font: inherit;
   text-decoration: none;
+  cursor: pointer;
 }
+.button:disabled { opacity: 0.6; cursor: wait; }
+
+/* Keyboard focus is visible on every link and control. */
+:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 
 .footer {
   border-top: 1px solid var(--line);
@@ -116,7 +124,7 @@ h2.muted { color: var(--muted); }
   resize: vertical;
 }
 .form .checkbox { font-weight: normal; display: flex; gap: 0.5rem; align-items: center; margin-top: 0.8rem; }
-.form .button { align-self: flex-start; border: none; font: inherit; cursor: pointer; margin-top: 0.8rem; }
+.form .button { align-self: flex-start; margin-top: 0.8rem; }
 
 /* Paper cards (digest). */
 .card { border: 1px solid var(--line); border-radius: 8px; padding: 1.1rem 1.3rem; margin: 0.8rem 0; }
@@ -149,3 +157,44 @@ h2.muted { color: var(--muted); }
 
 /* Weekly email preview: an email-sized frame. */
 .email { width: 100%; max-width: 680px; height: 1100px; border: 1px solid var(--line); border-radius: 6px; }
+.skeleton-frame { height: 480px; } /* the email's frame while it loads */
+
+/* Loading screens: grey bars in the shape of what is coming, pulsing gently. */
+.skeleton { height: 0.9rem; margin: 0.6rem 0; border-radius: 4px; background: var(--line); }
+.skeleton.short { width: 30%; }
+.skeleton-card { border-color: var(--line); }
+.skeleton, .skeleton-frame { animation: pulse 1.5s ease-in-out infinite; }
+.skeleton-frame { background: var(--tint); }
+@keyframes pulse { 50% { opacity: 0.5; } }
+
+/* PendingHint: a dot after a link's text, visible while the page it opens loads. */
+.pending-hint {
+  display: inline-block;
+  width: 0.4em;
+  height: 0.4em;
+  margin-left: 0.35em;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+  opacity: 0; /* always there, so showing it doesn't move the text */
+}
+.pending-hint.is-pending { animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+
+.feedback button:disabled { opacity: 0.6; cursor: wait; }
+
+/* For people who ask their system for less motion: no pulsing, the dot shown still. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .skeleton-frame, .pending-hint.is-pending { animation: none; }
+  .pending-hint.is-pending { opacity: 1; }
+}
+
+/* Top bar, right: the page links and the account corner (AccountMenu). */
+.topbar-end { display: flex; align-items: center; gap: 1.5rem; }
+.account { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; color: var(--muted); }
+.account button { background: none; border: none; padding: 0; font: inherit; color: var(--navy); cursor: pointer; text-decoration: underline; }
+a.account { color: var(--navy); }
+
+/* Sign-in buttons that can be clicked. */
+.provider:not(:disabled) { cursor: pointer; }
+.provider:not(:disabled):hover { border-color: var(--navy); }

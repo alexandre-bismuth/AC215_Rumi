@@ -1,0 +1,20 @@
+
+############################################################################
+############################################################################
+
+    #   #   ###         ####  ####   #   #       #   #  #####  #   #
+    ##  #  #   #       #      #   #  #   #       #  #   #       # #
+    # # #  #   #       #  ##  ####   #   #       ###    ####     #
+    #  ##  #   #       #   #  #      #   #       #  #   #        #
+    #   #   ###         ###   #       ###        #   #  #####    #
+
+    ../secrets/embed-invoker.json, the key to our cloud GPU, is missing.
+    So the embedding model runs on this machine's CPU instead (the embed
+    container). The FIRST START IS MUCH SLOWER: about 8 minutes and 25 GB
+    of disk to build it. Searches are a little slower too.
+
+    Fast path: ask the team for embed-invoker.json, put it in ../secrets/,
+    then run make app again.
+
+############################################################################
+############################################################################

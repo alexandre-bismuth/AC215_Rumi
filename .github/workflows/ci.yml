@@ -1,4 +1,5 @@
-# Lint and test the Python code on every pull request and every push to main.
+# Lint, test and build the code on every pull request and every push to main:
+# three jobs, side by side (docs/testing.md).
 name: CI
 
 on:
@@ -7,6 +8,8 @@ on:
     branches: [main]
 
 jobs:
+  # Ruff on all the Python code, then each service's unit and integration tests, with their
+  # coverage table in the log: make test fails if a service's tests cover under 50% of its code.
   python:
     runs-on: ubuntu-24.04 # pinned: ubuntu-latest moves to Ubuntu 26 on 2026-10-19
     # A throwaway Postgres with pgvector for the tests of /search's SQL (src/api).
@@ -25,5 +28,50 @@ jobs:
         with:
           version: "0.12.5"
           enable-cache: false # train's PyTorch + CUDA filled the runner's disk when saving it
+      # Three services install PyTorch with its CUDA libraries, which filled the runner's disk
+      # ("No space left on device"). These preinstalled toolchains aren't ours: ~20 GB back.
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - run: make lint
       - run: make test
+
+  # The web app: ESLint, then the production build.
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # as in its Dockerfile
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  # The app's images built and started with Docker Compose, then the system tests (tests/system)
+  # call it over HTTP. Only api and frontend (with db): the pipeline's images bring PyTorch
+  # (several GB), and their code is tested in the python job.
+  app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0 # make test-system runs pytest with uv
+        with:
+          version: "0.12.5"
+      - run: make setup # as make app: .env, the database password and the example day
+      # Example papers (SEARCH_MODE=mock), not the search: CI has no key for the GPU embed service,
+      # and the CPU embed image (11.6 GB) is too big for the runner. Written in .env because the
+      # api gets its settings from it (env_file), not from the shell. The last line wins.
+      - run: echo "SEARCH_MODE=mock" >> .env
+      # In the background, once db is healthy (--wait).
+      - run: docker compose up --detach --build --wait api frontend
+      # api and frontend have no healthcheck: wait until they answer.
+      - run: |
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:9000/health
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3000
+      - run: make test-system
+      - if: failure() # what each container printed, to see why
+        run: docker compose logs

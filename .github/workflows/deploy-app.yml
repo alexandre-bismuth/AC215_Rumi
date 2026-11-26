@@ -25,6 +25,12 @@ jobs:
       DB_SECRET: rumi-db-password # the Secret Manager secret holding the database password
     steps:
       - uses: actions/checkout@v7
+      # Sign-in needs Firebase's web key (public by design, but kept out of the repository). The api
+      # below requires a sign-in, so without the key nobody could use the app: stop before deploying.
+      - name: Check the Firebase key
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: test -n "$FIREBASE_API_KEY" || { echo "::error::Set the repository secret FIREBASE_API_KEY"; exit 1; }
       # Workload Identity Federation: GCP only trusts this repository's main branch.
       - uses: google-github-actions/auth@v3
         with:
@@ -40,10 +46,22 @@ jobs:
           docker push $REPO/api:$SHA
           docker push $REPO/frontend:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
+      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
+      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
+      # and the signed-in user's token. FIREBASE_API_KEY turns sign-in on. Deployed before the
+      # api: if the api's deploy then fails, the site keeps working as before.
+      - name: Deploy frontend
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
+            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
+            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY
       # Private: only the frontend's service account may call it. Live search over Cloud SQL,
-      # embedding queries on embed. One instance at most, since profiles and feedback are still
-      # kept in memory: a second instance wouldn't see them. The database password is a Secret
-      # Manager secret, mounted as a file where search.py reads it.
+      # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
+      # one instance is enough for now. The database password is a Secret Manager secret, mounted
+      # as a file where search.py reads it. Every user route needs a Firebase sign-in (SIGN_IN).
       - name: Deploy api
         run: |
           gcloud run deploy api --image $REPO/api:$SHA --region us-east4 --project rumi-ac215 \
@@ -52,12 +70,4 @@ jobs:
             --min-instances 0 --max-instances 1 --timeout 300 \
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "/secrets/postgres_password=${DB_SECRET}:latest" \
-            --set-env-vars "^;^SEARCH_MODE=live;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"
-      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
-      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js).
-      - name: Deploy frontend
-        run: |
-          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
-            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
-            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
-            --set-env-vars API_URL=$API_URL,API_AUTH=google
+            --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"

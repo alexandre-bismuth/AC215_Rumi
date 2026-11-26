@@ -11,13 +11,23 @@ dependencies = [
     "google-auth[requests]>=2.40",  # identity token for the embed service
     "jinja2>=3.1",  # the weekly email's HTML template
     "google-genai>=2.31",  # /context-search calls Gemini on Vertex AI
+    "pylatexenc>=2.11",  # the weekly email's math as plain text (app_routes.py)
+    "cachecontrol>=0.15",  # caches Google's public keys for checking sign-ins (users.py)
 ]
 
 [dependency-groups]
-dev = ["pytest>=9.1"]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
 
 [tool.uv]
 package = false  # a script to run, not a library to install
 
 [tool.pytest.ini_options]
 pythonpath = ["."]  # lets tests import main.py
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails

@@ -64,6 +64,24 @@ W&B also records how to reproduce the run: the exact command (data snapshot, bas
 ![Overview of the cap64 run in W&B: command, runtime, hardware](../../docs/training-run/wandb-cap64-overview.png)
 ![Configuration and final metrics of the cap64 run in W&B](../../docs/training-run/wandb-cap64-config.png)
 
+## Past votes in the ranking (`feedback_eval.py`)
+
+The app collects 👍/👎 on every paper. This script tests offline, on the same held-out researchers, whether a user's earlier votes rank their later papers better than their profile alone.
+
+- **Setup:** each researcher's ratings are put in the order they gave them. The first *n* act as their votes so far; only the later papers are ranked, and a voted paper is never ranked. Profile-only is recomputed on exactly those papers.
+- **Three rankings:** the profile's vector alone (what `/search` does today); the profile text followed by the liked titles; and the profile's vector moved toward the liked papers and away from the disliked ones, `q + α·mean(liked) − β·mean(disliked)`, normalised (Rocchio's formula from classic search engines).
+- **Choice:** *n* ∈ {5, 10, 20}, α ∈ {0.25 … 8}, β ∈ {0 … 2}, picked on validation; test is run once, for the winner. Vectors come from the `embed` service (the model `/search` uses, on its GPU): a laptop CPU takes over an hour per split.
+- **Result:** the winner is 10 votes, α = 4, β = 0.5. On test (320 researchers), NDCG@5 rises from 0.857 to **0.891**, a gain of **+0.034 [+0.015, +0.054]** (+0.076 on validation). Ranking only papers rated on a later day than the last vote, as the app would, gives +0.029 [+0.008, +0.050]. For comparison, fine-tuning gained +0.005 on test.
+- **Limit:** with α = 4 the votes outweigh the profile, so after a researcher changes topics their old votes would keep pulling toward the old one. The app should count only votes cast since the profile was last saved.
+
+```bash
+uv run python feedback_eval.py --data <snapshot dir> --split val --out feedback-val.json
+uv run python feedback_eval.py --data <snapshot dir> --split test --feedback 10 --alpha 4 --beta 0.5 \
+  --out feedback-test.json            # add --next-day to rank only later days' papers
+```
+
+It needs `gcloud auth application-default login` (an account allowed to call `embed`).
+
 ## Run
 
 ```bash
@@ -84,6 +102,16 @@ uv run python train.py --data <snapshot dir> --out /tmp/run1 --epochs 3 --lr 1e-
 ```
 
 On a synthetic snapshot (40 users, 6 topics, each disliking papers from a neighbouring topic), the validation loss fell from 1.83 to 1.00.
+
+## Tests
+
+Unit tests only (`tests/`), with no network, GPU or model download: a fake model stands in for Qwen3-Embedding, and a fake Secret Manager client for the W&B key. `uv run pytest --cov` reports **84%** of `train.py` and `evaluate.py` (`evaluate.py` 98%, `train.py` 71%).
+
+- **Tested:** building triplets (caps, users without 👎), user weights, the weighted loss against the library's own, the profile instruction on profiles only, NDCG and its baselines, the bootstrap intervals, the fresh-paper and per-month subsets, `evaluate.py` end to end on a tiny snapshot, reading the W&B key, and stopping when no GPU answers.
+- **Not tested: `train.py`'s `main`** (the trainer setup, training, saving the model and its manifest). It needs the real model (a 1.2 GB download) and minutes even on a GPU, which CI doesn't have. What checks it instead:
+  - every pipeline run on Vertex AI, whose W&B charts and `manifest.json` show the loss falling and the settings used;
+  - the tiny-model run above, which runs the same code on a laptop CPU in under a minute.
+- **Also not tested:** the `if __name__ == "__main__":` lines of both scripts (logging setup).
 
 ## Build and push
 

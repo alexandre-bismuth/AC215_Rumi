@@ -6,8 +6,12 @@ the search's results.
 """
 
 from typing import Literal
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# The IANA time-zone names, e.g. "America/New_York". Read once: the call scans the tz database.
+TIMEZONES = available_timezones()
 
 
 class Figure(BaseModel):
@@ -38,10 +42,11 @@ class Item(BaseModel):
     # Only "relevant" items have them.
     reason_short: str | None = None
     reason_long: str | None = None
+    vote: Literal["up", "down"] | None = None  # the user's 👍/👎 on it, if they gave one
 
 
 class User(BaseModel):
-    """The signed-in user. MS2 has a single development user."""
+    """The signed-in user (users.py): their Firebase uid and email, or the development user."""
 
     id: str
     email: str
@@ -56,7 +61,15 @@ class Profile(BaseModel):
     interests: str = Field(min_length=1, max_length=2000)
     weekly_email: bool = True  # opt-in, checked by default
     # read from the browser, e.g. "America/New_York"; for the email
-    timezone: str = Field("UTC", max_length=64)
+    timezone: str = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def known_timezone(cls, name: str) -> str:
+        """Refuse a name the tz database doesn't know (422): the profiles table can't check it."""
+        if name not in TIMEZONES:
+            raise ValueError("unknown time zone; use an IANA name, e.g. America/New_York")
+        return name
 
 
 class Digest(BaseModel):

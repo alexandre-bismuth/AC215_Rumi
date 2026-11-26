@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger("search")
 
 # The embed service on a Cloud Run GPU: the same model and revision that embedded the chunks.
+# Without the GPU key, make app runs it on this machine's CPU instead, at http://embed:8080.
 EMBED_URL = os.environ.get("EMBED_URL", "").rstrip("/")
 EMBED_TIMEOUT = 120  # s: waking the service after it has scaled to zero takes ~45 s
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
@@ -61,7 +62,7 @@ router = APIRouter()
 
 
 class Unavailable(Exception):
-    """A service /search needs is not set up. main.py answers 503 with this message."""
+    """A service a route needs is not set up. main.py answers 503 with this message."""
 
 
 class SearchRequest(BaseModel):
@@ -113,10 +114,13 @@ def embed_profile(text: str) -> list[float]:
     """The profile's vector, with the training instruction (chunks were embedded without one)."""
     if not EMBED_URL:
         raise Unavailable("EMBED_URL is not set: /search needs the embed service (README, Setup)")
+    # Cloud Run (always https) accepts only callers with a token; the local service (http) needs none.
+    local = EMBED_URL.startswith("http://")
+    headers = {} if local else {"Authorization": f"Bearer {embed_token()}"}
     response = httpx.post(
         f"{EMBED_URL}/embed",
         json={"texts": [text], "kind": "profile"},
-        headers={"Authorization": f"Bearer {embed_token()}"},
+        headers=headers,
         timeout=EMBED_TIMEOUT,
     )
     return response.raise_for_status().json()["vectors"][0]
@@ -125,10 +129,13 @@ def embed_profile(text: str) -> list[float]:
 def connect() -> psycopg.Connection:
     """A connection to the index; gives up after 5 s if the database is down.
 
-    autocommit: we only read, so each statement ends on its own, and no transaction stays open
-    while /context-search waits for the model.
+    autocommit: each statement ends on its own unless the caller opens a transaction (accounts.py
+    does, for writes), and none stays open while /context-search waits for the model.
     """
-    password = Path(PASSWORD_FILE).read_text().strip()
+    try:
+        password = Path(PASSWORD_FILE).read_text().strip()
+    except OSError as error:  # e.g. the API run outside Docker, without ../secrets mounted
+        raise Unavailable(f"no database password: {error}") from None
     return psycopg.connect(DATABASE_URL, password=password, row_factory=dict_row,
                            connect_timeout=5, autocommit=True)  # fmt: skip
 

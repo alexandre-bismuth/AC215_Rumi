@@ -1,0 +1,91 @@
+"""System tests: the app started by `make app`, called from outside over HTTP, as a browser would.
+
+Run: `make app`, then in a second terminal `make test-system`.
+They save a profile for the development user, replacing the one typed in the app.
+"""
+
+import re
+
+import httpx
+import pytest
+
+API = "http://localhost:9000"
+FRONTEND = "http://localhost:3000"
+TIMEOUT = 120  # s: in live mode, the first digest waits ~45 s for the embed service to wake up
+PROFILE = {"interests": "I study retrieval-augmented generation over long documents."}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def app_is_running():
+    """Stop with one clear message, rather than a failure per test, when the app isn't running."""
+    for url in (API, FRONTEND):
+        try:
+            httpx.get(url, timeout=5)
+        except httpx.TransportError:
+            pytest.exit(f"Nothing answers at {url}: start the app with `make app` first.", 1)
+
+
+def test_api_is_healthy():
+    response = httpx.get(f"{API}/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "sign_in": "optional"}  # make app needs no sign-in
+
+
+def test_home_page_answers_and_reaches_the_api():
+    response = httpx.get(FRONTEND, timeout=TIMEOUT)
+    assert response.status_code == 200
+    assert "What are you working on?" in response.text
+    assert "status-ok" in response.text  # the footer's "API connected"
+
+
+def test_digest_page_shows_the_papers_of_a_saved_profile():
+    assert httpx.post(f"{API}/profile", json=PROFILE).status_code == 200
+    response = httpx.get(f"{API}/digest", timeout=TIMEOUT)
+    assert response.status_code == 200, response.text
+    digest = response.json()
+
+    page = httpx.get(f"{FRONTEND}/digest", timeout=TIMEOUT)
+    assert page.status_code == 200
+    # Both headings are shown only when the page got the digest from the API.
+    assert "Must see" in page.text and "Relevant to you" in page.text
+    # The page shows the API's digest, whichever papers it has today.
+    assert digest["date"] in page.text
+    for item in digest["must_see"] + digest["relevant"]:
+        assert item["id"] in page.text
+
+
+def test_paper_page_shows_the_paper_picked_for_the_profile():
+    httpx.post(f"{API}/profile", json=PROFILE)
+    item = httpx.get(f"{API}/digest", timeout=TIMEOUT).json()["relevant"][0]
+    page = httpx.get(f"{FRONTEND}/items/{item['id']}", timeout=TIMEOUT)
+    assert page.status_code == 200
+    # Its arXiv link rather than its title, which the page may render as math (KaTeX).
+    assert f"https://arxiv.org/abs/{item['id'].removeprefix('arxiv:')}" in page.text
+
+
+def test_unknown_paper_shows_the_not_found_page():
+    page = httpx.get(f"{FRONTEND}/items/arxiv:0000.00000", timeout=TIMEOUT)
+    assert page.status_code == 404
+    assert "Page not found" in page.text
+
+
+def test_email_preview_page_shows_both_sections():
+    httpx.post(f"{API}/profile", json=PROFILE)
+    page = httpx.get(f"{FRONTEND}/email", timeout=TIMEOUT)
+    assert page.status_code == 200
+    # The email's headings, which the digest page doesn't have ("Must see" there).
+    assert "Must see this week" in page.text and "Relevant to you" in page.text
+
+
+def test_feedback_is_saved_and_shown_again_on_the_paper_page():
+    vote = {"item_id": "arxiv:2501.12948", "vote": "up"}  # a "Must see" paper, in both modes
+    response = httpx.post(f"{API}/feedback", json=vote)
+    assert response.status_code == 200
+    assert response.json() == {"saved": True}
+    page = httpx.get(f"{FRONTEND}/items/arxiv:2501.12948", timeout=TIMEOUT)
+    # The 👍 button comes pressed, as after a reload.
+    assert re.search(r'<button[^>]*aria-label="Good suggestion"[^>]*aria-pressed="true"', page.text)
+
+
+def test_blank_profile_is_refused():
+    assert httpx.post(f"{API}/profile", json={"interests": "   "}).status_code == 422

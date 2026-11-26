@@ -3,33 +3,33 @@
 Retrieval's /search lives in its own router file (search.py), so the two never edit the
 same file.
 
-MS2 keeps profiles and feedback in memory: they are lost when the API restarts. A database
-table replaces these two dicts once accounts are real (MS3).
+Profiles and 👍/👎 are kept in Postgres (accounts.py), in both search modes: a restart keeps
+them, and every copy of the API sees the same ones.
 """
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Annotated
 
+import accounts
 import search_client
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from models import Digest, Feedback, Item, Profile, User
-from users import get_current_user
+from pylatexenc.latex2text import LatexNodes2Text
+from users import get_current_user, sign_in_required
 
 log = logging.getLogger("app")
 router = APIRouter()
 
-# How many papers each digest section shows. MS2: a fixed number; later the list length varies
+# How many papers each digest section shows. A fixed number for now; later the list length varies
 # with the ranking's scores, between a minimum and a maximum.
 DIGEST_SIZE = 5
 # Where the email's "Read in Rumi" links point.
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
-
-profiles: dict[str, Profile] = {}  # user id -> their profile
-feedback_log: list[dict] = []  # every 👍/👎, in order
 
 # Jinja fills the email template; autoescape turns "<" in a title into "&lt;" so it can't break
 # the HTML.
@@ -38,70 +38,107 @@ templates = Environment(
     autoescape=select_autoescape(),
 )
 
+# What is math in paper text: $$...$$, \(...\) or $...$ (not \$), as in the frontend's MathText.js.
+# The capture group makes split() return the math at odd positions.
+MATH = re.compile(r"(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)")
+latex = LatexNodes2Text()
+
+
+def plain_math(text: str) -> str:
+    """Paper text with its math as plain characters, "$\\alpha$-divergence" as "α-divergence".
+
+    For the email: the app renders math with KaTeX, which needs its stylesheet and fonts, and
+    email clients drop both. Outside math, LaTeX's text escapes and ranges are undone, as in
+    MathText.js: "72--76\\%" is "72–76%".
+    """
+    parts = MATH.split(text)
+    for i, part in enumerate(parts):
+        if i % 2:
+            tex = part[2:-2] if part.startswith(("$$", "\\(")) else part[1:-1]
+            # A bare % would start a LaTeX comment and hide the rest of the math.
+            parts[i] = latex.latex_to_text(re.sub(r"(?<!\\)%", r"\\%", tex))
+        else:
+            part = re.sub(r"\\([%$&_#])", r"\1", part)
+            parts[i] = re.sub(r"(?:(?<=\w)|^)--(?=\w|$)", "–", part)
+    return "".join(parts)
+
+
+templates.filters["plain_math"] = plain_math  # used in the template as {{ text | plain_math }}
+
 CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_current_user
 
 
 @router.get("/health")
 def health() -> dict:
-    """Liveness check. The frontend's footer calls this to show "API connected"."""
-    return {"status": "ok"}
+    """Liveness check, and whether visitors must sign in. The frontend's footer shows "API
+    connected"; its sign-in page offers the development user only when sign-in is optional."""
+    return {"status": "ok", "sign_in": "required" if sign_in_required() else "optional"}
 
 
 @router.get("/me")
 def me(user: CurrentUser) -> User:
-    """The signed-in user (the development user in MS2)."""
+    """The signed-in user, or the development user when sign-in is optional and none is sent."""
     return user
 
 
 @router.post("/profile")
 def save_profile(profile: Profile, user: CurrentUser) -> Profile:
     """Onboarding: save what the user works on and their weekly-email choice."""
-    profiles[user.id] = profile
+    saved = accounts.save_profile(user, profile)
     # Never log the text itself: it is the user's own description of their work.
     log.info("profile saved: %d characters, weekly email %s", len(profile.interests),
              profile.weekly_email)  # fmt: skip
-    return profile
+    return saved
 
 
 @router.get("/profile")
 def get_profile(user: CurrentUser) -> Profile:
     """The user's saved profile, or 404 if they haven't done onboarding yet."""
-    if user.id not in profiles:
+    profile = accounts.get_profile(user.id)
+    if profile is None:
         raise HTTPException(status_code=404, detail="No profile yet")
-    return profiles[user.id]
+    return profile
 
 
 def build_digest(user: User) -> Digest:
     """The digest's two sections: the field's headlines, then papers matched to the profile."""
-    profile = profiles.get(user.id)
+    profile = accounts.get_profile(user.id)
     must_see = search_client.must_see(DIGEST_SIZE)
     shown = {item.id for item in must_see}
     # Without a profile there is nothing to match: an empty query would return arbitrary papers.
     # A paper already in "Must see" isn't repeated in "Relevant to you".
-    found = search_client.search(profile.interests, DIGEST_SIZE * 2) if profile else []
+    found = search_client.search(profile.interests, DIGEST_SIZE * 2, user.id) if profile else []
     relevant = [item for item in found if item.id not in shown]
     return Digest(date=search_client.day(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
 
 
+def with_votes(user: User, items: list[Item]) -> list[Item]:
+    """The items with the user's 👍/👎 on each, so the buttons show it after a reload."""
+    votes = accounts.get_votes(user.id, [item.id for item in items])
+    return [item.model_copy(update={"vote": votes.get(item.id)}) for item in items]
+
+
 @router.get("/digest")
 def digest(user: CurrentUser) -> Digest:
-    """Today's digest for the signed-in user."""
-    return build_digest(user)
+    """Today's digest for the signed-in user, with their votes."""
+    today = build_digest(user)
+    return today.model_copy(update={"must_see": with_votes(user, today.must_see),
+                                    "relevant": with_votes(user, today.relevant)})  # fmt: skip
 
 
 @router.get("/items/{item_id}")
-def item(item_id: str) -> Item:
-    """One paper, for its detail page. Ids look like "arxiv:2506.05176"."""
-    found = search_client.get_item(item_id)
+def item(item_id: str, user: CurrentUser) -> Item:
+    """One paper, for its detail page, with the user's vote. Ids look like "arxiv:2506.05176"."""
+    found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")
-    return found
+    return with_votes(user, [found])[0]
 
 
 @router.post("/feedback")
 def feedback(vote: Feedback, user: CurrentUser) -> dict:
-    """A 👍 or 👎. Kept for training the ranking model later (the user, the paper, the vote)."""
-    feedback_log.append({"user_id": user.id, "item_id": vote.item_id, "vote": vote.vote})
+    """A 👍 or 👎, kept for training the ranking model. A new vote on a paper replaces the old."""
+    accounts.save_vote(user, vote)
     log.info("feedback: %s on %s", vote.vote, vote.item_id)
     return {"saved": True}
 

@@ -56,8 +56,9 @@ class FakeConnection:
 
 
 @pytest.fixture(autouse=True)
-def live(monkeypatch):
-    """Live mode, with search.search() and the items table replaced by fakes."""
+def live(monkeypatch, fake_accounts):
+    """Live mode, with search.search(), the items table and the accounts tables replaced by
+    fakes."""
     monkeypatch.setenv("SEARCH_MODE", "live")
     # Best first: two chunks of paper 1, then paper 2.
     chunks = [chunk("arxiv:2610.00001", 1, ["3 Method"]),
@@ -102,6 +103,15 @@ def test_detail_page_keeps_the_reason_from_the_digest():
     item = search_client.get_item("arxiv:2610.00001")
     assert item.reason_short == "Closest passage: 3 Method"
     assert search_client.get_item("arxiv:0000.00000") is None
+
+
+def test_each_user_sees_the_reasons_of_their_own_search():
+    search_client.search("long contexts", user_id="uid-ada")
+    assert (
+        search_client.get_item("arxiv:2610.00001", "uid-ada").reason_short
+        == "Closest passage: 3 Method"
+    )
+    assert search_client.get_item("arxiv:2610.00001", "uid-grace").reason_short is None
 
 
 def test_must_see_stays_mock_in_live_mode():
