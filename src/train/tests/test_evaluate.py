@@ -1,3 +1,4 @@
+import json
 import math
 
 import evaluate
@@ -109,3 +110,79 @@ def test_subset_keeps_only_users_with_both_labels_left():
     assert ndcg5["base"]["mean"] == 1.0 and ndcg5["fine_tuned"]["mean"] < 1.0
     assert ndcg5["fine_tuned_minus_base"]["mean"] < 0
     assert evaluate.score_subset(users, scores, lambda u, i: False, 50, rng) is None
+
+
+class FakeModel:
+    """Stands in for SentenceTransformer: a word's presence decides each vector."""
+
+    def __init__(self, *args, **kwargs):
+        self.prompts = []
+
+    def encode(self, texts, prompt=None, batch_size=32, normalize_embeddings=True):
+        self.prompts.append(prompt)
+        vectors = np.array([[1.0, 0.1] if "graphs" in t else [0.1, 1.0] for t in texts])
+        return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+def test_embedding_scores_put_the_profile_instruction_on_profiles_only(monkeypatch):
+    models = []
+    monkeypatch.setattr(
+        evaluate, "SentenceTransformer", lambda *a, **k: models.append(FakeModel()) or models[-1]
+    )
+    users = [
+        {"profile": "I study graphs", "papers": ["graphs paper", "speech paper"], "labels": [1, 0]}
+    ]
+    [scores] = evaluate.embedding_scores("base", None, users, batch_size=8, gpu=False)
+    assert scores[0] > scores[1]
+    assert models[0].prompts == [evaluate.PROFILE_PROMPT, None]  # profiles, then papers
+
+
+def eval_row(profile_id, label, title, rated_at, item_id):
+    return {"profile_id": profile_id, "profile_text": f"profile {profile_id} graphs", "title": title,
+            "abstract": "abstract", "label": label, "rated_at": rated_at, "item_id": item_id}  # fmt: skip
+
+
+def test_main_writes_metrics_for_both_splits(tmp_path, monkeypatch):
+    rows = [
+        eval_row("a", 1, "graphs one", "2024-09-02", "arxiv:2409.00001"),
+        eval_row("a", 0, "speech one", "2024-09-03", "arxiv:2408.00002"),
+        eval_row("a", 1, "graphs two", "2024-10-01", "arxiv:2410.00003"),
+        eval_row("b", 0, "speech two", "2024-10-02", "arxiv:2410.00004"),
+        eval_row("b", 1, "graphs three", "2024-10-03", "arxiv:2410.00005"),
+    ]
+    for split in ("test", "val"):
+        (tmp_path / f"{split}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    (tmp_path / "manifest.json").write_text(json.dumps({"params": {"cutoff": "2024-09-01"}}))
+    monkeypatch.setattr(evaluate, "SentenceTransformer", FakeModel)
+    out = tmp_path / "run" / "metrics.json"
+    argv = ["evaluate.py", "--data", str(tmp_path), "--model", str(tmp_path / "model"),
+            "--out", str(out), "--bootstrap", "20", "--device", "cpu"]  # fmt: skip
+    monkeypatch.setattr("sys.argv", argv)
+    evaluate.main()
+    result = json.loads(out.read_text())
+    assert result["cutoff"] == "2024-09" and result["users"] == 2
+    metrics = result["metrics"]["ndcg@5"]
+    assert {"random", "bm25", "base", "fine_tuned", "fine_tuned_minus_base"} <= set(metrics)
+    assert metrics["base"]["mean"] == 1.0  # the fake ranks every graphs paper first
+    val = result["splits"]["val"]
+    assert set(val["by_month"]) == {"2024-09", "2024-10"}
+    # a's only 👎 is from 2024-08, before the cutoff: a has no fresh 👎 left, so only b counts.
+    assert val["fresh"]["users"] == 1
+
+
+def test_main_stops_when_no_user_can_be_scored(tmp_path, monkeypatch):
+    rows = [eval_row("a", 1, "graphs one", "2024-09-02", "arxiv:2409.00001")]
+    for split in ("test", "val"):
+        (tmp_path / f"{split}.jsonl").write_text(json.dumps(rows[0]))
+    argv = [
+        "evaluate.py",
+        "--data",
+        str(tmp_path),
+        "--model",
+        "base",
+        "--out",
+        str(tmp_path / "m.json"),
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit, match="no test user"):
+        evaluate.main()
