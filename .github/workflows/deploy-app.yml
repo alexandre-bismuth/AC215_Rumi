@@ -65,6 +65,8 @@ jobs:
       # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
       # one instance is enough for now. The database password is a Secret Manager secret, mounted
       # as a file where search.py reads it. Every user route needs a Firebase sign-in (SIGN_IN).
+      # Gemini (ADR 0050): Hydrogen, called as the service's own account (rumi-api needs the
+      # Vertex AI User role); without it, headlines fall back to titles and the chat is off.
       - name: Deploy api
         run: |
           gcloud run deploy api --image $REPO/api:$SHA --region us-east4 --project rumi-ac215 \
@@ -73,7 +75,7 @@ jobs:
             --min-instances 0 --max-instances 1 --timeout 300 \
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "/secrets/postgres_password=${DB_SECRET}:latest" \
-            --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"
+            --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db;LLM_LOCATION=us;SUGGEST_MODEL=gemini-4-hydrogen;SUGGEST_THINKING=medium;CHAT_MODEL=gemini-4-hydrogen;CHAT_THINKING=low"
       # Public. github-deploy can't change who may call a service, so --allow-unauthenticated only
       # warns here: an admin made it public once, and a redeploy keeps that. Its pages call the api
       # with the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
