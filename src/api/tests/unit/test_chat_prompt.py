@@ -3,6 +3,7 @@ order of the prompt and the history. A fake connection stands in for Postgres.""
 
 import chat
 import pytest
+import sources
 from models import Item
 
 PAPER = Item(
@@ -70,14 +71,19 @@ def test_a_long_paper_is_cut_at_a_chunk_and_says_so(monkeypatch):
     assert "left out for length, from Appendix A Proofs" in text
 
 
-def test_research_mode_adds_sources_and_votes_and_names_them():
+def test_research_mode_adds_sources_and_votes_and_names_them(monkeypatch):
+    shared = [
+        {"kind": "description", "title": "Description", "text": "My own words."},
+        {"kind": "pdf", "title": "cv.pdf", "text": "I build recommenders."},
+    ]
+    monkeypatch.setattr(sources, "for_chat", lambda user_id: shared)
     conn = FakeConn(
-        sources=[{"title": "cv.pdf", "text": "I build recommenders."}],
-        feedback=[{"vote": "up", "title": "Liked"}, {"vote": "down", "title": "Disliked"}],
+        feedback=[{"vote": "up", "title": "Liked"}, {"vote": "down", "title": "Disliked"}]
     )
     text, using = chat.about_user(conn, "u1", "research", "I study retrieval.")
     assert using == ["Your description", "cv.pdf", "Your votes"]
     assert "I study retrieval." in text and "I build recommenders." in text
+    assert "My own words." not in text  # the description is in the profile text already
     assert "more like: Liked" in text and "less like: Disliked" in text
     # About this paper uses neither.
     text, using = chat.about_user(conn, "u1", "paper", "I study retrieval.")
@@ -86,12 +92,13 @@ def test_research_mode_adds_sources_and_votes_and_names_them():
 
 def test_sources_are_cut_in_all_at_the_cap(monkeypatch):
     monkeypatch.setattr(chat, "SOURCES_CHARS", 10)
-    rows = [
-        {"title": "a", "text": "1234567"},
-        {"title": "b", "text": "89abcdef"},
-        {"title": "c", "text": "z"},
+    shared = [
+        {"kind": "pdf", "title": "a", "text": "1234567"},
+        {"kind": "github", "title": "b", "text": "89abcdef"},
+        {"kind": "link", "title": "c", "text": "z"},
     ]
-    assert chat.user_sources(FakeConn(sources=rows), "u1") == [
+    monkeypatch.setattr(sources, "for_chat", lambda user_id: shared)
+    assert chat.user_sources("u1") == [
         {"title": "a", "text": "1234567"}, {"title": "b", "text": "89a"},
     ]  # fmt: skip
 

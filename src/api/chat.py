@@ -25,6 +25,7 @@ import llm
 import psycopg
 import search
 import search_client
+import sources
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from google.genai import errors
@@ -265,23 +266,14 @@ def paper_text(conn: psycopg.Connection, item: Item) -> tuple[str, list[Section]
     return head + "\n\nFull text:\n" + "\n".join(parts), sections, True
 
 
-def user_sources(conn: psycopg.Connection, user_id: str) -> list[dict]:
-    """The user's sources (lane A's table, sources.py): [{title, text}], cut at SOURCES_CHARS in
-    all. Not their description, which is in their profile text already. None until that table
-    exists."""
-    try:
-        rows = conn.execute(
-            "SELECT title, text FROM sources WHERE user_id = %s AND kind <> 'description' "
-            "ORDER BY created_at",
-            (user_id,),
-        ).fetchall()
-    except psycopg.errors.UndefinedTable:
-        return []
+def user_sources(user_id: str) -> list[dict]:
+    """The user's sources, from lane A's sources.for_chat: [{title, text}], cut at SOURCES_CHARS in
+    all. Not their description, which their profile text already holds."""
     kept, size = [], 0
-    for row in rows:
-        text = (row["text"] or "")[: SOURCES_CHARS - size]
-        if text:
-            kept.append({"title": row["title"], "text": text})
+    for source in sources.for_chat(user_id):
+        text = source["text"][: SOURCES_CHARS - size]
+        if source["kind"] != "description" and text:
+            kept.append({"title": source["title"], "text": text})
             size += len(text)
     return kept
 
@@ -305,7 +297,7 @@ def about_user(conn, user_id: str, mode: Mode, interests: str | None) -> tuple[s
         parts.append(f"Their description of their research:\n{interests}")
         using.append("Your description")
     if mode == "research":
-        for source in user_sources(conn, user_id):
+        for source in user_sources(user_id):
             parts.append(f"Their source {source['title']}:\n{source['text']}")
             using.append(source["title"])
         votes = user_votes(conn, user_id)
@@ -456,7 +448,7 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
         if saved:
             return saved
         profile = accounts.get_profile(user.id)
-        titles = [s["title"] for s in user_sources(conn, user.id)] if mode == "research" else []
+        titles = [s["title"] for s in user_sources(user.id)] if mode == "research" else []
         level = get_level(conn, user.id)
     user_text = profile.interests if profile else "They haven't told Rumi about their research yet."
     if titles:
