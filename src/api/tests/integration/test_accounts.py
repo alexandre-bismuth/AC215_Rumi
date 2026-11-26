@@ -81,7 +81,8 @@ def test_the_tables_are_created_and_creating_them_again_keeps_the_rows(db):
     tables = db.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'accounts_test'"
     ).fetchall()
-    assert sorted(t["table_name"] for t in tables) == ["feedback", "profiles", "users"]
+    # Other modules create their tables at startup too.
+    assert {"feedback", "profiles", "users"} <= {t["table_name"] for t in tables}
     add_user(db)
     accounts.create_tables()  # raises if the SQL fails, unlike the API's startup
     assert count(db, "users") == 1
