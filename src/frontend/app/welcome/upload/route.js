@@ -22,6 +22,7 @@ export async function POST(request) {
       method: "POST",
       body: request.body,
       duplex: "half", // a streamed body: Node's fetch needs this
+      signal: request.signal, // stops if the browser leaves; no time limit for a slow connection
       headers: {
         "Content-Type": "application/pdf",
         "X-File-Name": request.headers.get("x-file-name") ?? "document.pdf",
