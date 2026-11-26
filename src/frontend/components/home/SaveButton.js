@@ -22,7 +22,7 @@ export default function SaveButton({ itemId, saved: initial, compact = false }) 
     setState(next);
     setFailed(false);
     startTransition(async () => {
-      const { ok, signIn } = await setSaved(itemId, next);
+      const { ok, signIn } = await setSaved(itemId, next).catch(() => ({ ok: false })); // e.g. offline
       if (signIn) {
         router.push(`/signin?next=${encodeURIComponent(pathname)}`); // the sign-in expired
       } else if (!ok) {

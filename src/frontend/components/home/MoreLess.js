@@ -26,7 +26,8 @@ export default function MoreLess({ itemId, vote: initial }) {
     setVote(choice);
     setFailed(false);
     startTransition(async () => {
-      const { ok, signIn } = await sendFeedback(itemId, choice);
+      // A failed call (no connection to this site) is a vote not saved, never a broken page.
+      const { ok, signIn } = await sendFeedback(itemId, choice).catch(() => ({ ok: false }));
       if (signIn) {
         router.push(`/signin?next=${encodeURIComponent(pathname)}`); // the sign-in expired
       } else if (!ok) {
