@@ -4,6 +4,22 @@ Rumi keeps academics up to date with new research. Every day it picks the papers
 
 Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
+## Milestone 4
+
+**Live app:** https://frontend-924630456969.us-east4.run.app
+
+| Deliverable | Where |
+|---|---|
+| The app on a laptop with one command and no setup | `make app` ([Setup](#setup), [Run](#run)) |
+| CI: lint, build and test on every pull request and push to `main` | [`ci.yml`](.github/workflows/ci.yml), [what each job runs](docs/testing.md#ci) |
+| Unit, integration and system tests, with at least 50% coverage for each service | [`docs/testing.md`](docs/testing.md) |
+| Profiles and 👍/👎 kept in Postgres | [`src/api/`](src/api/README.md#accounts-tables-accountspy) |
+
+**What changed since Milestone 3:**
+- **One command:** on a fresh clone, `make app` creates its settings and loads a real day of papers (the 112 of 2026-10-09). Without the key to our GPU, it embeds queries on the laptop's CPU and says so in a large banner.
+- **Accounts:** profiles and 👍/👎 are kept in Postgres (Cloud SQL once deployed), so a restart or a second copy of the API no longer loses them.
+- **Tests and CI:** each service's tests are split into unit and integration, and system tests call the running app. CI lints and builds the frontend, fails any service under 50% coverage, and runs the system tests against the app built with Docker Compose.
+
 ## Milestone 3
 
 **Live app:** https://frontend-924630456969.us-east4.run.app
@@ -113,7 +129,7 @@ Each container's README, linked above, gives its settings, design choices and kn
 
 ```
 docker-compose.yml     every service; `make run` starts them all
-Makefile               make app, make run, make test, make test-system, make lint
+Makefile               make app, make run, make setup, make test, make test-system, make lint
 .env.example           settings, copied to .env on the first make app or make run
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
@@ -134,7 +150,7 @@ docs/
   wireframes/          app screens
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
-  testing.md           the three kinds of tests, where each lives and how to run them
+  testing.md           the three kinds of tests, where each lives, how to run them, what CI runs
 data/                  pipeline data (created on the first run, never committed)
 ```
 
@@ -528,4 +544,4 @@ Then add it to `docker-compose.yml` (copy the `index` block), to the table in [P
 
 **Every service** uses Python 3.12 with uv, runs as a non-root user, imports only `rumi_common` and its own code, takes its data paths from `rumi_common.paths`, writes a manifest per run, and reads secrets only from `/secrets`.
 
-**Checks:** `make test` runs the tests (add a line for each new service) and `make lint` checks style with ruff. CI runs both on every pull request.
+**Checks:** `make test` runs the tests (add a line for each new service) and fails if a service's tests cover under 50% of its code; `make lint` checks style with ruff. On every pull request and push to `main`, CI runs both, lints and builds the frontend, and runs the system tests against the app started with Docker Compose ([`docs/testing.md`](docs/testing.md#ci)).
