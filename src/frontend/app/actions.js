@@ -4,7 +4,8 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
-import { SESSION_COOKIE, apiGet, apiPost } from "@/lib/api";
+import { SESSION_COOKIE, apiDelete, apiGet, apiPost } from "@/lib/api";
+import { checkItemId } from "@/lib/ids";
 
 // --- Sign-in session (components/SignInButtons.js, components/AccountMenu.js) ---
 
@@ -61,11 +62,16 @@ export async function endSession() {
 
 // --- Onboarding and 👍/👎 ---
 
-// 👍/👎 on a paper (tickets #5 and #6). Returns { ok } rather than throwing, so the buttons can
-// say whether the vote was saved, and { signIn: true } when the sign-in has expired.
+// 👍/👎 on a paper (tickets #5 and #6), or null to take the vote back. Returns { ok } rather than
+// throwing, so the buttons can say whether the vote was saved, and { signIn: true } when the
+// sign-in has expired.
 export async function sendFeedback(itemId, vote) {
+  const id = checkItemId(itemId); // from the browser: checked before it goes into a path
+  if (!id) {
+    return { ok: false };
+  }
   try {
-    await apiPost("/feedback", { item_id: itemId, vote });
+    await (vote ? apiPost("/feedback", { item_id: id, vote }) : apiDelete(`/feedback/${encodeURIComponent(id)}`));
     return { ok: true };
   } catch (error) {
     return { ok: false, signIn: error.status === 401 };

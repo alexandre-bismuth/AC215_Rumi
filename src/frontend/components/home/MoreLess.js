@@ -1,7 +1,7 @@
 // "More like this" and "Less like this": the 👍 and 👎 of POST /feedback, which train the ranking.
-// They start with the vote the API has kept (`vote`). A vote can be changed, not taken back: the
-// API keeps one vote per paper. While the API answers they are busy (aria-busy) rather than
-// disabled, which would lose the keyboard's focus. "use client": it reacts to clicks.
+// They start with the vote the API has kept (`vote`). The pressed one, clicked again, takes the
+// vote back. While the API answers they are busy (aria-busy) rather than disabled, which would
+// lose the keyboard's focus. "use client": it reacts to clicks.
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
@@ -23,11 +23,12 @@ export default function MoreLess({ itemId, vote: initial }) {
   function send(choice) {
     if (pending) return;
     const before = vote;
-    setVote(choice);
+    const next = vote === choice ? null : choice;
+    setVote(next);
     setFailed(false);
     startTransition(async () => {
       // A failed call (no connection to this site) is a vote not saved, never a broken page.
-      const { ok, signIn } = await sendFeedback(itemId, choice).catch(() => ({ ok: false }));
+      const { ok, signIn } = await sendFeedback(itemId, next).catch(() => ({ ok: false }));
       if (signIn) {
         router.push(`/signin?next=${encodeURIComponent(pathname)}`); // the sign-in expired
       } else if (!ok) {
