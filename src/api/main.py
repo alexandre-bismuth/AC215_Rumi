@@ -19,6 +19,7 @@ import google.auth.exceptions
 import home
 import httpx
 import me
+import onboarding
 import psycopg
 import search
 import uvicorn
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI):
     try:
         accounts.create_tables()
         me.create_columns()  # the preferences, on users
+        onboarding.create_tables()  # topics and sources (they reference users)
         home.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
         log.warning("accounts tables not created: %s", error)
@@ -48,6 +50,7 @@ app.include_router(search.router)
 app.include_router(context_search.router)
 app.include_router(home.router)
 app.include_router(me.router)
+app.include_router(onboarding.router)
 
 
 def unavailable(request: Request, error: Exception) -> JSONResponse:
