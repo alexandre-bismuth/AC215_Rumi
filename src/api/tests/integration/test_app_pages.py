@@ -87,7 +87,7 @@ def test_email_preview_lists_both_sections_with_links():
     html = response.text
     assert "Must see this week" in html and "Relevant to you" in html
     assert "http://localhost:3000/items/arxiv:2506.05176" in html
-    assert "Unsubscribe" in html
+    assert "http://localhost:3000/account#email" in html  # where to turn it off
 
 
 def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):

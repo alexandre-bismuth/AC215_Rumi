@@ -48,13 +48,11 @@ html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; ta
 :where(main > section) p { margin: revert; }
 :where(main > section) a { text-decoration: revert; }
 .figures figure { margin: revert; }
-.figures img, .email { display: revert; vertical-align: revert; }
+.figures img { display: revert; vertical-align: revert; }
 .feedback button { font: revert; color: revert; }
-.provider { color: revert; }
 .form textarea { color: revert; background-color: revert; }
 .form textarea::placeholder { color: revert; opacity: revert; }
 .form .checkbox input { margin: revert; font: revert; color: revert; }
-body > button { font: revert; color: revert; background-color: revert; border: revert; padding: revert; appearance: revert; } /* global-error.js */
 
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
    sans-serif text. */
@@ -132,20 +130,6 @@ h2.muted { color: var(--muted); }
 /* Small grey text under headings. */
 .note { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.8rem; }
 
-/* Sign-in page: a narrower column and full-width provider buttons. */
-.narrow { max-width: 420px; margin: 0 auto; }
-.provider {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.6rem;
-  padding: 0.7rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  font: inherit;
-}
-.provider:disabled { color: var(--muted); cursor: not-allowed; }
-
 /* Onboarding form. */
 .form { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.5rem; }
 .form label { font-weight: 600; }
@@ -181,16 +165,11 @@ h2.muted { color: var(--muted); }
 .figures img { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
 .figures figcaption { font-size: 0.85rem; color: var(--muted); font-style: italic; }
 
-/* Weekly email preview: an email-sized frame. */
-.email { width: 100%; max-width: 680px; height: 1100px; border: 1px solid var(--line); border-radius: 6px; }
-.skeleton-frame { height: 480px; } /* the email's frame while it loads */
-
 /* Loading screens: grey bars in the shape of what is coming, pulsing gently. */
 .skeleton { height: 0.9rem; margin: 0.6rem 0; border-radius: 4px; background: var(--line); }
 .skeleton.short { width: 30%; }
 .skeleton-card { border-color: var(--line); }
-.skeleton, .skeleton-frame { animation: pulse 1.5s ease-in-out infinite; }
-.skeleton-frame { background: var(--tint); }
+.skeleton { animation: pulse 1.5s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.5; } }
 
 /* PendingHint: a dot after a link's text, visible while the page it opens loads. */
@@ -211,12 +190,8 @@ h2.muted { color: var(--muted); }
 
 /* For people who ask their system for less motion: no pulsing, the dot shown still. */
 @media (prefers-reduced-motion: reduce) {
-  .skeleton, .skeleton-frame, .pending-hint.is-pending { animation: none; }
+  .skeleton, .pending-hint.is-pending { animation: none; }
   .pending-hint.is-pending { opacity: 1; }
 }
-
-/* Sign-in buttons that can be clicked. */
-.provider:not(:disabled) { cursor: pointer; }
-.provider:not(:disabled):hover { border-color: var(--navy); }
 
 } /* end of @layer legacy */
