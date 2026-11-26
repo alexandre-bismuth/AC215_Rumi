@@ -29,7 +29,7 @@ export default function LeadStory({ item }) {
 
   return (
     <article className="grid min-w-0 gap-7 rounded-sm border border-line p-5 sm:p-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-      {hasFigure ? <PaperFigure item={item} className="h-64 sm:h-80" /> : headline}
+      {hasFigure ? <PaperFigure item={item} className="h-64 sm:h-80 lg:h-auto lg:min-h-80" /> : headline}
       <div className="flex flex-col gap-3">
         {hasFigure && headline}
         {/* The paper's own title, unless the headline is still that title. */}
