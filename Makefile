@@ -60,6 +60,10 @@ test:
 test-system:
 	cd tests/system && uv run pytest
 
+# Browser tests (src/frontend/e2e) against the app make app started, at desktop and phone width.
+test-e2e:
+	cd src/frontend && npx playwright install chromium && npm run test:e2e
+
 lint:
 	uvx ruff@0.17.0 check src templates tests
 	uvx ruff@0.17.0 format --check src templates tests

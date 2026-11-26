@@ -73,5 +73,18 @@ jobs:
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:9000/health
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3000
       - run: make test-system
+      # The browser tests (Playwright, Chromium) on the same running app.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # as in the frontend's Dockerfile
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: src/frontend
+      - run: npm run test:e2e
+        working-directory: src/frontend
+      - if: failure() # screenshots and traces of the failed browser tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: src/frontend/playwright-report
       - if: failure() # what each container printed, to see why
         run: docker compose logs

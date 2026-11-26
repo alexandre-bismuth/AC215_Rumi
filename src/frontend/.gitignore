@@ -1,2 +1,5 @@
 node_modules/
 .next/
+# Playwright's reports and failure traces (npm run test:e2e)
+playwright-report/
+test-results/
