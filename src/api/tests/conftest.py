@@ -1,6 +1,9 @@
 """Shared test setup. pytest loads this file automatically."""
 
+from types import SimpleNamespace
+
 import accounts
+import home
 import pytest
 
 
@@ -34,3 +37,35 @@ def fake_accounts(monkeypatch):
     monkeypatch.setattr(accounts, "save_vote", save_vote)
     monkeypatch.setattr(accounts, "get_votes", get_votes)
     return votes
+
+
+@pytest.fixture
+def fake_home(monkeypatch):
+    """home.py's database functions on dicts instead of Postgres, and no Gemini, so route tests
+    need neither (test_home_sql.py tests the real ones). Returns the dicts: written texts by paper,
+    saved papers by user (newest first), topics followed by user, each paper's topic ids, and the
+    ids a paper search finds."""
+    data = SimpleNamespace(texts={}, saved={}, follows={}, on={}, matches=[])
+
+    def save_paper(user, item_id):
+        if item_id not in data.saved.setdefault(user.id, []):
+            data.saved[user.id].insert(0, item_id)
+
+    def topics_on(item_ids, topics, day):
+        return {i: [t for t in topics if t.id in data.on.get(i, [])] for i in item_ids}
+
+    monkeypatch.delenv("SUGGEST_MODEL", raising=False)
+    monkeypatch.setattr(
+        home, "texts", lambda ids: {i: data.texts[i] for i in ids if i in data.texts}
+    )
+    monkeypatch.setattr(home, "store_texts",
+                        lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
+    monkeypatch.setattr(home, "saved_ids", lambda user_id, ids=None: [
+        i for i in data.saved.get(user_id, []) if ids is None or i in ids])  # fmt: skip
+    monkeypatch.setattr(home, "save_paper", save_paper)
+    monkeypatch.setattr(home, "unsave_paper",
+                        lambda user_id, item_id: data.saved.get(user_id, []).remove(item_id))  # fmt: skip
+    monkeypatch.setattr(home, "followed_topics", lambda user_id: data.follows.get(user_id, []))
+    monkeypatch.setattr(home, "topics_on", topics_on)
+    monkeypatch.setattr(home, "matching_ids", lambda q: data.matches)
+    return data

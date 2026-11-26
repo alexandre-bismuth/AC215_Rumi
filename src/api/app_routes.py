@@ -118,14 +118,6 @@ def with_votes(user: User, items: list[Item]) -> list[Item]:
     return [item.model_copy(update={"vote": votes.get(item.id)}) for item in items]
 
 
-@router.get("/digest")
-def digest(user: CurrentUser) -> Digest:
-    """Today's digest for the signed-in user, with their votes."""
-    today = build_digest(user)
-    return today.model_copy(update={"must_see": with_votes(user, today.must_see),
-                                    "relevant": with_votes(user, today.relevant)})  # fmt: skip
-
-
 @router.get("/items/{item_id}")
 def item(item_id: str, user: CurrentUser) -> Item:
     """One paper, for its detail page, with the user's vote. Ids look like "arxiv:2506.05176"."""
