@@ -9,11 +9,11 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 | `evaluate` | `models/<run_id>/metrics.json`: NDCG@5 and @10 |
 | `register` | `models/<run_id>/decision.json`: whether the model became the champion, and why |
 
-**Choosing the model** ([`register.py`](register.py)). A model becomes the **champion** only if:
-- its NDCG@5 gain over the base model is clearly above 0 (the whole 95% interval), and
-- it scores at least as well as the current champion on the same test users.
+**Choosing the model** ([`register.py`](register.py)), on the **validation** users, never on test, so the test score stays an honest estimate. A model becomes the **champion** only if:
+- its validation NDCG@5 gain over the base model is clearly above 0 (the whole 95% interval), and
+- it beats the current champion's validation NDCG@5 on the same snapshot (a tie keeps the champion).
 
-Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`; the champion carries the `champion` alias. Nothing is deployed automatically: `embed` switches models by hand.
+Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`, with its test score in the description; the champion carries the `champion` alias and is the default version, both set in the same call. Nothing is deployed automatically: to serve the champion, see [`embed`'s README](../embed/README.md#serve-a-fine-tuned-model).
 
 **Status:** all four steps run real code: `prepare-data` from [`src/prepare_data/`](../prepare_data/), `train` and `evaluate` from [`src/train/`](../train/) (one image for both), and `register` here. A step's image is set in `IMAGES` in [`pipeline.py`](pipeline.py).
 

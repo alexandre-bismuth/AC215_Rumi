@@ -23,6 +23,10 @@ def test_steps_and_paths(tmp_path):
     assert "gs://rumi-ac215-ml/training-data/run1/" in train["args"]
     assert "gs://rumi-ac215-ml/models/run1/" in train["args"]
     assert train["resources"]["accelerator"]["resourceCount"] == "1"
+    # A failed train runs once more, resuming from its checkpoint (train.py).
+    assert tasks["train"]["retryPolicy"]["maxRetryCount"] == 1
+    prepare = next(e["container"] for name, e in executors.items() if "prepare" in name)
+    assert prepare["resources"]["resourceMemoryLimit"] == "16G"
     evaluate = next(e["container"] for name, e in executors.items() if "evaluate" in name)
     assert evaluate["resources"]["accelerator"]["resourceCount"] == "1"
     # One image for both steps: train uses its entrypoint, evaluate runs evaluate.py.
@@ -38,6 +42,8 @@ def test_no_gpu_runs_both_steps_on_cpu(tmp_path):
     executors = spec["deploymentSpec"]["executors"]
     train = next(e["container"] for name, e in executors.items() if "train" in name)
     assert train["resources"]["resourceMemoryLimit"] == "32G"  # enough to fine-tune on CPU
+    evaluate = next(e["container"] for name, e in executors.items() if "evaluate" in name)
+    assert evaluate["resources"]["resourceMemoryLimit"] == "32G"
 
 
 def test_existing_snapshot_skips_prepare(tmp_path):
