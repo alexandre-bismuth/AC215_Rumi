@@ -28,7 +28,8 @@ def fake_tokens(monkeypatch):
         if token not in PEOPLE:
             raise ValueError("Token expired")
         uid, email = PEOPLE[token]
-        return {"iss": "https://securetoken.google.com/rumi-ac215", "sub": uid, "email": email}
+        return {"iss": "https://securetoken.google.com/rumi-ac215", "sub": uid, "email": email,
+                "firebase": {"sign_in_provider": "github.com"}}  # fmt: skip
 
     monkeypatch.setattr(id_token, "verify_firebase_token", verify)
 
@@ -61,7 +62,9 @@ def test_an_expired_sign_in_is_refused():
 
 def test_each_signed_in_user_has_their_own_profile_and_votes(fake_accounts):
     ada, grace = signed_in("token-ada"), signed_in("token-grace")
-    assert client.get("/me", headers=ada).json() == {"id": "uid-ada", "email": "ada@example.com"}
+    assert client.get("/me", headers=ada).json() == {
+        "id": "uid-ada", "email": "ada@example.com", "provider": "github.com",
+    }  # fmt: skip
     client.post("/profile", json={"interests": "retrieval"}, headers=ada)
     assert client.get("/profile", headers=ada).json()["interests"] == "retrieval"
     assert client.get("/profile", headers=grace).status_code == 404
