@@ -1,8 +1,16 @@
-// POST /items/<id>/chat: a question to the paper's chat, answered as a stream of NDJSON events
-// (src/api/chat.py). A route handler rather than a server action: an action returns its result
-// once, when it ends, and the answer must reach the browser as it is written. It passes the API's
-// stream on as it comes, with the user's sign-in added on this server (lib/api.js), as actions do.
-import { apiFetch } from "@/lib/api";
+// /items/<id>/chat, the paper's chat, called by components/chat/ in the browser:
+// - GET: both conversations and what the chat needs to show them (GET /chat/<id> of the API);
+// - POST: a question, answered as a stream of NDJSON events (src/api/chat.py).
+// Route handlers rather than server actions: an action returns its result once, when it ends, and
+// the answer must reach the browser as it is written. The sign-in is added on this server
+// (lib/api.js), as for actions, and the API's stream is passed on as it comes.
+import { apiGet, apiStream } from "@/lib/api";
+
+export async function GET(request, { params }) {
+  const { id } = await params;
+  const { status, data } = await apiGet(`/chat/${decodeURIComponent(id)}`);
+  return Response.json(data ?? {}, { status: status || 502 }); // 0: the API can't be reached
+}
 
 export async function POST(request, { params }) {
   // Only this site's pages may post here. Server actions check this themselves; route handlers
@@ -16,14 +24,14 @@ export async function POST(request, { params }) {
   const { id } = await params;
   let answer;
   try {
-    answer = await apiFetch(`/chat/${decodeURIComponent(id)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: await request.text(),
-      signal: request.signal, // Stop in the browser closes this call too, which stops Gemini
+    // request.signal: Stop in the browser closes this call too, which stops Gemini.
+    const question = await request.json().catch(() => ({})); // the API refuses a bad one (422)
+    answer = await apiStream(`/chat/${decodeURIComponent(id)}`, question, {
+      signal: request.signal,
     });
-  } catch {
-    return Response.json({ detail: "Rumi's server isn't answering" }, { status: 502 });
+  } catch (error) {
+    const status = error.name === "AbortError" ? 499 : 502; // the reader left, or no API
+    return Response.json({ detail: "Rumi's server isn't answering" }, { status });
   }
   // no-transform: Next.js must not compress the stream, which would hold it back.
   return new Response(answer.body, {

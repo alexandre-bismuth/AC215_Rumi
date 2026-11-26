@@ -14,7 +14,7 @@ const REFUSED = {
   502: NETWORK,
   503: "Rumi can't answer right now. Try again in a minute.",
 };
-export const CUT = "Rumi couldn't finish this answer.";
+const CUT = "Rumi couldn't finish this answer.";
 
 const both = (value) => ({ paper: value, research: value });
 
@@ -87,9 +87,8 @@ export function useChat(itemId, initial) {
       setLive(null);
       controller.current = null;
       const plain = received.replace(/\[S[\d, S]+\]|[*_`#>$]/g, "");
-      setAnnouncement(
-        end.status === "done" ? `Rumi answered: ${plain}` : end.status === "stopped" ? "Stopped." : CUT,
-      );
+      // An error is read out by its notice (role="alert"), not here.
+      setAnnouncement({ done: `Rumi answered: ${plain}`, stopped: "Stopped." }[end.status] ?? "");
     };
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const reveal = () => {

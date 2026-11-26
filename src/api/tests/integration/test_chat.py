@@ -250,9 +250,14 @@ def test_stop_keeps_what_was_written(db, gemini):
     asyncio.run(read_two_events_then_stop())
     row = db.execute("SELECT text, status FROM messages WHERE role = 'model'").fetchone()
     assert row == {"text": "Qwen3 Embedding ", "status": "stopped"}
-    # A stopped answer was paid for: its counts are kept.
+    # Its counts, when Gemini sent them before the stop; on Vertex it sends them only at the end,
+    # and unknown counts are NULL, not 0.
     tokens = db.execute("SELECT input_tokens FROM chat_calls WHERE call_id = %s", (call,))
     assert tokens.fetchone() == {"input_tokens": 900}
+    db.execute("UPDATE chat_calls SET input_tokens = NULL")
+    chat.save_answer(conversation, call, "", "stopped", {**COUNTS, "input": 0}, 1.0)
+    tokens = db.execute("SELECT input_tokens, seconds FROM chat_calls WHERE call_id = %s", (call,))
+    assert tokens.fetchone() == {"input_tokens": None, "seconds": 1.5}
 
 
 def test_suggestions_are_written_once_then_kept(db, gemini):

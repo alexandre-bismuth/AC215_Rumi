@@ -1,11 +1,13 @@
 // "Ask Rumi", the paper's chat: beside the paper on wide screens, below it on phones. Two modes,
 // each with its own saved conversation. Chips say what Rumi reads to answer; answers stream in.
-// `initial` is what GET /chat/<id> returned when the page was rendered (src/api/chat.py).
+// It loads in the browser (GET /items/<id>/chat), so the paper shows without waiting for it.
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { Button, Notice, Skeleton } from "@/components/ui";
 import Answer, { plainAnswer } from "./Answer";
-import { QuestionChip, TextButton, focusRing } from "./Chip";
+import { QuestionChip, TextButton } from "./Chip";
 import Composer from "./Composer";
 import { useChat } from "./useChat";
 
@@ -18,8 +20,56 @@ const LEVELS = [
   ["practitioner", "Someone in the field"],
   ["expert", "An expert"],
 ];
+// The panel's height: the screen's, less the top bar, on wide screens; most of it on phones.
+const FRAME = "flex flex-col rounded-lg border border-line bg-raised";
+const TALL = "h-[80svh] min-h-[28rem] @min-[60rem]:h-[calc(100svh-7rem)]";
 
-export default function Chat({ itemId, initial }) {
+export default function ChatPanel({ itemId }) {
+  const [state, setState] = useState({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    let current = true;
+    fetch(`/items/${encodeURIComponent(itemId)}/chat`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!current) return;
+        if (res.status === 401) return router.push(`/signin?next=${encodeURIComponent(pathname)}`);
+        setState(res.ok ? { status: "ready", initial: await res.json() } : { status: "error" });
+      })
+      .catch(() => current && setState({ status: "error" }));
+    return () => {
+      current = false;
+    };
+  }, [itemId, attempt, router, pathname]);
+
+  if (state.status === "ready" && state.initial.available) {
+    return <Chat itemId={itemId} initial={state.initial} />;
+  }
+  return (
+    <section aria-labelledby="chat-title" aria-busy={state.status === "loading"} className={`${FRAME} gap-4 p-5`}>
+      <h2 id="chat-title" className="text-title font-semibold">Ask Rumi</h2>
+      {state.status === "loading" && (
+        <>
+          <p className="sr-only">Loading the chat…</p>
+          <Skeleton className="h-11" />
+          <Skeleton className="h-24" />
+        </>
+      )}
+      {state.status === "ready" && (
+        <p className="text-grey">The chat isn&apos;t available here: this copy of Rumi has no Gemini key.</p>
+      )}
+      {state.status === "error" && (
+        <Notice tone="error" title="The chat can't be loaded right now." action={
+          <Button size="sm" onClick={() => { setState({ status: "loading" }); setAttempt(attempt + 1); }}>Try again</Button>
+        } />
+      )}
+    </section>
+  );
+}
+
+function Chat({ itemId, initial }) {
   const chat = useChat(itemId, initial);
   const input = useRef(null);
   const tabs = useRef([]);
@@ -33,17 +83,9 @@ export default function Chat({ itemId, initial }) {
     if (box && atBottom.current) box.scrollTop = box.scrollHeight;
   }, [liveText, chat.thread.length, chat.mode, chat.followups]);
 
-  if (!initial.available) {
-    return (
-      <section aria-labelledby="chat-title" className="rounded-lg border border-line bg-raised p-5">
-        <h2 id="chat-title" className="text-title font-semibold">Ask Rumi</h2>
-        <p className="mt-2 text-grey">The chat isn&apos;t available here: this copy of Rumi has no Gemini key.</p>
-      </section>
-    );
-  }
-
   const left = Math.max(0, initial.limit - chat.used);
   const titles = Object.fromEntries(initial.sections.map((s) => [s.id, s.title]));
+  const arxivId = itemId.replace("arxiv:", "");
   const using = initial[chat.mode].using;
   const last = chat.thread.at(-1);
   const ask = (text) => {
@@ -52,21 +94,18 @@ export default function Chat({ itemId, initial }) {
     input.current?.focus();
   };
 
-  // Arrow keys move between the two tabs, as screen readers expect of a tab list.
+  // Arrow keys, Home and End move between the two tabs, as screen readers expect of a tab list.
   function onTabKey(event) {
-    const moves = { ArrowRight: 1, ArrowLeft: 1, Home: 0, End: 0 };
-    if (!(event.key in moves)) return;
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const i = event.key === "Home" ? 0 : event.key === "End" ? 1 : MODES.findIndex((m) => m.id !== chat.mode);
+    const other = MODES.findIndex((m) => m.id !== chat.mode);
+    const i = { Home: 0, End: 1 }[event.key] ?? other;
     chat.setMode(MODES[i].id);
     tabs.current[i].focus();
   }
 
   return (
-    <section
-      aria-labelledby="chat-title"
-      className="flex h-[80svh] min-h-[28rem] flex-col rounded-lg border border-line bg-raised @min-[60rem]:h-[calc(100svh-7rem)]"
-    >
+    <section aria-labelledby="chat-title" className={`${FRAME} ${TALL}`}>
       <div className="flex flex-col gap-3.5 border-b border-line px-5 pb-4 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="chat-title" className="text-title font-semibold">Ask Rumi</h2>
@@ -75,7 +114,7 @@ export default function Chat({ itemId, initial }) {
             <select
               value={chat.level}
               onChange={(event) => chat.changeLevel(event.target.value)}
-              className={`rounded-md border border-edge bg-ground px-2 py-1 text-ink ${focusRing}`}
+              className="rounded-md border border-edge bg-ground px-2 py-1 text-ink"
             >
               {LEVELS.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -99,7 +138,7 @@ export default function Chat({ itemId, initial }) {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => chat.setMode(m.id)}
                 onKeyDown={onTabKey}
-                className={`h-9 rounded-md ${selected ? "bg-line font-semibold text-ink" : "text-grey hover:text-ink"} ${focusRing}`}
+                className={`h-9 rounded-md ${selected ? "bg-line font-semibold text-ink" : "text-grey hover:text-ink"}`}
               >
                 {m.label}
               </button>
@@ -108,15 +147,16 @@ export default function Chat({ itemId, initial }) {
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <p className="text-meta text-grey">Rumi is using</p>
-          <ul className="flex flex-wrap gap-1.5 text-meta">
+          <p id="using" className="text-meta text-grey">Rumi is using</p>
+          <ul aria-labelledby="using" className="flex flex-wrap gap-1.5 text-meta">
             {using.map((name) => (
               <li key={name} className="rounded-full border border-edge px-2.5 py-1">{name}</li>
             ))}
           </ul>
           {chat.mode === "research" && using.length === 1 && (
             <p className="text-meta text-grey">
-              Rumi knows nothing of your work yet. <a href="/account/sources" className="underline hover:text-ink">Add your sources</a> for ideas that fit it.
+              Rumi knows nothing of your work yet.{" "}
+              <a href="/account/sources" className="text-ink underline">Add your sources</a> for ideas that fit it.
             </p>
           )}
         </div>
@@ -133,21 +173,19 @@ export default function Chat({ itemId, initial }) {
         }}
         className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5"
       >
-        {chat.thread.length === 0 && !chat.live && (
-          <Suggestions chat={chat} ask={ask} />
-        )}
+        {chat.thread.length === 0 && !chat.live && <Suggestions chat={chat} ask={ask} />}
 
         {chat.thread.length > 0 && (
           <ol aria-label="Conversation" className="flex flex-col gap-5">
             {chat.thread.map((message) => (
-              <li key={message.id} className={message.role === "user" ? "self-end max-w-[85%]" : ""}>
+              <li key={message.id} className={message.role === "user" ? "max-w-[85%] self-end" : ""}>
                 {message.role === "user" ? (
                   <p className="whitespace-pre-wrap rounded-[10px] bg-line px-3.5 py-2.5">{message.text}</p>
                 ) : (
                   <ModelMessage
                     message={message}
                     titles={titles}
-                    itemId={itemId}
+                    arxivId={arxivId}
                     retry={message === last && !chat.busy ? chat.retry : null}
                   />
                 )}
@@ -156,20 +194,17 @@ export default function Chat({ itemId, initial }) {
           </ol>
         )}
 
-        {chat.live && (
-          <div aria-hidden={!chat.live.text}>
-            {chat.live.text ? (
-              <Answer text={chat.live.text} titles={titles} arxivId={itemId.replace("arxiv:", "")} />
-            ) : (
-              <p className="text-grey motion-safe:animate-pulse">Reading the paper…</p>
-            )}
-          </div>
-        )}
+        {chat.live &&
+          (chat.live.text ? (
+            <Answer text={chat.live.text} titles={titles} arxivId={arxivId} />
+          ) : (
+            <p className="text-grey motion-safe:animate-pulse">Reading the paper…</p>
+          ))}
 
-        {!chat.busy && <Notice chat={chat} last={last} limit={initial.limit} />}
+        {!chat.busy && <Problem chat={chat} last={last} limit={initial.limit} />}
 
         {!chat.busy && chat.followups.length > 0 && (
-          <div className="flex flex-wrap gap-2" aria-label="Ask next">
+          <div className="flex flex-wrap gap-2">
             {chat.followups.map((q) => (
               <QuestionChip key={q} onClick={() => ask(q)} disabled={left === 0}>{q}</QuestionChip>
             ))}
@@ -204,10 +239,8 @@ function Suggestions({ chat, ask }) {
     <div className="flex flex-col gap-3">
       <p className="text-grey">{intro}</p>
       {chat.suggestions === null ? (
-        <div className="flex flex-col gap-2" aria-label="Loading suggested questions">
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="h-9 w-3/4 rounded-2xl bg-line motion-safe:animate-pulse" />
-          ))}
+        <div className="flex flex-col gap-2">
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-9 w-3/4 rounded-2xl" />)}
         </div>
       ) : (
         <div className="flex flex-col items-start gap-2">
@@ -220,7 +253,7 @@ function Suggestions({ chat, ask }) {
   );
 }
 
-function ModelMessage({ message, titles, itemId, retry }) {
+function ModelMessage({ message, titles, arxivId, retry }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     await navigator.clipboard.writeText(plainAnswer(message.text, titles));
@@ -229,7 +262,7 @@ function ModelMessage({ message, titles, itemId, retry }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      <Answer text={message.text} titles={titles} arxivId={itemId.replace("arxiv:", "")} />
+      <Answer text={message.text} titles={titles} arxivId={arxivId} />
       <div className="flex items-center gap-4">
         {message.status === "stopped" && <span className="text-meta text-grey">Stopped</span>}
         {message.status === "failed" && <span className="text-meta text-red">Cut off by an error</span>}
@@ -241,21 +274,21 @@ function ModelMessage({ message, titles, itemId, retry }) {
 }
 
 // What went wrong with the last question, in plain words, with Retry when it can help.
-function Notice({ chat, last, limit }) {
+function Problem({ chat, last, limit }) {
   if (chat.notice === "limit") {
     return (
-      <p className="text-grey">
+      <Notice title="That's today's questions.">
         You&apos;ve asked {limit} questions today, Rumi&apos;s daily limit. You can ask more tomorrow.
-      </p>
+      </Notice>
     );
   }
   const unanswered = last?.role === "user";
   if (!chat.notice && !unanswered) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p className={chat.notice ? "text-red" : "text-grey"}>{chat.notice ?? "No answer yet."}</p>
-      {unanswered && <TextButton onClick={chat.retry} className="text-body text-ink underline">Retry</TextButton>}
-    </div>
+  const retry = unanswered && <Button size="sm" onClick={chat.retry}>Retry</Button>;
+  return chat.notice ? (
+    <Notice tone="error" title={chat.notice} action={retry} />
+  ) : (
+    <Notice title="This question has no answer yet." action={retry} />
   );
 }
 

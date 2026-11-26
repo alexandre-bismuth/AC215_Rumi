@@ -6,7 +6,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { sendFeedback } from "@/app/actions";
-import { focusRing } from "@/components/chat/Chip";
+import { Button } from "@/components/ui";
 
 const CHOICES = [
   ["up", "More like this"],
@@ -33,16 +33,16 @@ export default function VoteButtons({ itemId, saved = null }) {
   return (
     <div className="flex items-center gap-5">
       {CHOICES.map(([choice, label]) => (
-        <button
+        <Button
           key={choice}
-          type="button"
+          variant="quiet"
           aria-pressed={vote === choice}
           disabled={state === "sending"}
           onClick={() => send(choice)}
-          className={`rounded py-1.5 aria-pressed:font-semibold aria-pressed:text-ink ${vote === choice ? "" : "text-grey hover:text-ink"} ${focusRing}`}
+          className="py-1.5 aria-pressed:font-semibold aria-pressed:text-ink"
         >
           {label}
-        </button>
+        </Button>
       ))}
       <span role="status" className={`text-meta ${state === "failed" ? "text-red" : "text-grey"}`}>
         {state === "saved" && "Saved"}

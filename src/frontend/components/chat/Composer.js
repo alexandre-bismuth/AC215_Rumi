@@ -3,7 +3,7 @@
 "use client";
 
 import { useId } from "react";
-import { focusRing } from "./Chip";
+import { Button } from "@/components/ui";
 
 export default function Composer({ value, onChange, onSend, onStop, busy, blocked, left, inputRef }) {
   const id = useId();
@@ -15,7 +15,7 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
   }
 
   function onKeyDown(event) {
-    // isComposing: Enter that picks a character in an input method (Japanese, Chinese) isn't a send.
+    // isComposing: an Enter that picks a character in an input method (Japanese, Chinese) isn't a send.
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
     if (event.key === "Escape" && busy) onStop();
   }
@@ -37,24 +37,14 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
           placeholder={blocked ? "No questions left today" : "Ask a question"}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
-          className={`field-sizing-content max-h-40 min-h-11 flex-1 resize-none rounded-md border border-edge bg-ground px-3 py-2.5 text-ink placeholder:text-grey disabled:opacity-60 ${focusRing}`}
+          className="field-sizing-content max-h-40 min-h-11 flex-1 resize-none rounded-md border border-edge bg-ground px-3 py-2.5 text-ink placeholder:text-grey disabled:opacity-60"
         />
         {busy ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className={`h-11 shrink-0 rounded-md border border-edge px-4 ${focusRing}`}
-          >
-            Stop
-          </button>
+          <Button onClick={onStop} className="shrink-0">Stop</Button>
         ) : (
-          <button
-            type="submit"
-            disabled={blocked || !value.trim()}
-            className={`h-11 shrink-0 rounded-md bg-blue px-4 font-semibold text-ground disabled:opacity-50 ${focusRing}`}
-          >
+          <Button type="submit" variant="primary" disabled={blocked || !value.trim()} className="shrink-0">
             Send
-          </button>
+          </Button>
         )}
       </div>
       <p className="text-meta text-grey">

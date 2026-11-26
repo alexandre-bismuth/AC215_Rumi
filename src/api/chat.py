@@ -573,6 +573,9 @@ async def answer_events(user_id, item, conversation, call, system, turns, questi
 
 def save_answer(conversation, call, answer, status, usage, first_word) -> int | None:
     """Keep the answer (if anything was written) and the call's counts; returns its id."""
+    # Gemini sends the counts with its last piece, so a stopped answer has none: NULL, not 0.
+    if usage and not usage["input"]:
+        usage = {**usage, "input": None, "cached": None, "output": None, "thinking": None}
     with search.connect() as conn:
         if usage:
             conn.execute(
