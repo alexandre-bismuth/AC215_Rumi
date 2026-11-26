@@ -29,21 +29,30 @@ const SIGN_IN_ERRORS = {
   403: "This account gave Rumi no email address, which the weekly email needs. Use the other provider, or add an email to this account.",
 };
 
+// The API checks the token (GET /me), and only a token it accepts is kept. Returns its status.
+async function keepIfValid(token) {
+  const { status } = await apiGet("/me", { token });
+  if (status === 200) {
+    await setSession(token);
+  }
+  return status;
+}
+
 // After a sign-in in the browser: the API checks the token, then the session starts. Returns
 // { go }, where to go: back where they were (`next`), or their digest, or onboarding if they have
 // no profile. The browser then loads that page in full, so the top bar sees the new session.
 export async function startSession(token, next) {
-  const me = await apiGet("/me", { token });
-  if (me.status !== 200) {
-    return { error: SIGN_IN_ERRORS[me.status] ?? "Rumi's server isn't answering. Try again in a minute." };
+  const status = await keepIfValid(token);
+  if (status !== 200) {
+    return { error: SIGN_IN_ERRORS[status] ?? "Rumi's server isn't answering. Try again in a minute." };
   }
-  await setSession(token);
   return { go: sitePath(next) ?? "/" }; // "/" sends a new user on to onboarding (app/page.js)
 }
 
-// Firebase renewed the token (hourly, while a page is open): keep the new one.
+// Firebase renewed the token (hourly, while a page is open): keep the new one. Returns whether it
+// was kept, so the account menu tries again with the next token if not.
 export async function refreshSession(token) {
-  await setSession(token);
+  return (await keepIfValid(token)) === 200;
 }
 
 export async function endSession() {
