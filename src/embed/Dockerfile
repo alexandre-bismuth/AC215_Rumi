@@ -19,6 +19,10 @@ RUN uv sync --frozen --no-dev --no-cache
 # Hugging Face; offline afterwards, so the service never uses the network. Downloaded as the
 # service's user, so the files are its own.
 ENV HF_HOME=/opt/hf
+# The model to serve (main.py): by default the base model. For a fine-tuned one, see README.
+ARG EMBED_MODEL=Qwen/Qwen3-Embedding-0.6B
+ARG EMBED_MODEL_REVISION=97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
+ENV EMBED_MODEL=$EMBED_MODEL EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION
 COPY embed/download_model.py embed/main.py ./
 USER app
 RUN python download_model.py
