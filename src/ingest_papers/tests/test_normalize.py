@@ -8,6 +8,12 @@ import pytest
 from normalize import license_of, parse_entry, parse_listing, to_item
 
 FIXTURES = Path(__file__).parent / "fixtures"
+ERROR_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <entry><id>http://arxiv.org/api/errors#incorrect_id_format_for_1234</id><title>Error</title>
+    <summary>incorrect id format for 1234</summary></entry>
+</feed>"""
 
 
 def test_parse_listing_reads_total_and_entries():
@@ -56,3 +62,8 @@ def test_to_item_without_full_text():
     _, papers = parse_listing((FIXTURES / "listing.xml").read_bytes())
     item = to_item(papers[0], None, None, "ingest_papers-test", datetime.now(UTC))
     assert item.details.fulltext_format is None
+
+
+def test_an_error_feed_raises_with_arxivs_message():
+    with pytest.raises(ValueError, match="arXiv API error: incorrect id format"):
+        parse_listing(ERROR_FEED)

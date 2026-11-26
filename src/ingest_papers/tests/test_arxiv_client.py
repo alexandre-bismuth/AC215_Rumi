@@ -55,3 +55,23 @@ def test_a_429_without_retry_after_waits_15_s(client):
     client.replies = [(429, {})]
     assert client.get("https://export.arxiv.org/html/2610.00001v1").status_code == 200
     assert gaps(client.sent_at) == [15.0]
+
+
+def test_a_long_retry_after_is_capped_at_5_min(client):
+    client.replies = [(503, {"Retry-After": "3600"})]
+    assert client.get("https://export.arxiv.org/html/2610.00001v1").status_code == 200
+    assert gaps(client.sent_at) == [300.0]
+
+
+def test_a_4xx_other_than_429_is_an_answer_not_retried(client):
+    # A bad query (400) stays bad: asking again for 45 s would change nothing.
+    client.replies = [(400, {})]
+    assert client.get("https://export.arxiv.org/api/query").status_code == 400
+    assert len(client.sent_at) == 1
+
+
+def test_giving_up_still_raises_runtime_error(client):
+    # download_fulltext catches it to fall back to the PDF.
+    client.replies = [(503, {})] * 3
+    with pytest.raises(RuntimeError, match="Giving up"):
+        client.get("https://export.arxiv.org/html/2610.00001v1")
