@@ -49,27 +49,32 @@ def generate(
     system: str | None = None,
     schema: dict | None = None,
     max_output_tokens: int | None = None,
+    usage: dict | None = None,
 ) -> str:
-    """One answer, whole. With `schema` (a JSON schema), the answer is JSON that follows it."""
+    """One answer, whole. With `schema` (a JSON schema), the answer is JSON that follows it.
+    Pass a dict as `usage` to get the call's model and token counts in it (see _log_usage)."""
     model, config = _config(use, system, schema, max_output_tokens)
     started = time.monotonic()
     response = _client().models.generate_content(model=model, contents=contents, config=config)
-    _log_usage(use, model, response.usage_metadata, started)
+    _log_usage(use, model, response.usage_metadata, started, usage)
     return response.text or ""
 
 
-def stream(use: str, contents: str | list, *, system: str | None = None) -> Iterator[str]:
-    """The answer piece by piece, as Gemini writes it. The tokens are logged at the end."""
+def stream(
+    use: str, contents: str | list, *, system: str | None = None, usage: dict | None = None
+) -> Iterator[str]:
+    """The answer piece by piece, as Gemini writes it. The tokens are logged at the end, and
+    put in `usage` if a dict is given (filled once the answer is complete)."""
     model, config = _config(use, system, None, None)
     started = time.monotonic()
-    usage = None
+    last = None
     for chunk in _client().models.generate_content_stream(
         model=model, contents=contents, config=config
     ):
-        usage = chunk.usage_metadata or usage
+        last = chunk.usage_metadata or last
         if chunk.text:
             yield chunk.text
-    _log_usage(use, model, usage, started)
+    _log_usage(use, model, last, started, usage)
 
 
 def _settings(use: str) -> tuple[str, str]:
@@ -117,16 +122,22 @@ def _client() -> genai.Client:
     )
 
 
-def _log_usage(use: str, model: str, usage, started: float) -> None:
-    """Token counts for cost tracking (thinking is billed as output). Never the prompt or answer."""
-    usage = usage or types.GenerateContentResponseUsageMetadata()
+def _log_usage(use: str, model: str, metadata, started: float, into: dict | None) -> None:
+    """Token counts for cost tracking (thinking is billed as output). Never the prompt or answer.
+    Also copied into `into`, for callers that store them (the chat, per answer)."""
+    metadata = metadata or types.GenerateContentResponseUsageMetadata()
+    counts = {
+        "model": model,
+        "input": metadata.prompt_token_count or 0,
+        "cached": metadata.cached_content_token_count or 0,
+        "output": metadata.candidates_token_count or 0,
+        "thinking": metadata.thoughts_token_count or 0,
+        "seconds": round(time.monotonic() - started, 2),
+    }
     log.info(
         "gemini %s %s: %d input tokens (%d cached), %d output + %d thinking, %.1f s",
         use,
-        model,
-        usage.prompt_token_count or 0,
-        usage.cached_content_token_count or 0,
-        usage.candidates_token_count or 0,
-        usage.thoughts_token_count or 0,
-        time.monotonic() - started,
+        *counts.values(),
     )
+    if into is not None:
+        into.update(counts)

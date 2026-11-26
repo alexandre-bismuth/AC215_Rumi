@@ -72,6 +72,20 @@ def test_tokens_are_logged_but_never_the_text(fake, caplog):
     assert "private" not in caplog.text and "An answer" not in caplog.text
 
 
+def test_the_caller_can_get_the_token_counts(fake):
+    whole, streamed = {}, {}
+    llm.generate("suggest", "Write a headline.", usage=whole)
+    pieces = llm.stream("chat", "Explain it.", usage=streamed)
+    assert next(pieces) == "An " and streamed == {}  # filled once the answer is complete
+    list(pieces)
+    for counts, model in ((whole, "gemini-suggest"), (streamed, "gemini-chat")):
+        assert counts["model"] == model
+        assert (counts["input"], counts["cached"], counts["output"], counts["thinking"]) == (
+            120, 20, 8, 30,
+        )  # fmt: skip
+        assert counts["seconds"] >= 0
+
+
 def test_no_model_set_means_unavailable(fake, monkeypatch):
     monkeypatch.delenv("CHAT_MODEL")
     with pytest.raises(llm.Unavailable, match="CHAT_MODEL"):
