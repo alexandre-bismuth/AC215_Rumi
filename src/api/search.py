@@ -45,10 +45,11 @@ CANDIDATES = 50  # the most chunks one request can ask for
 # two copies for a moment, beside index and teammates.
 POOL_SIZE = 4
 # The embedding model embed serves, as "model@revision", from the same settings as embed and
-# index. A profile's stored vector is reused only while this is unchanged (search_client.py).
+# index (empty means unset). A profile's stored vector is reused only while this is unchanged
+# (search_client.py).
 EMBED_MODEL = "{}@{}".format(
-    os.environ.get("EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
-    os.environ.get("EMBED_MODEL_REVISION", "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"),
+    os.environ.get("EMBED_MODEL") or "Qwen/Qwen3-Embedding-0.6B",
+    os.environ.get("EMBED_MODEL_REVISION") or "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
 )
 
 # One day's chunks, closest first.
