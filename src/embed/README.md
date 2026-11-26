@@ -22,6 +22,8 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 **Automatic:** a push to `main` that changes `src/embed/` builds and deploys it once CI passes, then calls its `/health` ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
 
+**Its account:** `embed` runs as `rumi-embed`, which has no roles: it reads nothing from GCP. A project owner creates it once with [`service_account.sh`](service_account.sh).
+
 **By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 
 ```bash
@@ -32,6 +34,7 @@ IMG=us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
 docker buildx build --platform linux/amd64 -f src/embed/Dockerfile \
   --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA --provenance=false --push src
 gcloud run deploy embed --image $IMG:$SHA --region us-east4 \
+  --service-account rumi-embed@rumi-ac215.iam.gserviceaccount.com \
   --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
   --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
   --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
@@ -53,6 +56,7 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 | `--min-instances 0` | Scales to zero when idle: billed only while it runs. Set 1 only for a live demo (billed the whole time) |
 | `--no-cpu-throttling` | Required with a GPU (instance-based billing) |
 | `--no-allow-unauthenticated` | Private: only accounts with the invoker role can call it |
+| `--service-account rumi-embed@…` | No roles, instead of the default account's Editor role |
 
 ## Measured
 

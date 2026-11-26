@@ -50,10 +50,12 @@ jobs:
           docker build -f src/embed/Dockerfile --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA src
           docker push $IMG:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
-      # Same settings as src/embed/README.md, "Deploy to Cloud Run".
+      # Same settings as src/embed/README.md, "Deploy to Cloud Run". It runs as rumi-embed, an account
+      # with no roles: embed reads nothing from GCP (src/embed/service_account.sh creates it).
       - name: Deploy
         run: |
           gcloud run deploy embed --image $IMG:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-embed@rumi-ac215.iam.gserviceaccount.com \
             --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
             --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
             --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
