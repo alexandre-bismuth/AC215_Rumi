@@ -6,7 +6,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import FeedbackButtons from "@/components/FeedbackButtons";
 import MathText from "@/components/MathText";
-import { apiGet } from "@/lib/api";
+import { apiGet, signInFirst } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
 
 export default async function ItemPage({ params }) {
@@ -15,6 +15,9 @@ export default async function ItemPage({ params }) {
   const itemId = decodeURIComponent(id);
   const { status, data: item } = await apiGet(`/items/${itemId}`);
 
+  if (status === 401) {
+    signInFirst(`/items/${itemId}`);
+  }
   if (status === 404) {
     notFound(); // shows app/not-found.js
   }

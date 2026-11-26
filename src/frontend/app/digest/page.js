@@ -5,7 +5,7 @@
 import Link from "next/link";
 import ItemCard from "@/components/ItemCard";
 import PendingHint from "@/components/PendingHint";
-import { apiGet } from "@/lib/api";
+import { apiGet, signInFirst } from "@/lib/api";
 
 // One section: its heading, then a card per paper, or a message when it's empty.
 function Section({ title, subtitle, items, empty }) {
@@ -29,7 +29,10 @@ function EditLink({ children }) {
 
 export default async function DigestPage() {
   // The profile only says which empty message "Relevant to you" needs: 404 means none yet.
-  const [{ data: digest }, profile] = await Promise.all([apiGet("/digest"), apiGet("/profile")]);
+  const [{ status, data: digest }, profile] = await Promise.all([apiGet("/digest"), apiGet("/profile")]);
+  if (status === 401) {
+    signInFirst("/digest");
+  }
 
   if (!digest) {
     return (

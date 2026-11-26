@@ -188,3 +188,13 @@ h2.muted { color: var(--muted); }
   .skeleton, .skeleton-frame, .pending-hint.is-pending { animation: none; }
   .pending-hint.is-pending { opacity: 1; }
 }
+
+/* Top bar, right: the page links and the account corner (AccountMenu). */
+.topbar-end { display: flex; align-items: center; gap: 1.5rem; }
+.account { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; color: var(--muted); }
+.account button { background: none; border: none; padding: 0; font: inherit; color: var(--navy); cursor: pointer; text-decoration: underline; }
+a.account { color: var(--navy); }
+
+/* Sign-in buttons that can be clicked. */
+.provider:not(:disabled) { cursor: pointer; }
+.provider:not(:disabled):hover { border-color: var(--navy); }
