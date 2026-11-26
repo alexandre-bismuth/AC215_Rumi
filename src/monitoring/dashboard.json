@@ -137,7 +137,7 @@
               "legendTemplate": "CPU",
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "resource.type=\"cloudsql_database\" metric.type=\"cloudsql.googleapis.com/database/cpu/utilization\"",
+                  "filter": "resource.type=\"cloudsql_database\" resource.label.database_id=\"rumi-ac215:rumi-db\" metric.type=\"cloudsql.googleapis.com/database/cpu/utilization\"",
                   "aggregation": {"alignmentPeriod": "60s", "perSeriesAligner": "ALIGN_MEAN"}
                 }
               }
@@ -148,7 +148,7 @@
               "legendTemplate": "connections",
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "resource.type=\"cloudsql_database\" metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\"",
+                  "filter": "resource.type=\"cloudsql_database\" resource.label.database_id=\"rumi-ac215:rumi-db\" metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\"",
                   "aggregation": {
                     "alignmentPeriod": "60s",
                     "perSeriesAligner": "ALIGN_MEAN",

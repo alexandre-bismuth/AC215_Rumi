@@ -49,5 +49,142 @@
       "mimeType": "text/markdown",
       "content": "A training pipeline run failed (its id is in the alert's labels).\n\n1. Open it: Vertex AI > Pipelines > the run; the red step's Logs tab has the error.\n2. Out of L4 capacity or quota: re-run later, or with `--no-gpu` to test the wiring.\n3. A step's code: tell its owner (prepare-data: Rachel; train, evaluate: Jackson; register: Alexandre).\n4. Nothing is promoted by a failed run: the champion model is unchanged."
     }
+  },
+  {
+    "displayName": "Rumi: site down",
+    "severity": "CRITICAL",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "The home page fails its uptime check from 2 of 3 US locations for 10 minutes",
+        "conditionThreshold": {
+          "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND resource.label.host=\"frontend-924630456969.us-east4.run.app\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "1200s",
+              "perSeriesAligner": "ALIGN_NEXT_OLDER",
+              "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+              "groupByFields": ["resource.label.*"]
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 1,
+          "duration": "600s",
+          "trigger": {"count": 1}
+        }
+      }
+    ],
+    "alertStrategy": {"autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: the site is down",
+      "mimeType": "text/markdown",
+      "content": "https://frontend-924630456969.us-east4.run.app/ hasn't answered (or answered 4xx/5xx) for 10 minutes.\n\n1. Open it yourself. Then read the frontend's errors: `gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=frontend AND severity>=ERROR' --project rumi-ac215 --freshness 1h`\n2. A new revision just deployed? Roll back: Cloud Run > frontend > Revisions > send 100% of traffic to the previous one.\n3. Say in the team chat what you found, even if it fixed itself."
+    }
+  },
+  {
+    "displayName": "Rumi: database down",
+    "severity": "CRITICAL",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "Cloud SQL rumi-db is down for 5 minutes",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloudsql_database\" AND resource.label.database_id=\"rumi-ac215:rumi-db\" AND metric.type=\"cloudsql.googleapis.com/database/up\"",
+          "aggregations": [{"alignmentPeriod": "60s", "perSeriesAligner": "ALIGN_MIN"}],
+          "comparison": "COMPARISON_LT",
+          "thresholdValue": 1,
+          "duration": "300s",
+          "trigger": {"count": 1}
+        }
+      }
+    ],
+    "alertStrategy": {"autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: the database is down",
+      "mimeType": "text/markdown",
+      "content": "Cloud SQL `rumi-db` has been down for 5 minutes: the app can't load anyone's papers.\n\n1. Its state and recent operations: Cloud SQL > rumi-db > Overview and Operations (a maintenance or a restart?).\n2. Its errors: `gcloud logging read 'resource.type=cloudsql_database AND severity>=ERROR' --project rumi-ac215 --freshness 1h`\n3. Stopped? `gcloud sql instances patch rumi-db --activation-policy ALWAYS --project rumi-ac215`\n4. Say in the team chat what you found, even if it fixed itself."
+    }
+  },
+  {
+    "displayName": "Rumi: database connections near the limit",
+    "severity": "WARNING",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "More than 20 of rumi-db's 25 connections open for 5 minutes",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloudsql_database\" AND resource.label.database_id=\"rumi-ac215:rumi-db\" AND metric.type=\"cloudsql.googleapis.com/database/postgresql/num_backends\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_MEAN",
+              "crossSeriesReducer": "REDUCE_SUM",
+              "groupByFields": ["resource.label.database_id"]
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 20,
+          "duration": "300s",
+          "trigger": {"count": 1}
+        }
+      }
+    ],
+    "alertStrategy": {"autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: database connections near the limit",
+      "mimeType": "text/markdown",
+      "content": "`rumi-db` (db-f1-micro) allows 25 connections; more than 20 have been open for 5 minutes. At 25, new requests fail.\n\n1. Who holds them: the Rumi dashboard's Cloud SQL and instance charts.\n2. The pipeline's `index` step writing while the app serves? Let it finish.\n3. If it keeps happening: fewer connections per `api` instance, or a larger tier.\n4. Say in the team chat what you found."
+    }
+  },
+  {
+    "displayName": "Rumi: memory near the limit",
+    "severity": "WARNING",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A Cloud Run service uses over 90% of its memory for 5 minutes",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"run.googleapis.com/container/memory/utilizations\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_PERCENTILE_99",
+              "crossSeriesReducer": "REDUCE_MAX",
+              "groupByFields": ["resource.label.service_name"]
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 0.9,
+          "duration": "300s",
+          "trigger": {"count": 1}
+        }
+      }
+    ],
+    "alertStrategy": {"autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: ${resource.label.service_name} is near its memory limit",
+      "mimeType": "text/markdown",
+      "content": "`${resource.label.service_name}` has used over 90% of its memory for 5 minutes. At 100%, Cloud Run restarts the instance and its requests fail.\n\n1. Since when: the Rumi dashboard; a new revision, or more traffic?\n2. Its logs: `gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=${resource.label.service_name}' --project rumi-ac215 --freshness 1h`\n3. A leak after a deploy: roll back (Cloud Run > the service > Revisions). Otherwise raise `--memory` in its deploy workflow.\n4. Say in the team chat what you found."
+    }
+  },
+  {
+    "displayName": "Rumi: no instance available",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "Cloud Run refused a request: no instance available (429)",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"cloud_run_revision\" AND log_id(\"run.googleapis.com/requests\") AND textPayload:\"no available instance\"",
+          "labelExtractors": {"service": "EXTRACT(resource.labels.service_name)"}
+        }
+      }
+    ],
+    "alertStrategy": {"notificationRateLimit": {"period": "300s"}, "autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: a service ran out of instances",
+      "mimeType": "text/markdown",
+      "content": "Cloud Run refused a request because every instance was busy and it couldn't start another (the service is in the alert's labels). Visitors got errors.\n\n1. Which and when: `gcloud logging read 'resource.type=cloud_run_revision AND textPayload:\"no available instance\"' --project rumi-ac215 --freshness 1h`\n2. At its `--max-instances` (api 1, frontend 2, embed 3)? Raise it in the deploy workflow, if the budget allows. `embed`: no L4 free in us-east4 also does this; it passes.\n3. Say in the team chat what you found."
+    }
   }
 ]

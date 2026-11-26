@@ -55,6 +55,7 @@ test:
 	cd src/pipeline && uv run pytest --cov
 	cd src/train && uv run pytest --cov
 	cd src/prepare_data && uv run pytest --cov
+	cd src/monitoring && uv run pytest --cov
 
 # The running app, called over HTTP: start it with `make app` first (docs/testing.md).
 test-system:

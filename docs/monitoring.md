@@ -16,18 +16,23 @@ Every Rumi service on GCP writes its logs to **Cloud Logging**, and its metrics 
 
 The **Rumi** dashboard (**Monitoring > Dashboards > Rumi**) shows, for each Cloud Run service, requests by response class, latency (p50 and p95), instances, cold-start time and GPU use; Cloud SQL's CPU and connections; the training pipeline's runs; errors from any service; and open alerts.
 
-Two alerts email the team. Each email says what to do.
+An uptime check loads the home page every 5 minutes from 3 US locations. Seven alerts email the team. Each email says what to do.
 
 | Alert | Fires when |
 |---|---|
 | Server errors | 3 or more 5xx responses from one Cloud Run service within 10 minutes |
 | Training pipeline failed | a Vertex AI pipeline run fails |
+| Site down | the home page fails its uptime check from 2 of the 3 locations for 10 minutes |
+| Database down | Cloud SQL `rumi-db` is down for 5 minutes |
+| Database connections near the limit | more than 20 of its 25 connections are open for 5 minutes |
+| Memory near the limit | a Cloud Run service uses over 90% of its memory for 5 minutes |
+| No instance available | Cloud Run refuses a request because every instance is busy (429) |
 
 Screenshots (last 7 days, 11/06): [traffic and latency](monitoring-dashboard/1-traffic-latency.jpg), [instances, GPU and Cloud SQL](monitoring-dashboard/2-instances-gpu-sql.jpg), [logs and alerts](monitoring-dashboard/3-logs-alerts.jpg).
 
 There is no latency alert: `embed` scales to zero, and a cold start takes 44–53 s, so it would fire on every cold start. Latency is on the dashboard.
 
-The dashboard and alerts are kept as code in [`src/monitoring/`](../src/monitoring/). A model's ranking quality is checked when it is trained, by the pipeline's `register` step ([`src/pipeline/`](../src/pipeline/)).
+The dashboard, the uptime check and the alerts are kept as code in [`src/monitoring/`](../src/monitoring/). The monthly budget's email is set on the billing account ([`budget.sh`](../src/monitoring/budget.sh)). A model's ranking quality is checked when it is trained, by the pipeline's `register` step ([`src/pipeline/`](../src/pipeline/)).
 
 ## Reading logs
 
