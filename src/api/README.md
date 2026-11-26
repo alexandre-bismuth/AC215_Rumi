@@ -20,6 +20,7 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /search/papers` with `{"q": ...}` | Papers whose title, an author or a topic matches `q` (1–200 characters), over every indexed day, 30 at most. In the body, so access logs hold no query | Done |
 | `GET /items/{id}` | One paper for its page, as the front page shows it: its `headline` and `summary`, the user's `vote`, whether they `saved` it, and `why` it's here when it is one of their picks; or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
+| `DELETE /feedback/{id}` | Takes back the user's 👍/👎 on that paper (204) | Done |
 | `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
 | `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
 | `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview. Its math is plain text ("α-divergence"): email clients can't render LaTeX | Done |

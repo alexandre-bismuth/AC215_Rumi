@@ -151,6 +151,14 @@ def feedback(vote: Feedback, user: CurrentUser) -> dict:
     return {"saved": True}
 
 
+@router.delete("/feedback/{item_id}", status_code=204)
+def take_back_feedback(item_id: str, user: CurrentUser) -> None:
+    """Take back the user's 👍/👎 on a paper (its pressed button, clicked again). Without one,
+    nothing changes."""
+    accounts.delete_vote(user.id, item_id)
+    log.info("feedback taken back on %s", item_id)
+
+
 @router.get("/email/preview", response_class=HTMLResponse)
 def email_preview(user: CurrentUser) -> str:
     """The weekly email as HTML, for the in-app preview. Sending comes later."""

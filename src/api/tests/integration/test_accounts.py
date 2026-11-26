@@ -8,6 +8,8 @@ schema, dropped at the end.
 
 import os
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import accounts
 import main
@@ -251,6 +253,26 @@ def test_a_profile_vector_is_kept_for_its_text_and_model(db, monkeypatch):
     assert accounts.stored_vector(ADA.id, "graphs") == vector
     monkeypatch.setattr(search, "EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B@retrained")
     assert accounts.stored_vector(ADA.id, "graphs") is None  # made by another model
+
+
+def test_a_new_users_two_first_writes_at_once_both_succeed(db):
+    # e.g. two tabs: the second write waits for the first's users row, then uses it. With
+    # user_id the only unique index, ON CONFLICT covers every interleaving; while users.email was
+    # unique too, a rare one raised a UniqueViolation (409) instead.
+    with ThreadPoolExecutor(1) as thread:
+        with connect() as first, first.transaction():
+            first.execute(accounts.ADD_USER, (ADA.id, ADA.email.lower()))  # not committed yet
+            second = thread.submit(accounts.save_vote, ADA, Feedback(item_id=PAPER, vote="up"))
+            time.sleep(0.2)  # the second is now waiting on the first
+        second.result()
+    assert (count(db, "users"), count(db, "feedback")) == (1, 1)
+
+
+def test_a_vote_taken_back_is_deleted(db):
+    accounts.save_vote(ADA, Feedback(item_id=PAPER, vote="up"))
+    accounts.delete_vote(ADA.id, PAPER)
+    accounts.delete_vote(ADA.id, PAPER)  # none left: nothing happens
+    assert count(db, "feedback") == 0
 
 
 def test_a_vote_before_any_profile(db):

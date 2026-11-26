@@ -33,6 +33,9 @@ def fake_accounts(monkeypatch):
     def get_votes(user_id, item_ids):
         return {i: votes[user_id, i] for i in item_ids if (user_id, i) in votes}
 
+    def delete_vote(user_id, item_id):
+        votes.pop((user_id, item_id), None)
+
     def store_vector(user_id, interests, vector):
         vectors[user_id, interests] = vector
 
@@ -40,6 +43,7 @@ def fake_accounts(monkeypatch):
     monkeypatch.setattr(accounts, "get_profile", profiles.get)
     monkeypatch.setattr(accounts, "save_vote", save_vote)
     monkeypatch.setattr(accounts, "get_votes", get_votes)
+    monkeypatch.setattr(accounts, "delete_vote", delete_vote)
     monkeypatch.setattr(accounts, "stored_vector", lambda *key: vectors.get(key))
     monkeypatch.setattr(accounts, "store_vector", store_vector)
     return votes

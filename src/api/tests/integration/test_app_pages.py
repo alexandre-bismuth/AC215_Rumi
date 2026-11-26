@@ -77,6 +77,14 @@ def test_feedback_is_recorded(fake_accounts):
     assert fake_accounts == {("dev-user", "arxiv:2506.05176"): "up"}
 
 
+def test_a_vote_can_be_taken_back(fake_accounts):
+    client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "up"})
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204
+    assert fake_accounts == {}
+    assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204  # none left: still done
+
+
 def test_votes_come_back_with_the_digest_and_the_paper():
     client.post("/profile", json={"interests": "retrieval"})
     client.post("/feedback", json={"item_id": "arxiv:2112.01488", "vote": "down"})

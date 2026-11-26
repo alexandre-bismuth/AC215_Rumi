@@ -146,6 +146,12 @@ def save_vote(user: User, vote: Feedback) -> None:
         conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))
 
 
+def delete_vote(user_id: str, item_id: str) -> None:
+    """Take back the user's 👍/👎 on that paper, if they gave one."""
+    with search.connect() as conn:
+        conn.execute("DELETE FROM feedback WHERE user_id = %s AND item_id = %s", (user_id, item_id))
+
+
 def get_votes(user_id: str, item_ids: list[str]) -> dict[str, str]:
     """The user's 👍/👎 on these papers, by paper id ("up" or "down"); unvoted papers are left out."""
     with search.connect() as conn:
