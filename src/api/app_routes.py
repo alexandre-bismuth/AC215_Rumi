@@ -132,8 +132,9 @@ def with_votes(user: User, items: list[Item]) -> list[Item]:
 @router.get("/items/{item_id}")
 def item(item_id: str, user: CurrentUser) -> home.Card:
     """One paper, for its page, as the front page shows it (home.py): its headline and summary,
-    the user's vote, whether they saved it, and why it's here when it is one of their picks: in
-    their last search, or on a topic they follow. Ids look like "arxiv:2506.05176"."""
+    the user's vote, whether they saved it, and why it's here when it is one of their picks: close
+    enough to their profile (search_client.MIN_SCORE), or on a topic they follow. Ids look like
+    "arxiv:2506.05176"."""
     found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")

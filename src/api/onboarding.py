@@ -93,17 +93,16 @@ def change(user: User, write, refresh: bool = False, finish: bool = False):
     """Run write(conn) for the user, then save their profile text; returns what write returned.
 
     refresh: their description or sources changed, so the summary and suggestions are made
-    again (sources.refresh), between two transactions so none stays open while Gemini answers.
+    again (sources.refresh), between two connections so none is held while Gemini answers.
     finish: this ends onboarding, so the profile is made if there is none.
     """
-    with search.connect() as conn:
-        with conn.transaction():
-            accounts._add_user(conn, user)  # the user's row, if this is their first write
-            result = write(conn)
-        if refresh:
-            sources.refresh(conn, user.id)
-        with conn.transaction():
-            save_profile_text(conn, user.id, create=finish)
+    with search.connect() as conn, conn.transaction():
+        accounts._add_user(conn, user)  # the user's row, if this is their first write
+        result = write(conn)
+    if refresh:
+        sources.refresh(user.id)
+    with search.connect() as conn, conn.transaction():
+        save_profile_text(conn, user.id, create=finish)
     return result
 
 
@@ -147,9 +146,9 @@ def followed_topics(user: CurrentUser) -> list[topics.Topic]:
 @router.get("/topics/picks")
 def topic_picks(user: CurrentUser) -> StepTwo:
     """Step 2: suggested topics, hottest, labs, nearby. Makes the suggestions if they're stale."""
+    stored = sources.refresh(user.id)  # before taking a connection: it may wait for Gemini
     with search.connect() as conn:
         shared = sources.texts(conn, user.id)
-        stored = sources.refresh(conn, user.id)
         # Labs are selected for the user only when Gemini suggested them: a keyword can be a
         # name in passing ("MIT License", "Apple Silicon").
         picks = topics.picks(conn, user.id, stored["suggested"], select_labs=bool(stored["model"]))

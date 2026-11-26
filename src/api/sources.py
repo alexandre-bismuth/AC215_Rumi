@@ -207,16 +207,17 @@ def fingerprint(shared: list[dict]) -> str:
     return digest.hexdigest()
 
 
-def refresh(conn, user_id: str) -> dict:
+def refresh(user_id: str) -> dict:
     """Make the summary and suggestions again if what they're made from changed (or if the last
     ones were the fallback's and Gemini can now be called). Returns the stored row.
 
-    No transaction is held while Gemini answers: the row is written once it has."""
-    shared = texts(conn, user_id)
+    No connection is held while Gemini answers: the row is read before and written once it has."""
+    with search.connect() as conn:
+        shared = texts(conn, user_id)
+        stored = summary(conn, user_id)
     if not shared:  # nothing to read: nothing stored (the user may have no row yet)
         return {"made_from": "", "summary": "", "suggested": [], "model": None}
     made_from = fingerprint(shared)
-    stored = summary(conn, user_id)
     gemini = llm.available("suggest")
     if stored and stored["made_from"] == made_from and (stored["model"] or not gemini):
         return stored
@@ -231,16 +232,17 @@ def refresh(conn, user_id: str) -> dict:
         suggested = keyword_topics(" ".join(source["text"][:KEYWORD_CHARS] for source in shared))
     row = {"user_id": user_id, "made_from": made_from, "summary": summary_text[:SUMMARY_MAX],
            "suggested": suggested, "model": model}  # fmt: skip
-    conn.execute(
-        """
-        INSERT INTO source_summaries (user_id, made_from, summary, suggested, model)
-        VALUES (%(user_id)s, %(made_from)s, %(summary)s, %(suggested)s, %(model)s)
-        ON CONFLICT (user_id) DO UPDATE
-        SET made_from = excluded.made_from, summary = excluded.summary,
-            suggested = excluded.suggested, model = excluded.model, made_at = now()
-        """,
-        row,
-    )
+    with search.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO source_summaries (user_id, made_from, summary, suggested, model)
+            VALUES (%(user_id)s, %(made_from)s, %(summary)s, %(suggested)s, %(model)s)
+            ON CONFLICT (user_id) DO UPDATE
+            SET made_from = excluded.made_from, summary = excluded.summary,
+                suggested = excluded.suggested, model = excluded.model, made_at = now()
+            """,
+            row,
+        )
     return row
 
 
