@@ -22,7 +22,7 @@ cd src/embed && uv run python main.py          # locally on CPU, port 8080 (or $
 
 **Automatic:** a push to `main` that changes `src/embed/` builds and deploys it once CI passes, then calls its `/health` ([`deploy-embed.yml`](../../.github/workflows/deploy-embed.yml), also runnable from the Actions tab). GitHub signs in as `github-deploy` through Workload Identity Federation: no key file.
 
-**Its account:** `embed` runs as `rumi-embed`, which has no roles: it reads nothing from GCP. A project owner creates it once with [`service_account.sh`](service_account.sh).
+**Its account:** `embed` runs as `rumi-embed`, which has no roles: it reads nothing from GCP. A project owner creates it once with [`service_account.sh`](service_account.sh); until then, the deploy keeps the account `embed` has.
 
 **By hand** (roles `run.developer`, `artifactregistry.writer` and `iam.serviceAccountUser` on `rumi-ac215`), from the repo root:
 
