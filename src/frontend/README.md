@@ -8,7 +8,9 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 |---|---|---|
 | `/signin` | Sign-in | Google or GitHub, in a pop-up window ([Sign-in](#sign-in)); pages send you here when you aren't signed in, and back afterwards |
 | `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently (UTC if the API doesn't know it) |
-| `/digest` | Daily digest | "Must see" and "Relevant to you" cards with 👍/👎 |
+| `/` (signed in) | Front page (`components/home/`) | Today's picks: a lead story, then a grid, each with a headline written for skimming, the paper's own title, why it's there, Save, More like this / Less like this; sources and the user's topics as filters (`/?source=arxiv`, `/?topic=…`). `/digest` redirects here |
+| `/saved` | Saved | The papers the user saved, last saved first |
+| `/search?q=…` | Search | Papers by title, author or topic, over every day Rumi has read |
 | `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, the passage closest to your description, the abstract (collapsed), figures, 👍/👎 |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
@@ -26,10 +28,10 @@ The footer shows whether the API answers on `GET /health`. 👍/👎 show the vo
 
 ## Loading, errors and empty pages
 
-- **Loading:** `/digest` and `/email` show a loading screen at once (`loading.js`). The paper page and onboarding have none: they must be able to answer 404 or redirect, and a loading screen would send the page before they know. The links to them show a pulsing dot instead (`PendingHint`). Buttons say "Saving…" while they wait.
+- **Loading:** the front page, Saved and search show their frame at once and a skeleton until the papers arrive (`<Suspense>`); `/email` shows a loading screen (`loading.js`). The paper page and onboarding have none: they must be able to answer 404 or redirect, and a loading screen would send the page before they know. The links to them show a pulsing dot instead (`PendingHint`). Buttons say "Saving…" while they wait.
 - **API down:** each page says so, with a link to try again; the onboarding form keeps what was typed.
 - **Unexpected errors:** `app/error.js` replaces the page and keeps the top bar; `app/global-error.js` replaces everything if the frame itself fails.
-- **Empty:** "Relevant to you" asks for a research description when there is none, and says when no paper is close enough.
+- **Empty:** the front page asks for a research description when there is none, and says when no paper today is close enough; Saved and search say what fills them.
 
 ## Configuration
 

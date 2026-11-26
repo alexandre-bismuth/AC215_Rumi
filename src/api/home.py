@@ -1,0 +1,516 @@
+"""The home (UI lane B): the front page of today's papers for one user (GET /digest), their
+saved papers (/saved) and paper search (/search/papers).
+
+- **Headlines and summaries** are written by Gemini once per paper and shared by every user, so
+  the prompt holds only the paper's title and abstract, never anything about a user.
+  GET /digest never waits for Gemini: it sends what is cached, else the title and the summary's
+  first sentence, plus the ids still without texts. The page then asks POST /digest/texts to
+  write those, and reloads.
+- **Topics** come from lane A's catalog (tables `topics` and `user_topics`), of three kinds. A
+  paper is on an arXiv category's topic when it is listed in that category; on a lab's when the
+  lab is named in its title block (where the authors' affiliations are); on an area's when its
+  closest passage is close to the area's name and other names, as /search compares a profile with
+  the chunks. Each topic is compared with a day's papers the first time someone who follows it
+  opens the home that day; the matches are kept in `item_topics`.
+- **Saved papers** are kept per user in `saved`.
+The tables are created when the API starts (main.py), like the accounts tables.
+"""
+
+import json
+import logging
+import os
+import re
+import threading
+from typing import Annotated
+
+import accounts
+import google.auth.exceptions
+import httpx
+import llm
+import search as retrieval
+import search_client
+from fastapi import APIRouter, Depends, HTTPException
+from google.genai import errors as genai_errors
+from models import Item, User
+from pydantic import BaseModel, ConfigDict, Field
+from users import get_current_user
+
+log = logging.getLogger("home")
+router = APIRouter()
+CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_current_user
+
+# The front page: a lead story and a grid of 12, which fills rows of 2, 3 or 4. search_client
+# leaves out papers too far from the profile, so there are often fewer.
+HOME_SIZE = 13
+# A paper is on an area when its closest passage scores this much against the area's names. On the
+# example day's 112 papers, judged from their titles: with names alone (12 areas), about 7 in 10
+# papers above it were on the area, broad ones ("Evaluation") the noisiest; with a few other names
+# each (4 areas), 22 in 26. Category and lab matches score 1.
+TOPIC_MIN_SCORE = 0.60
+# The papers kept per area and day, best first: far more than a day has above the cutoff. An area
+# with rows for a day was compared with its papers already; categories and labs are matched again
+# while they have none, which needs no embedding.
+TOPIC_KEEP = 50
+SEARCH_LIMIT = 30  # papers a search returns
+SOURCE_NAMES = {"arxiv": "arXiv"}  # the source is the start of each paper's id, "arxiv:2610.13672"
+
+SCHEMA = """
+-- No foreign key to items: index deletes and reloads a day's items, and the example papers of
+-- mock mode aren't in items (as feedback, accounts.py).
+
+-- A headline and a one-line summary per paper, written once by the suggestions model.
+CREATE TABLE IF NOT EXISTS item_texts (
+    item_id    text PRIMARY KEY,
+    headline   text NOT NULL CHECK (char_length(headline) BETWEEN 1 AND 200),
+    summary    text NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 400),
+    model      text NOT NULL,                 -- the Gemini model that wrote them
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- How close each day's papers are to each topic: the TOPIC_KEEP closest papers per topic and day.
+CREATE TABLE IF NOT EXISTS item_topics (
+    topic_id text NOT NULL,                   -- lane A's topics.topic_id, as text
+    item_id  text NOT NULL,
+    score    real NOT NULL,                   -- cosine similarity of the paper's closest passage
+    PRIMARY KEY (topic_id, item_id)
+);
+
+-- The papers each user saved.
+CREATE TABLE IF NOT EXISTS saved (
+    user_id  text NOT NULL REFERENCES users ON DELETE CASCADE,
+    item_id  text NOT NULL,
+    saved_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, item_id)
+);
+"""
+
+# The topics a user follows (lane A's tables).
+FOLLOWED_SQL = """
+SELECT t.topic_id AS id, t.name, t.kind, t.aliases
+FROM user_topics u JOIN topics t USING (topic_id)
+WHERE u.user_id = %s
+ORDER BY t.name
+"""
+
+# Which of these topics have already been compared with the day's papers.
+TAGGED_SQL = """
+SELECT DISTINCT topic_id
+FROM item_topics JOIN items USING (item_id)
+WHERE items.day = %s AND topic_id = ANY(%s)
+"""
+
+# An area against one day's papers: each paper's closest chunk, the TOPIC_KEEP closest papers.
+TAG_AREA_SQL = """
+INSERT INTO item_topics (topic_id, item_id, score)
+SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
+FROM chunks c JOIN items i USING (item_id)
+WHERE i.day = %(day)s
+GROUP BY c.item_id
+ORDER BY 3 DESC
+LIMIT %(keep)s
+ON CONFLICT DO NOTHING
+"""
+# An arXiv category's topic (its id is the category's code): the day's papers listed in it.
+TAG_CATEGORY_SQL = """
+INSERT INTO item_topics (topic_id, item_id, score)
+SELECT %(topic)s, item_id, 1 FROM items WHERE day = %(day)s AND %(topic)s = ANY(categories)
+ON CONFLICT DO NOTHING
+"""
+# A lab: the day's papers whose title block (their first chunk) names it, by any of its names.
+TAG_LAB_SQL = """
+INSERT INTO item_topics (topic_id, item_id, score)
+SELECT DISTINCT %(topic)s, c.item_id, 1
+FROM chunks c JOIN items i USING (item_id)
+WHERE i.day = %(day)s AND c.ord = 0
+  AND c.tsv @@ ANY(ARRAY(SELECT phraseto_tsquery('english', n) FROM unnest(%(names)s::text[]) n))
+ON CONFLICT DO NOTHING
+"""
+
+# These papers' topics among these, closest first.
+ON_TOPICS_SQL = """
+SELECT item_id, topic_id
+FROM item_topics
+WHERE item_id = ANY(%s) AND topic_id = ANY(%s) AND score >= %s
+ORDER BY score DESC
+"""
+
+# Papers by words of their title, an author's name, or a topic's name (an arXiv category's, or one
+# papers were matched with), over every indexed day: title matches first (ranked), then the newest.
+# {topics} is filled only when lane A's table exists.
+SEARCH_SQL = """
+SELECT i.item_id
+FROM items i, websearch_to_tsquery('english', %(q)s) AS query
+WHERE to_tsvector('english', i.title) @@ query
+   OR i.details ->> 'authors' ILIKE %(like)s
+   {topics}
+ORDER BY ts_rank(to_tsvector('english', i.title), query) DESC, i.day DESC, i.item_id
+LIMIT %(limit)s
+"""
+SEARCH_TOPICS = """
+   OR i.categories && ARRAY(SELECT topic_id FROM topics
+                            WHERE kind = 'category' AND (name ILIKE %(like)s OR topic_id ILIKE %(like)s))
+   OR i.item_id IN (SELECT it.item_id
+                    FROM item_topics it JOIN topics t USING (topic_id)
+                    WHERE it.score >= %(min)s AND (t.name ILIKE %(like)s
+                          OR EXISTS (SELECT FROM unnest(t.aliases) a WHERE a ILIKE %(like)s)))
+"""
+
+# For Gemini: what a headline and a summary are. Only public paper text goes with it.
+TEXTS_PROMPT = """You write the front page of a daily digest of new research papers, for \
+researchers who skim it in the morning. For each paper you get its id, title and abstract. Write:
+- headline: what the paper does or finds, as a news headline: a subject and a verb in the \
+present tense, plain words, at most 90 characters. Say the result or the idea rather than \
+rewording the title. No hype ("novel", "groundbreaking"), no question, no colon, no full stop \
+at the end. For example: "ColBERTv2 shrinks late-interaction indexes several-fold", or \
+"Qwen3 Embedding turns Qwen3 into embedding and reranking models".
+- summary: one sentence that adds what the headline leaves out, such as the method, the data or \
+the main number, at most 160 characters.
+Use only what the abstract says. Keep the paper's own names for its models and datasets. Write \
+any math as LaTeX between $ signs."""
+TEXTS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "papers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "headline": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+                "required": ["id", "headline", "summary"],
+            },
+        }
+    },
+    "required": ["papers"],
+}
+
+# A sentence ends at . ! or ? followed by a space and a capital letter.
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+# Papers whose texts are being written by this API, so two pages opened at once don't pay twice.
+_writing: set[str] = set()
+_writing_lock = threading.Lock()
+
+
+class Topic(BaseModel):
+    """A topic from lane A's catalog. Its kind and other names are only for matching papers."""
+
+    id: str
+    name: str
+    kind: str = Field("area", exclude=True)  # "area", "category" (an arXiv category) or "lab"
+    aliases: list[str] = Field(default_factory=list, exclude=True)  # "RAG", "dense retrieval"
+
+
+class TopicToday(Topic):
+    """A topic the user follows, with how many of today's picks are on it."""
+
+    count: int
+
+
+class Source(BaseModel):
+    """Where papers come from (arXiv only, for now), with how many of today's picks."""
+
+    id: str  # "arxiv", the start of the papers' ids
+    name: str  # "arXiv"
+    count: int
+
+
+class Card(Item):
+    """A paper as the home, Saved and search show it."""
+
+    headline: str  # written for skimming; the title until Gemini has written one
+    source: str  # "arxiv"
+    # The topics the user follows that it is on, closest first.
+    topics: list[Topic] = Field(default_factory=list)
+    why: str | None = None  # why it is on the front page, one sentence
+    saved: bool = False
+
+
+class FrontPage(BaseModel):
+    """GET /digest: today's picks for the user, best first, and what the filters need."""
+
+    date: str  # the papers' day
+    has_profile: bool  # without one there is nothing to rank by
+    relevant: list[Card]  # the picks, after the source and topic filters
+    sources: list[Source]  # counted before the filters
+    topics: list[TopicToday]  # the topics the user follows, counted before the filters
+    texts_pending: list[str]  # picks whose texts Gemini can still write (POST /digest/texts)
+
+
+class PaperIds(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=HOME_SIZE)
+
+
+class PaperSearch(BaseModel):
+    """Sent in the body, as /search's profile: the API's access log then holds no query."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    q: str = Field(min_length=1, max_length=200)
+
+
+class Papers(BaseModel):
+    items: list[Card]
+
+
+def create_tables() -> None:
+    """Create the home's tables if they don't exist (main.py, at startup)."""
+    with retrieval.connect() as conn:
+        conn.execute(SCHEMA)
+
+
+def delete_user(conn, user_id: str) -> None:
+    """Delete what the home keeps about a user: their saved papers (DELETE /me, lane D)."""
+    conn.execute("DELETE FROM saved WHERE user_id = %s", (user_id,))
+
+
+def _exists(conn, table: str) -> bool:
+    """Whether a table exists: lane A's topics tables may not, yet."""
+    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
+
+
+def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """The written headline and summary of these papers, by id; papers without are left out."""
+    with retrieval.connect() as conn:
+        rows = conn.execute(
+            "SELECT item_id, headline, summary FROM item_texts WHERE item_id = ANY(%s)",
+            (item_ids,),
+        ).fetchall()
+    return {row["item_id"]: (row["headline"], row["summary"]) for row in rows}
+
+
+def saved_ids(user_id: str, item_ids: list[str] | None = None) -> list[str]:
+    """The papers the user saved, newest first: all of them, or those among item_ids."""
+    with retrieval.connect() as conn:
+        rows = conn.execute(
+            "SELECT item_id FROM saved WHERE user_id = %s AND (%s::text[] IS NULL OR "
+            "item_id = ANY(%s)) ORDER BY saved_at DESC, item_id",
+            (user_id, item_ids, item_ids),
+        ).fetchall()
+    return [row["item_id"] for row in rows]
+
+
+def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
+    """Keep written (id, headline, summary) rows. A paper written meanwhile keeps its first texts."""
+    with retrieval.connect() as conn:
+        for row in rows:
+            conn.execute("INSERT INTO item_texts (item_id, headline, summary, model) "
+                         "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
+
+
+def of_latest_day(item_ids: list[str]) -> list[str]:
+    """The ids among these of the latest indexed day's papers: Gemini writes texts for those only,
+    so a day costs at most its own papers. All of them in mock mode, whose papers have no day."""
+    if os.environ.get("SEARCH_MODE") != "live":
+        return item_ids
+    with retrieval.connect() as conn:
+        rows = conn.execute("SELECT item_id FROM items WHERE item_id = ANY(%s) "
+                            "AND day = (SELECT max(day) FROM items)", (item_ids,))  # fmt: skip
+        return [row["item_id"] for row in rows]
+
+
+def save_paper(user: User, item_id: str) -> None:
+    """Save a paper for the user. Saving it again changes nothing."""
+    with retrieval.connect() as conn, conn.transaction():  # a failed save leaves no new user row
+        accounts._add_user(conn, user)
+        conn.execute("INSERT INTO saved (user_id, item_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                     (user.id, item_id))  # fmt: skip
+
+
+def unsave_paper(user_id: str, item_id: str) -> None:
+    """Remove a paper from the user's saved ones."""
+    with retrieval.connect() as conn:
+        conn.execute("DELETE FROM saved WHERE user_id = %s AND item_id = %s", (user_id, item_id))
+
+
+def followed_topics(user_id: str) -> list[Topic]:
+    """The topics the user follows, by name; none while lane A's tables don't exist."""
+    with retrieval.connect() as conn:
+        if not _exists(conn, "user_topics"):
+            return []
+        return [Topic(**row) for row in conn.execute(FOLLOWED_SQL, (user_id,))]
+
+
+def topics_on(item_ids: list[str], topics: list[Topic], day: str) -> dict[str, list[Topic]]:
+    """Each paper's topics among these, closest first. Topics not yet compared with the day's
+    papers are compared first (an area: one embedding, by the embed service, as /search). None in
+    mock mode, which has no chunks to compare with."""
+    if os.environ.get("SEARCH_MODE") != "live":
+        return {}
+    by_id = {topic.id: topic for topic in topics}
+    with retrieval.connect() as conn:
+        done = {row["topic_id"] for row in conn.execute(TAGGED_SQL, (day, list(by_id)))}
+        for topic in topics:
+            if topic.id in done:
+                continue
+            params = {"topic": topic.id, "day": day}
+            if topic.kind == "category":
+                conn.execute(TAG_CATEGORY_SQL, params)
+            elif topic.kind == "lab":
+                conn.execute(TAG_LAB_SQL, params | {"names": [topic.name, *topic.aliases]})
+            else:
+                text = ", ".join([topic.name, *topic.aliases])  # "Retrieval, RAG, dense retrieval"
+                vector = retrieval.embed_profile(text)
+                conn.execute(TAG_AREA_SQL, params | {"vector": str(vector), "keep": TOPIC_KEEP})
+        rows = conn.execute(ON_TOPICS_SQL, (item_ids, list(by_id), TOPIC_MIN_SCORE)).fetchall()
+    found: dict[str, list[Topic]] = {}
+    for row in rows:
+        found.setdefault(row["item_id"], []).append(by_id[row["topic_id"]])
+    return found
+
+
+def matching_ids(q: str) -> list[str]:
+    """The ids of the indexed papers whose title, an author or a topic matches q, best first."""
+    like = "%" + re.sub(r"([%_\\])", r"\\\1", q) + "%"  # q's own % and _ are not wildcards
+    params = {"q": q, "like": like, "min": TOPIC_MIN_SCORE, "limit": SEARCH_LIMIT}
+    with retrieval.connect() as conn:
+        topics = SEARCH_TOPICS if _exists(conn, "topics") else ""
+        return [row["item_id"] for row in conn.execute(SEARCH_SQL.format(topics=topics), params)]
+
+
+def first_sentence(text: str) -> str:
+    """The summary until Gemini has written one: the first sentence of the abstract's start."""
+    return SENTENCE_END.split(" ".join(text.split()), maxsplit=1)[0]
+
+
+def why(item: Item, topics: list[Topic]) -> str:
+    """Why a pick is on the front page: a topic the user follows, else their description."""
+    if topics:
+        return f"You follow {topics[0].name}."
+    # Live mode's reason names the closest passage's place, "Closest passage: 4 Experiments >
+    # 4.2 Baselines" (search_client.py, ADR 0035): its last heading is enough.
+    reason = item.reason_short or ""
+    where = reason.removeprefix("Closest passage: ").split(" > ")[-1]
+    if reason.startswith("Closest passage: ") and where != "the title block":
+        return f"Close to your research description, in “{where}”."
+    return "Close to your research description."
+
+
+def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None = None,
+          picks: bool = False) -> list[Card]:  # fmt: skip
+    """The papers as cards, with their texts, the user's vote and whether they saved them.
+    picks: they are the user's picks of the day, so each says why."""
+    ids = [item.id for item in items]
+    written = texts(ids)
+    votes = accounts.get_votes(user.id, ids)
+    saved = set(saved_ids(user.id, ids))
+    topics = topics or {}
+    result = []
+    for item in items:
+        headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
+        on = topics.get(item.id, [])
+        result.append(Card(**item.model_dump(exclude={"summary", "vote"}), summary=summary,
+                           headline=headline, source=item.id.split(":")[0], topics=on,
+                           why=why(item, on) if picks else None, vote=votes.get(item.id),
+                           saved=item.id in saved))  # fmt: skip
+    return result
+
+
+def front_page(user: User, source: str | None = None, topic: str | None = None) -> FrontPage:
+    """The user's picks of the day, with the counts the filters show, then filtered."""
+    profile = accounts.get_profile(user.id)
+    day = search_client.day()
+    # Without a profile there is nothing to rank by: an empty query would return arbitrary papers.
+    picks = search_client.search(profile.interests, HOME_SIZE, user.id) if profile else []
+    followed = followed_topics(user.id)
+    on = topics_on([p.id for p in picks], followed, day) if picks and followed else {}
+    shown = cards(user, picks, on, picks=True)
+
+    sources = [Source(id=s, name=SOURCE_NAMES.get(s, s), count=sum(c.source == s for c in shown))
+               for s in dict.fromkeys(c.source for c in shown)]  # fmt: skip
+    counts = [TopicToday(**t.model_dump(), count=sum(t in c.topics for c in shown))
+              for t in followed]  # fmt: skip
+    # The picks still showing their title as headline, which Gemini can write.
+    pending = [c.id for c in shown if c.headline == c.title] if llm.available("suggest") else []
+    if source:
+        shown = [c for c in shown if c.source == source]
+    if topic:
+        shown = [c for c in shown if any(t.id == topic for t in c.topics)]
+    return FrontPage(date=day, has_profile=profile is not None, relevant=shown, sources=sources,
+                     topics=counts, texts_pending=pending)  # fmt: skip
+
+
+def write_texts(items: list[Item]) -> int:
+    """Have Gemini write the missing headlines and summaries of these papers, in one call, and
+    keep them. Returns how many were written; 0 without Gemini or when the call fails, so the
+    page keeps its fallbacks."""
+    written = texts([i.id for i in items])
+    with _writing_lock:
+        todo = [i for i in items if i.id not in _writing and i.id not in written]
+        _writing.update(i.id for i in todo)
+    if not todo:
+        return 0
+    try:
+        papers = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
+        answer = llm.generate("suggest", json.dumps(papers, ensure_ascii=False),
+                              system=TEXTS_PROMPT, schema=TEXTS_SCHEMA)  # fmt: skip
+        wanted = {i.id for i in todo}
+        rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
+                for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
+        rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
+        store_texts(rows, os.environ.get("SUGGEST_MODEL", ""))
+        return len(rows)
+    except llm.Unavailable:
+        return 0
+    # Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
+    except (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
+            ValueError, KeyError, TypeError, AttributeError) as error:  # fmt: skip
+        log.warning("texts not written for %d papers: %s", len(todo), type(error).__name__)
+        return 0
+    finally:
+        with _writing_lock:
+            _writing.difference_update(i.id for i in todo)
+
+
+def search_papers(q: str) -> list[Item]:
+    """Papers whose title, an author or a topic matches q, over every indexed day."""
+    if os.environ.get("SEARCH_MODE") != "live":
+        # Mock mode's example papers (its search returns them all): q in a title or an author.
+        needle = q.casefold()
+        papers = search_client.must_see(100) + search_client.search(q, 100)
+        return [i for i in papers
+                if needle in i.title.casefold() or any(needle in a.casefold() for a in i.authors)]  # fmt: skip
+    return search_client.get_items(matching_ids(q))
+
+
+@router.get("/digest")
+def digest(user: CurrentUser, source: str | None = None, topic: str | None = None) -> FrontPage:
+    """Today's front page for the signed-in user: their picks, optionally of one source or topic."""
+    return front_page(user, source, topic)
+
+
+@router.post("/digest/texts")
+def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
+    """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
+    they are of the latest day."""
+    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)))}
+
+
+@router.get("/saved")
+def saved(user: CurrentUser) -> Papers:
+    """The user's saved papers, last saved first."""
+    return Papers(items=cards(user, search_client.get_items(saved_ids(user.id))))
+
+
+@router.put("/saved/{item_id}", status_code=204)
+def save(item_id: str, user: CurrentUser) -> None:
+    """Save a paper. Saving it again changes nothing."""
+    if not search_client.get_items([item_id]):
+        raise HTTPException(status_code=404, detail="No such paper")
+    save_paper(user, item_id)
+
+
+@router.delete("/saved/{item_id}", status_code=204)
+def unsave(item_id: str, user: CurrentUser) -> None:
+    """Remove a paper from the saved ones."""
+    unsave_paper(user.id, item_id)
+
+
+@router.post("/search/papers")
+def search_route(request: PaperSearch, user: CurrentUser) -> Papers:
+    """Papers by title, author or topic, over every indexed day."""
+    found = search_papers(request.q)
+    log.info("paper search of %d characters: %d papers", len(request.q), len(found))
+    return Papers(items=cards(user, found))
