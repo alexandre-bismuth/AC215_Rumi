@@ -50,6 +50,7 @@ html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; ta
 .figures figure { margin: revert; }
 .figures img { display: revert; vertical-align: revert; }
 .feedback button { font: revert; color: revert; }
+
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
    sans-serif text. */
 /* Mapped onto direction B's tokens, so the old screens stay readable on the dark shell until each
