@@ -23,7 +23,7 @@ ENV HF_HOME=/opt/hf
 ARG EMBED_MODEL=Qwen/Qwen3-Embedding-0.6B
 ARG EMBED_MODEL_REVISION=97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
 ENV EMBED_MODEL=$EMBED_MODEL EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION
-COPY embed/download_model.py embed/main.py ./
+COPY embed/download_model.py ./
 USER app
 RUN python download_model.py
 ENV HF_HUB_OFFLINE=1
