@@ -13,7 +13,6 @@ import chat
 import home
 import onboarding
 import search
-import search_client
 from fastapi import APIRouter, Depends
 from models import TIMEZONES, User
 from pydantic import BaseModel, field_serializer, field_validator
@@ -126,5 +125,4 @@ def delete_me(user: CurrentUser) -> None:
     with search.connect() as conn, conn.transaction():
         for delete_user in DELETERS:
             delete_user(conn, user.id)
-    search_client._reasons.pop(user.id, None)  # the passages of their last search, in memory
     log.info("a user deleted their data")  # no id: the logs keep nothing about them

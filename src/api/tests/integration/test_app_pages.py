@@ -8,16 +8,28 @@ import accounts
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
 from main import app
+from psycopg_pool import PoolTimeout
 
 client = TestClient(app)
 pytestmark = pytest.mark.usefixtures("fake_accounts", "fake_home")
 
 
-def test_health_says_ok():
+def test_health_says_ok(database_up):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "sign_in": "optional"}
+
+
+def test_health_says_when_the_database_is_down(monkeypatch):
+    def down():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(accounts.search, "connect", down)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "database unavailable", "sign_in": "optional"}
 
 
 def test_me_returns_development_user():
@@ -65,6 +77,14 @@ def test_feedback_is_recorded(fake_accounts):
     assert fake_accounts == {("dev-user", "arxiv:2506.05176"): "up"}
 
 
+def test_a_vote_can_be_taken_back(fake_accounts):
+    client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "up"})
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204
+    assert fake_accounts == {}
+    assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+    assert client.delete("/feedback/arxiv:2506.05176").status_code == 204  # none left: still done
+
+
 def test_votes_come_back_with_the_digest_and_the_paper():
     client.post("/profile", json={"interests": "retrieval"})
     client.post("/feedback", json={"item_id": "arxiv:2112.01488", "vote": "down"})
@@ -73,6 +93,12 @@ def test_votes_come_back_with_the_digest_and_the_paper():
     assert set(votes.values()) == {None}  # the papers not voted on
     assert client.get("/items/arxiv:2112.01488").json()["vote"] == "down"
     assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+
+
+@pytest.mark.parametrize("item_id", ["", "2506.05176", "arxiv:", "arxiv:a b", "x" * 101])
+def test_feedback_needs_a_paper_id(item_id):
+    response = client.post("/feedback", json={"item_id": item_id, "vote": "up"})
+    assert response.status_code == 422
 
 
 def test_feedback_vote_must_be_up_or_down():
@@ -97,4 +123,20 @@ def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):
     monkeypatch.setattr(accounts, "get_profile", down)
     response = client.get("/digest")
     assert response.status_code == 503
-    assert "connection refused" in response.json()["detail"]
+    assert "connection refused" not in response.json()["detail"]  # logged, not sent
+
+
+@pytest.mark.parametrize("error", [
+    psycopg.InterfaceError("the connection is closed"),
+    PoolTimeout("couldn't get a connection after 5.00 sec"),  # every pooled connection busy
+    genai_errors.ServerError(503, {"error": {"message": "overloaded", "status": "UNAVAILABLE"}}),
+])  # fmt: skip
+def test_a_service_down_is_a_503_with_a_plain_message(monkeypatch, caplog, error):
+    def down(user_id):
+        raise error
+
+    monkeypatch.setattr(accounts, "get_profile", down)
+    response = client.get("/digest")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Service unavailable: try again in a minute"
+    assert type(error).__name__ in caplog.text and "overloaded" not in caplog.text

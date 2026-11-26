@@ -342,6 +342,10 @@ def topics_on(item_ids: list[str], topics: list[Topic], day: str) -> dict[str, l
     by_id = {topic.id: topic for topic in topics}
     with retrieval.connect() as conn:
         done = {row["topic_id"] for row in conn.execute(TAGGED_SQL, (day, list(by_id)))}
+    # Areas are embedded with no connection held: waking embed can take two minutes.
+    vectors = {t.id: retrieval.embed_profile(", ".join([t.name, *t.aliases]))  # "Retrieval, RAG"
+               for t in topics if t.id not in done and t.kind not in ("category", "lab")}  # fmt: skip
+    with retrieval.connect() as conn:
         for topic in topics:
             if topic.id in done:
                 continue
@@ -351,9 +355,8 @@ def topics_on(item_ids: list[str], topics: list[Topic], day: str) -> dict[str, l
             elif topic.kind == "lab":
                 conn.execute(TAG_LAB_SQL, params | {"names": [topic.name, *topic.aliases]})
             else:
-                text = ", ".join([topic.name, *topic.aliases])  # "Retrieval, RAG, dense retrieval"
-                vector = retrieval.embed_profile(text)
-                conn.execute(TAG_AREA_SQL, params | {"vector": str(vector), "keep": TOPIC_KEEP})
+                vector = str(vectors[topic.id])
+                conn.execute(TAG_AREA_SQL, params | {"vector": vector, "keep": TOPIC_KEEP})
         rows = conn.execute(ON_TOPICS_SQL, (item_ids, list(by_id), TOPIC_MIN_SCORE)).fetchall()
     found: dict[str, list[Topic]] = {}
     for row in rows:

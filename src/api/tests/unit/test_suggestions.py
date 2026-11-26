@@ -1,5 +1,6 @@
 """Suggested topics and the summary of a user's sources (sources.py), with Gemini stubbed."""
 
+import contextlib
 import json
 
 import llm
@@ -60,6 +61,12 @@ class FakeConn:
     def __init__(self, stored=None):
         self.stored, self.written = stored, None
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
     def execute(self, sql, params=None):
         if sql.lstrip().startswith("INSERT"):
             self.written = params
@@ -67,6 +74,12 @@ class FakeConn:
 
     def fetchone(self):
         return self.stored
+
+
+def refresh(monkeypatch, conn: FakeConn) -> dict:
+    """sources.refresh for uid-1, with conn as its database."""
+    monkeypatch.setattr(sources.search, "connect", lambda: conn)
+    return sources.refresh("uid-1")
 
 
 @pytest.fixture
@@ -79,7 +92,7 @@ def shared(monkeypatch):
 def test_without_gemini_the_keywords_suggest_and_there_is_no_summary(monkeypatch, shared):
     monkeypatch.setattr(llm, "available", lambda use: False)
     conn = FakeConn()
-    row = sources.refresh(conn, "uid-1")
+    row = refresh(monkeypatch, conn)
     assert row["summary"] == "" and row["model"] is None
     assert row["suggested"] == ["retrieval-augmented-generation", "retrieval-and-embeddings",
                                 "anthropic"]  # fmt: skip
@@ -93,7 +106,7 @@ def test_when_gemini_fails_the_keywords_suggest(monkeypatch, shared, caplog):
         raise TimeoutError("Gemini took too long")
 
     monkeypatch.setattr(llm, "generate", broken)
-    row = sources.refresh(FakeConn(), "uid-1")
+    row = refresh(monkeypatch, FakeConn())
     assert row["model"] is None and row["suggested"]
     assert "fell back to keywords: TimeoutError" in caplog.text
     assert "RAG" not in caplog.text  # never the user's text
@@ -105,10 +118,10 @@ def test_gemini_is_asked_again_only_when_something_changed(monkeypatch, shared):
     monkeypatch.setattr(sources, "ask_gemini", lambda s: asked.append(1) or ("I study RAG.", []))
     made_from = sources.fingerprint(SHARED)
     current = {"made_from": made_from, "summary": "x", "suggested": [], "model": "gemini-test"}
-    assert sources.refresh(FakeConn(current), "uid-1") == current
+    assert refresh(monkeypatch, FakeConn(current)) == current
     assert asked == []
     # The same sources, but last time Gemini was down: ask it now.
-    sources.refresh(FakeConn(current | {"model": None}), "uid-1")
+    refresh(monkeypatch, FakeConn(current | {"model": None}))
     assert asked == [1]
 
 
@@ -116,3 +129,22 @@ def test_the_fingerprint_changes_with_any_text():
     changed = [SHARED[0], SHARED[1] | {"text": "Sparse retrieval."}]
     assert sources.fingerprint(SHARED) != sources.fingerprint(changed)
     assert sources.fingerprint(SHARED) == sources.fingerprint([dict(s) for s in SHARED])
+
+
+def test_no_connection_is_held_while_gemini_answers(monkeypatch, shared):
+    monkeypatch.setattr(llm, "available", lambda use: True)
+    held = []
+
+    @contextlib.contextmanager
+    def connect():
+        held.append(1)
+        yield FakeConn()
+        held.pop()
+
+    def ask_gemini(shared):
+        assert not held, "a database connection is held while Gemini answers"
+        return "I study RAG.", []
+
+    monkeypatch.setattr(sources.search, "connect", connect)
+    monkeypatch.setattr(sources, "ask_gemini", ask_gemini)
+    assert sources.refresh("uid-1")["summary"] == "I study RAG."

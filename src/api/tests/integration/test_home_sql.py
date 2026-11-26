@@ -5,6 +5,7 @@ Skipped unless TEST_DATABASE_URL is set (test_search_sql.py's docstring shows ho
 database). Everything is created in its own schema, dropped at the end.
 """
 
+import contextlib
 import os
 
 import home
@@ -149,6 +150,27 @@ def test_followed_topics_are_read_from_lane_as_tables(db):
     assert [t.name for t in followed] == ["LLM agents", "Speech recognition"]
     assert (followed[1].kind, followed[1].aliases) == ("area", ["ASR"])
     assert followed[1].model_dump() == {"id": "speech", "name": "Speech recognition"}
+
+
+def test_an_area_is_embedded_with_no_connection_held(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    held = []
+
+    @contextlib.contextmanager
+    def counted():
+        held.append(1)
+        with connect() as conn:
+            yield conn
+        held.pop()
+
+    def embed(text):
+        assert not held, "a database connection is held while embed wakes up"
+        return SPEECH
+
+    monkeypatch.setattr(search, "connect", counted)
+    monkeypatch.setattr(search, "embed_profile", embed)
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
+    assert home.topics_on(["arxiv:1"], [speech], "2026-10-09") == {"arxiv:1": [speech]}
 
 
 def test_an_area_is_compared_with_a_days_papers_once(db, monkeypatch):

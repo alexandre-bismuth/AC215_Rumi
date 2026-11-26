@@ -72,3 +72,14 @@ def test_a_search_needs_the_embed_service(monkeypatch):
     # The route says what is missing, with a 503 rather than a bare 500.
     response = client.post("/search", json={"q": "x"})
     assert response.status_code == 503 and "EMBED_URL" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("answer", [{}, {"vectors": []}, {"vectors": "x"}, {"detail": "OOM"}])
+def test_an_embed_answer_without_a_vector_is_a_503(monkeypatch, answer):
+    def post(url, json, headers, timeout):
+        return httpx.Response(200, json=answer, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(search, "EMBED_URL", "http://embed:8080")
+    monkeypatch.setattr(search.httpx, "post", post)
+    with pytest.raises(search.Unavailable, match="without a vector"):
+        search.embed_profile("x")

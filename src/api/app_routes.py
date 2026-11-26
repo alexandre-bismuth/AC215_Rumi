@@ -15,8 +15,10 @@ from typing import Annotated
 
 import accounts
 import home
+import psycopg
+import search as retrieval
 import search_client
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from models import Digest, Feedback, Item, Profile, User
@@ -42,7 +44,7 @@ templates = Environment(
 # What is math in paper text: $$...$$, \(...\) or $...$ (not \$), as in the frontend's MathText.js.
 # The capture group makes split() return the math at odd positions.
 MATH = re.compile(r"(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^$\\])+?\$)")
-latex = LatexNodes2Text()
+latex = LatexNodes2Text()  # shared by every thread: converting only reads its settings
 
 
 def plain_math(text: str) -> str:
@@ -70,10 +72,18 @@ CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_cu
 
 
 @router.get("/health")
-def health() -> dict:
-    """Liveness check, and whether visitors must sign in. The frontend's footer shows "API
-    connected"; its sign-in page offers the development user only when sign-in is optional."""
-    return {"status": "ok", "sign_in": "required" if sign_in_required() else "optional"}
+def health(response: Response) -> dict:
+    """Whether the API and its database answer (else a 503), and whether visitors must sign in.
+    The frontend's footer shows "API connected"; its sign-in page offers the development user only
+    when sign-in is optional."""
+    try:
+        with retrieval.connect() as conn:
+            conn.execute("SELECT 1")
+        status = "ok"
+    except (retrieval.Unavailable, psycopg.Error):
+        response.status_code = 503
+        status = "database unavailable"
+    return {"status": status, "sign_in": "required" if sign_in_required() else "optional"}
 
 
 @router.get("/me")
@@ -122,8 +132,9 @@ def with_votes(user: User, items: list[Item]) -> list[Item]:
 @router.get("/items/{item_id}")
 def item(item_id: str, user: CurrentUser) -> home.Card:
     """One paper, for its page, as the front page shows it (home.py): its headline and summary,
-    the user's vote, whether they saved it, and why it's here when it is one of their picks: in
-    their last search, or on a topic they follow. Ids look like "arxiv:2506.05176"."""
+    the user's vote, whether they saved it, and why it's here when it is one of their picks: close
+    enough to their profile (search_client.MIN_SCORE), or on a topic they follow. Ids look like
+    "arxiv:2506.05176"."""
     found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")
@@ -138,6 +149,14 @@ def feedback(vote: Feedback, user: CurrentUser) -> dict:
     accounts.save_vote(user, vote)
     log.info("feedback: %s on %s", vote.vote, vote.item_id)
     return {"saved": True}
+
+
+@router.delete("/feedback/{item_id}", status_code=204)
+def take_back_feedback(item_id: str, user: CurrentUser) -> None:
+    """Take back the user's 👍/👎 on a paper (its pressed button, clicked again). Without one,
+    nothing changes."""
+    accounts.delete_vote(user.id, item_id)
+    log.info("feedback taken back on %s", item_id)
 
 
 @router.get("/email/preview", response_class=HTMLResponse)
