@@ -121,6 +121,17 @@ export async function apiHeaders() {
   return authHeaders();
 }
 
+// Any call to the API with the user's sign-in and the Cloud Run token, returning the raw Response:
+// for a route handler that passes a request body on unread, such as an uploaded PDF (server
+// actions take 1 MB at most). `init` is fetch's; a streamed body needs `duplex: "half"`.
+export async function apiFetch(path, init = {}) {
+  return fetch(`${apiUrl()}${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: { ...(await authHeaders()), ...init.headers },
+  });
+}
+
 // POST a JSON body and return the API's raw Response, unread, for a route handler to pass on a
 // streamed answer (the chat): server actions can't stream. `signal` stops it when the reader
 // leaves. Throws, as apiPost, only when the API can't be reached; the caller reads res.status.
