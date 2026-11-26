@@ -132,20 +132,29 @@ def _client() -> genai.Client:
 
 def _log_usage(use: str, model: str, metadata, started: float, into: dict | None) -> None:
     """Token counts for cost tracking (thinking is billed as output). Never the prompt or answer.
-    Also copied into `into`, for callers that store them (the chat, per answer)."""
-    metadata = metadata or types.GenerateContentResponseUsageMetadata()
-    counts = {
-        "model": model,
-        "input": metadata.prompt_token_count or 0,
-        "cached": metadata.cached_content_token_count or 0,
-        "output": metadata.candidates_token_count or 0,
-        "thinking": metadata.thoughts_token_count or 0,
-        "seconds": round(time.monotonic() - started, 2),
-    }
-    log.info(
-        "gemini %s %s: %d input tokens (%d cached), %d output + %d thinking, %.1f s",
-        use,
-        *counts.values(),
-    )
+    Also copied into `into`, for callers that store them (the chat, per answer).
+
+    Vertex reports the counts only with a stream's last piece. A stream stopped before it has
+    none, though its input was billed: the counts are then None ("unknown"), not 0."""
+    seconds = round(time.monotonic() - started, 2)
+    if metadata is None:
+        counts = dict.fromkeys(("input", "cached", "output", "thinking"))
+        log.info(
+            "gemini %s %s: stopped before Gemini reported its tokens, %.1f s", use, model, seconds
+        )
+    else:
+        counts = {
+            "input": metadata.prompt_token_count or 0,
+            "cached": metadata.cached_content_token_count or 0,
+            "output": metadata.candidates_token_count or 0,
+            "thinking": metadata.thoughts_token_count or 0,
+        }
+        log.info(
+            "gemini %s %s: %d input tokens (%d cached), %d output + %d thinking, %.1f s",
+            use,
+            model,
+            *counts.values(),
+            seconds,
+        )
     if into is not None:
-        into.update(counts)
+        into.update(model=model, seconds=seconds, **counts)

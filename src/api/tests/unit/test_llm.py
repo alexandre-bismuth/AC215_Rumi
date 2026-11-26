@@ -101,6 +101,18 @@ def test_a_stream_stopped_early_still_logs_its_tokens(fake, monkeypatch, caplog)
     assert counts["output"] == 8
 
 
+def test_a_stream_stopped_before_any_count_says_unknown(fake, caplog):
+    # As on Vertex: the counts come only with the last piece, and the reader stops before it.
+    counts = {}
+    with caplog.at_level(logging.INFO, logger="llm"):
+        pieces = llm.stream("chat", "Explain it.", usage=counts)
+        next(pieces)
+        pieces.close()
+    assert "stopped before Gemini reported its tokens" in caplog.text
+    assert counts["input"] is None and counts["output"] is None
+    assert counts["model"] == "gemini-chat"
+
+
 def test_an_answer_can_be_capped(fake):
     list(llm.stream("chat", "Explain it.", max_output_tokens=4000))
     assert fake.requests[0]["config"].max_output_tokens == 4000
