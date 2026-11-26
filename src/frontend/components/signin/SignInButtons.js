@@ -6,9 +6,12 @@
 import { GithubAuthProvider, GoogleAuthProvider, linkWithCredential, signInWithPopup, signOut } from "@firebase/auth";
 import { useEffect, useState } from "react";
 import { endSession, startSession } from "@/app/actions";
+import { Notice } from "@/components/ui";
 import { firebaseAuth } from "@/lib/firebase";
+import { GitHubMark, GoogleMark } from "./BrandMarks";
 
 const PROVIDERS = { Google: GoogleAuthProvider, GitHub: GithubAuthProvider };
+const MARKS = { Google: GoogleMark, GitHub: GitHubMark };
 
 function provider(name) {
   const chosen = new PROVIDERS[name]();
@@ -93,28 +96,35 @@ export default function SignInButtons({ apiKey, next }) {
     }
   }
 
+  // Both buttons look the same, as Google asks of other providers next to its own: its dark
+  // button's colours (fill #131314, 1 px #8E918F border, #E3E3E3 text), 14 px text.
   return (
-    <>
-      {step === "checking" && <p className="note" role="status">Checking for a saved sign-in…</p>}
-      {step === "working" && <p className="note" role="status">Signing you in…</p>}
+    <div className="flex flex-col gap-3">
       {link && (
-        <p className="placeholder" role="alert">
-          {link.email ?? "This email"} already has a Rumi account through {link.other}. Continue with{" "}
-          {link.other} to open it: your {link.from} sign-in will then open it too.
-        </p>
+        <Notice title={`${link.email ?? "This email"} already has a Rumi account through ${link.other}.`}>
+          Continue with {link.other} to open it: your {link.from} sign-in will then open it too.
+        </Notice>
       )}
-      {error && <p className="placeholder error" role="alert">{error}</p>}
-      {Object.keys(PROVIDERS).map((name) => (
-        <button
-          key={name}
-          type="button"
-          className="provider"
-          disabled={step !== "idle" || (link !== null && name !== link.other)}
-          onClick={() => signIn(name)}
-        >
-          Continue with {name}
-        </button>
-      ))}
-    </>
+      {error && <Notice tone="error" title={error} />}
+      {Object.keys(PROVIDERS).map((name) => {
+        const Mark = MARKS[name];
+        return (
+          <button
+            key={name}
+            type="button"
+            disabled={step !== "idle" || (link !== null && name !== link.other)}
+            onClick={() => signIn(name)}
+            className="flex h-11 w-full items-center justify-center gap-3 rounded-md border border-[#8E918F] bg-[#131314] px-3 text-[14px] leading-5 font-semibold text-[#E3E3E3] transition-colors hover:border-[#E3E3E3] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Mark />
+            Continue with {name}
+          </button>
+        );
+      })}
+      <p role="status" className="min-h-5 text-meta text-grey">
+        {step === "checking" && "Checking for a saved sign-in…"}
+        {step === "working" && "Signing you in…"}
+      </p>
+    </div>
   );
 }

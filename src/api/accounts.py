@@ -136,3 +136,9 @@ def get_votes(user_id: str, item_ids: list[str]) -> dict[str, str]:
             (user_id, item_ids),
         ).fetchall()
     return {row["item_id"]: row["vote"] for row in rows}
+
+
+def delete_user(conn, user_id: str) -> None:
+    """Delete the user's row; their profile and votes go with it (ON DELETE CASCADE). DELETE /me
+    (me.py) runs it last, after the tables that point to users."""
+    conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))

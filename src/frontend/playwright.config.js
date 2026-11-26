@@ -16,5 +16,6 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 900 } } },
     { name: "phone", use: { ...devices["Pixel 7"] } },
+    { name: "last", testMatch: /\.last\.js$/, dependencies: ["desktop", "phone"], use: { ...devices["Desktop Chrome"] } }, // lane D: changes the shared user
   ],
 });

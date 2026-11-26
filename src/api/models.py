@@ -50,6 +50,7 @@ class User(BaseModel):
 
     id: str
     email: str
+    provider: str | None = None  # how they signed in: "google.com", "github.com"; None for dev-user
 
 
 class Profile(BaseModel):

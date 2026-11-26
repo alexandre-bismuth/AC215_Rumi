@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from main import app
 
 client = TestClient(app)
-pytestmark = pytest.mark.usefixtures("fake_accounts")
+pytestmark = pytest.mark.usefixtures("fake_accounts", "fake_home")
 
 
 def test_health_says_ok():
@@ -47,19 +47,11 @@ def test_no_profile_yet_is_404():
     assert client.get("/profile").status_code == 404
 
 
-def test_digest_has_both_sections_without_overlap():
+def test_digest_has_the_papers_matched_to_the_profile_with_their_reasons():
     client.post("/profile", json={"interests": "retrieval"})
-    body = client.get("/digest").json()
-    must_see = {item["id"] for item in body["must_see"]}
-    relevant = {item["id"] for item in body["relevant"]}
-    assert len(must_see) == 2 and len(relevant) == 5
-    assert must_see.isdisjoint(relevant)
-    assert all(item["reason_short"] for item in body["relevant"])
-
-
-def test_digest_without_profile_has_no_relevant_papers():
-    body = client.get("/digest").json()
-    assert len(body["must_see"]) == 2 and body["relevant"] == []
+    relevant = client.get("/digest").json()["relevant"]
+    assert len(relevant) == 5
+    assert all(item["reason_short"] for item in relevant)
 
 
 def test_item_detail_and_unknown_id():
@@ -75,12 +67,11 @@ def test_feedback_is_recorded(fake_accounts):
 
 def test_votes_come_back_with_the_digest_and_the_paper():
     client.post("/profile", json={"interests": "retrieval"})
-    client.post("/feedback", json={"item_id": "arxiv:2501.12948", "vote": "down"})  # a "Must see"
-    body = client.get("/digest").json()
-    votes = {item["id"]: item["vote"] for item in body["must_see"] + body["relevant"]}
-    assert votes.pop("arxiv:2501.12948") == "down"
+    client.post("/feedback", json={"item_id": "arxiv:2112.01488", "vote": "down"})
+    votes = {item["id"]: item["vote"] for item in client.get("/digest").json()["relevant"]}
+    assert votes.pop("arxiv:2112.01488") == "down"
     assert set(votes.values()) == {None}  # the papers not voted on
-    assert client.get("/items/arxiv:2501.12948").json()["vote"] == "down"
+    assert client.get("/items/arxiv:2112.01488").json()["vote"] == "down"
     assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
 
 
@@ -96,7 +87,7 @@ def test_email_preview_lists_both_sections_with_links():
     html = response.text
     assert "Must see this week" in html and "Relevant to you" in html
     assert "http://localhost:3000/items/arxiv:2506.05176" in html
-    assert "Unsubscribe" in html
+    assert "http://localhost:3000/account#email" in html  # where to turn it off
 
 
 def test_a_database_down_is_a_503_even_in_mock_mode(monkeypatch):

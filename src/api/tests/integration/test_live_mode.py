@@ -56,7 +56,7 @@ class FakeConnection:
 
 
 @pytest.fixture(autouse=True)
-def live(monkeypatch, fake_accounts):
+def live(monkeypatch, fake_accounts, fake_home):
     """Live mode, with search.search(), the items table and the accounts tables replaced by
     fakes."""
     monkeypatch.setenv("SEARCH_MODE", "live")
@@ -124,7 +124,6 @@ def test_digest_route_in_live_mode():
     digest = client.get("/digest").json()
     assert digest["date"] == "2026-10-09"  # the papers' day, not today
     assert [item["id"] for item in digest["relevant"]] == ["arxiv:2610.00001", "arxiv:2610.00002"]
-    assert len(digest["must_see"]) == 2
     assert client.get("/items/arxiv:2610.00002").json()["title"] == "Dense retrievers"
 
 

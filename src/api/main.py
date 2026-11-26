@@ -17,7 +17,9 @@ import app_routes
 import chat
 import context_search
 import google.auth.exceptions
+import home
 import httpx
+import me
 import paper
 import psycopg
 import search
@@ -34,6 +36,8 @@ async def lifespan(app: FastAPI):
     database the API starts anyway; the routes that need one answer 503 while it is down."""
     try:
         accounts.create_tables()
+        me.create_columns()  # the preferences, on users
+        home.create_tables()
         chat.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
         log.warning("accounts tables not created: %s", error)
@@ -45,6 +49,8 @@ app = FastAPI(title="Rumi API", lifespan=lifespan)
 app.include_router(app_routes.router)
 app.include_router(search.router)
 app.include_router(context_search.router)
+app.include_router(home.router)
+app.include_router(me.router)
 app.include_router(chat.router)
 app.include_router(paper.router)
 

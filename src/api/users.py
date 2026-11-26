@@ -65,4 +65,5 @@ def get_current_user(authorization: Annotated[str | None, Header()] = None) -> U
     if not claims.get("email"):
         # The weekly email needs one; Google always gives it, GitHub when the account has one.
         raise HTTPException(status_code=403, detail="Your sign-in gave Rumi no email address")
-    return User(id=claims["sub"], email=claims["email"])
+    provider = claims.get("firebase", {}).get("sign_in_provider")  # Firebase's claim
+    return User(id=claims["sub"], email=claims["email"], provider=provider)

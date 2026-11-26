@@ -151,3 +151,13 @@ def get_item(item_id: str, user_id: str = "") -> Item | None:
     reason_short, reason_long = _reasons.get(user_id, {}).get(item_id, (None, None))
     return _to_item(row).model_copy(update={"reason_short": reason_short,
                                             "reason_long": reason_long})  # fmt: skip
+
+
+def get_items(item_ids: list[str]) -> list[Item]:
+    """Several papers by id, in that order, leaving out those that don't exist (Saved, search)."""
+    if _mode() == "mock":
+        found = {item.id: item for item in _mock_items()}
+    else:
+        found = {item.id: item for item in must_see(limit=100)}  # mock in both modes, as above
+        found |= {i: _to_item(row) for i, row in _paper_rows(item_ids).items()}
+    return [found[i] for i in item_ids if i in found]
