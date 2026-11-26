@@ -12,7 +12,7 @@ from google.oauth2 import id_token
 from main import app
 
 client = TestClient(app)
-pytestmark = pytest.mark.usefixtures("fake_accounts")
+pytestmark = pytest.mark.usefixtures("fake_accounts", "fake_home")
 PEOPLE = {
     "token-ada": ("uid-ada", "ada@example.com"),
     "token-grace": ("uid-grace", "grace@example.com"),

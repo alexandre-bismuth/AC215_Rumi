@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 import accounts
+import home
 import search_client
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
@@ -119,12 +120,16 @@ def with_votes(user: User, items: list[Item]) -> list[Item]:
 
 
 @router.get("/items/{item_id}")
-def item(item_id: str, user: CurrentUser) -> Item:
-    """One paper, for its detail page, with the user's vote. Ids look like "arxiv:2506.05176"."""
+def item(item_id: str, user: CurrentUser) -> home.Card:
+    """One paper, for its page, as the front page shows it (home.py): its headline and summary,
+    the user's vote, whether they saved it, and why it's here when it is one of their picks: in
+    their last search, or on a topic they follow. Ids look like "arxiv:2506.05176"."""
     found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")
-    return with_votes(user, [found])[0]
+    on = home.topics_on([found.id], home.followed_topics(user.id), search_client.day())
+    picked = bool(found.reason_short or on.get(found.id))
+    return home.cards(user, [found], on, picks=picked)[0]
 
 
 @router.post("/feedback")

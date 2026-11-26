@@ -9,6 +9,7 @@ from datetime import time
 from typing import Annotated, Literal
 
 import accounts
+import chat
 import home
 import search
 import search_client
@@ -88,7 +89,7 @@ class Preferences(BaseModel):
 # Everything Rumi keeps about a user, one function per area, each deleting its own rows on the
 # connection it is given. DELETE /me runs them in this order, in one transaction. The users row
 # goes last: other tables point to it. A test fails if a module has a delete_user not listed here.
-DELETERS = [home.delete_user, accounts.delete_user]
+DELETERS = [home.delete_user, chat.delete_user, accounts.delete_user]
 
 
 def create_columns() -> None:

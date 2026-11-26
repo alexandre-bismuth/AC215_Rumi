@@ -8,7 +8,8 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import ChatPanel from "@/components/chat/Chat";
 import MathText from "@/components/MathText";
-import VoteButtons from "@/components/paper/VoteButtons";
+import MoreLess from "@/components/home/MoreLess";
+import SaveButton from "@/components/home/SaveButton";
 import { Button, Icon, Notice, Page } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
 import { shortAuthors } from "@/lib/format";
@@ -54,7 +55,7 @@ export default async function ItemPage({ params }) {
   }
 
   const arxivId = item.id.replace("arxiv:", "");
-  const headline = item.headline ?? item.title; // a headline written for skimming, when there is one
+  const headline = item.headline; // written for skimming by Gemini; the title until then (home.py)
   const figure = item.figures.find((f) => f.url);
   const meta = [`arXiv ${item.category}`, shortAuthors(item.authors), item.submitted_date && `submitted ${DAY.format(new Date(item.submitted_date))}`];
 
@@ -78,7 +79,8 @@ export default async function ItemPage({ params }) {
             <Button href={`https://arxiv.org/abs/${arxivId}`} target="_blank" rel="noreferrer">
               Open on arXiv <Icon name="external" size={14} />
             </Button>
-            <VoteButtons itemId={item.id} saved={item.vote} />
+            <SaveButton itemId={item.id} saved={item.saved} />
+            <MoreLess itemId={item.id} vote={item.vote} />
             {/* On phones the chat is below the paper: a way to it. */}
             <a href="#chat" className="text-ink underline @min-[60rem]:hidden">Ask Rumi about it</a>
           </div>
@@ -92,11 +94,11 @@ export default async function ItemPage({ params }) {
             </figure>
           )}
 
-          {/* Only papers picked for this user have a reason. */}
-          {item.reason_long && (
+          {/* Only the user's picks say why: a topic they follow, or their description. */}
+          {item.why && (
             <section aria-labelledby="why" className="rounded-md bg-raised px-4.5 py-4">
               <h2 id="why" className="font-semibold">Why it&apos;s here</h2>
-              <p className="mt-1"><MathText text={item.reason_long} /></p>
+              <p className="mt-1">{item.why}</p>
             </section>
           )}
 
