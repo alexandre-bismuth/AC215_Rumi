@@ -89,22 +89,34 @@ export async function apiGetText(path) {
   }
 }
 
-// POST a JSON body. Throws if the API refuses, so the caller can show an error; the error's
-// status is the API's answer (e.g. 422, a body the API refused), or 0 when it can't be reached.
-export async function apiPost(path, body) {
+// POST, PUT, PATCH or DELETE a JSON body. Throws if the API refuses, so the caller can show an
+// error; the error's status is the API's answer (e.g. 422, a body the API refused), or 0 when it
+// can't be reached. Returns the API's JSON answer, or null when it has none (204).
+async function apiSend(method, path, body) {
   let res;
   try {
     res = await fetch(`${apiUrl()}${path}`, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
     });
   } catch {
-    throw Object.assign(new Error(`API not reachable for POST ${path}`), { status: 0 });
+    throw Object.assign(new Error(`API not reachable for ${method} ${path}`), { status: 0 });
   }
   if (!res.ok) {
-    throw Object.assign(new Error(`API answered ${res.status} to POST ${path}`), { status: res.status });
+    throw Object.assign(new Error(`API answered ${res.status} to ${method} ${path}`), { status: res.status });
   }
-  return res.json();
+  return res.status === 204 ? null : res.json();
+}
+
+export const apiPost = (path, body) => apiSend("POST", path, body);
+export const apiPut = (path, body) => apiSend("PUT", path, body);
+export const apiPatch = (path, body) => apiSend("PATCH", path, body);
+export const apiDelete = (path) => apiSend("DELETE", path);
+
+// The headers a route handler needs to call the API itself, e.g. to pass on a streamed answer
+// (the chat) or an uploaded file: the Cloud Run token and the user's sign-in.
+export async function apiHeaders() {
+  return authHeaders();
 }

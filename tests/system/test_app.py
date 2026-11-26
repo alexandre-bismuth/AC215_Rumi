@@ -32,10 +32,16 @@ def test_api_is_healthy():
 
 
 def test_home_page_answers_and_reaches_the_api():
-    response = httpx.get(FRONTEND, timeout=TIMEOUT)
+    # Onboarding for a new user, else their front page: / redirects (src/frontend/app/page.js).
+    response = httpx.get(FRONTEND, timeout=TIMEOUT, follow_redirects=True)
+    assert response.status_code == 200
+    assert "status-ok" in response.text  # the footer's "All systems working"
+
+
+def test_onboarding_page_asks_what_the_user_works_on():
+    response = httpx.get(f"{FRONTEND}/welcome", timeout=TIMEOUT)
     assert response.status_code == 200
     assert "What are you working on?" in response.text
-    assert "status-ok" in response.text  # the footer's "API connected"
 
 
 def test_digest_page_shows_the_papers_of_a_saved_profile():

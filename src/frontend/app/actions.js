@@ -39,8 +39,7 @@ export async function startSession(token, next) {
     return { error: SIGN_IN_ERRORS[me.status] ?? "Rumi's server isn't answering. Try again in a minute." };
   }
   await setSession(token);
-  const profile = await apiGet("/profile", { token });
-  return { go: sitePath(next) ?? (profile.status === 200 ? "/digest" : "/") };
+  return { go: sitePath(next) ?? "/" }; // "/" sends a new user on to onboarding (app/page.js)
 }
 
 // Firebase renewed the token (hourly, while a page is open): keep the new one.
@@ -86,7 +85,7 @@ export async function saveProfile(previous, formData) {
     status = await postProfile({ ...profile, timezone: "UTC" });
   }
   if (status === 200) {
-    redirect("/digest");
+    redirect("/");
   }
   const error = SAVE_ERRORS[status] ?? "Not saved: Rumi's server isn't answering. Try again in a minute.";
   return { error, signIn: status === 401, interests: profile.interests, weekly_email: profile.weekly_email };

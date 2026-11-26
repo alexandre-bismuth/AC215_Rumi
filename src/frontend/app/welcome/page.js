@@ -1,13 +1,15 @@
-// URL: /  — Onboarding (wireframe screen 1, ticket #4).
-// The form (components/OnboardingForm.js) saves the profile with POST /profile, then opens the digest.
+// URL: /welcome — Onboarding: describe your research. Lane A replaces this screen.
+// The form (components/OnboardingForm.js) saves the profile with POST /profile, then opens the home.
 import OnboardingForm from "@/components/OnboardingForm";
 import { apiGet, signInFirst } from "@/lib/api";
+
+export const metadata = { title: "Welcome" };
 
 export default async function OnboardingPage() {
   // Who is signed in, and what they wrote last time (to edit it). Both may be missing.
   const [me, profile] = await Promise.all([apiGet("/me"), apiGet("/profile")]);
   if (me.status === 401) {
-    signInFirst("/");
+    signInFirst("/welcome");
   }
 
   return (

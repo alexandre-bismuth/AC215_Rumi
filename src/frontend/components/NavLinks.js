@@ -1,23 +1,43 @@
-// Top-bar links ("Digest", "Weekly email").
-// Hidden on sign-in and onboarding, where the user has no digest yet.
-// "use client" makes this run in the browser, because usePathname
-// (which tells us the current URL) only works there.
+// The top bar's page links. The current page's link is marked (aria-current) and underlined.
+// Hidden where the user has nothing to browse yet: sign-in and onboarding.
+// "use client": usePathname (the current URL) only works in the browser.
 "use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const PAGES_WITHOUT_LINKS = ["/", "/signin"];
+const LINKS = [
+  { href: "/", label: "For you" },
+  { href: "/topics", label: "Topics" },
+  { href: "/saved", label: "Saved" },
+];
 
-export default function NavLinks() {
+export function showsNav(pathname) {
+  return !(pathname === "/signin" || pathname.startsWith("/welcome"));
+}
+
+export default function NavLinks({ className = "" }) {
   const pathname = usePathname();
-  if (PAGES_WITHOUT_LINKS.includes(pathname)) {
+  if (!showsNav(pathname)) {
     return null;
   }
   return (
-    <nav>
-      <Link href="/digest">Digest</Link>
-      <Link href="/email">Weekly email</Link>
+    <nav aria-label="Main" className={`flex gap-7 ${className}`}>
+      {LINKS.map(({ href, label }) => {
+        const current = href === "/" ? pathname === "/" : pathname.startsWith(href);
+        return (
+          <Link
+            key={href}
+            href={href}
+            aria-current={current ? "page" : undefined}
+            className={`border-b-2 py-5 text-body no-underline transition-colors ${
+              current ? "border-ink text-ink" : "border-transparent text-grey hover:text-ink"
+            }`}
+          >
+            {label}
+          </Link>
+        );
+      })}
     </nav>
   );
 }

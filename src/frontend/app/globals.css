@@ -41,12 +41,12 @@
 @layer legacy {
 
 /* Preflight undone where these rules rely on the browser's defaults: "revert" puts back the
-   browser's own value. Scoped to the old classes where possible; the bare html, h1, p and a rules
-   also hold Preflight off rebuilt screens until they leave. */
+   browser's own value. Scoped to the old classes and to the old screens (their root is a
+   <section> directly in <main>), so rebuilt screens get Tailwind's reset. */
 html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; tab-size: revert; }
-h1, .card h3 { font-weight: revert; }
-p { margin: revert; }
-a { text-decoration: revert; }
+:where(main > section) h1, .card h3 { font-weight: revert; }
+:where(main > section) p { margin: revert; }
+:where(main > section) a { text-decoration: revert; }
 .figures figure { margin: revert; }
 .figures img, .email { display: revert; vertical-align: revert; }
 .feedback button { font: revert; color: revert; }
@@ -58,12 +58,14 @@ body > button { font: revert; color: revert; background-color: revert; border: r
 
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
    sans-serif text. */
+/* Mapped onto direction B's tokens, so the old screens stay readable on the dark shell until each
+   is rebuilt. */
 :root {
-  --navy: #1f3a8a;
-  --text: #1f2937;
-  --muted: #6b7280;
-  --line: #e5e7eb;
-  --tint: #eef2fb;
+  --navy: var(--color-blue);
+  --text: var(--color-ink);
+  --muted: var(--color-grey);
+  --line: var(--color-line);
+  --tint: var(--color-raised);
 }
 
 * { box-sizing: border-box; }
@@ -76,33 +78,17 @@ body {
   line-height: 1.6;
 }
 
-h1 {
+:where(main > section) h1 {
   font-family: Georgia, "Times New Roman", serif;
   color: var(--navy);
   font-size: 2.2rem;
   margin: 0 0 0.5rem;
 }
 
-a { color: var(--navy); }
+:where(main > section) a { color: var(--navy); }
 
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 2rem;
-  border-bottom: 1px solid var(--line);
-}
-.topbar nav { display: flex; gap: 1.5rem; }
-.topbar nav a { text-decoration: none; color: var(--muted); }
-.logo {
-  font-family: Georgia, serif;
-  font-size: 1.4rem;
-  text-decoration: none;
-  color: var(--text);
-}
-
-/* Centered column, like the wireframes. */
-.page {
+/* Centered column, like the wireframes: the old screens, whose root is a <section>. */
+main > section {
   max-width: 720px;
   margin: 3rem auto;
   padding: 0 1rem;
@@ -131,21 +117,11 @@ a { color: var(--navy); }
 }
 .button:disabled { opacity: 0.6; cursor: wait; }
 
-/* Keyboard focus is visible on every link and control. */
-:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
-
-.footer {
-  border-top: 1px solid var(--line);
-  padding: 1.5rem;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-.status-ok { color: #15803d; }
-.status-down { color: #b91c1c; }
+/* Keyboard focus is visible on every link and control: the blue ring. */
+:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
 
 /* Section headings inside a page (digest sections, detail sections). */
-h2 {
+:where(main > section) h2 {
   font-family: Georgia, "Times New Roman", serif;
   font-weight: normal;
   font-size: 1.3rem;
@@ -245,12 +221,6 @@ h2.muted { color: var(--muted); }
   .skeleton, .skeleton-frame, .pending-hint.is-pending { animation: none; }
   .pending-hint.is-pending { opacity: 1; }
 }
-
-/* Top bar, right: the page links and the account corner (AccountMenu). */
-.topbar-end { display: flex; align-items: center; gap: 1.5rem; }
-.account { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; color: var(--muted); }
-.account button { background: none; border: none; padding: 0; font: inherit; color: var(--navy); cursor: pointer; text-decoration: underline; }
-a.account { color: var(--navy); }
 
 /* Sign-in buttons that can be clicked. */
 .provider:not(:disabled) { cursor: pointer; }
