@@ -61,20 +61,28 @@ def generate(
 
 
 def stream(
-    use: str, contents: str | list, *, system: str | None = None, usage: dict | None = None
+    use: str,
+    contents: str | list,
+    *,
+    system: str | None = None,
+    max_output_tokens: int | None = None,
+    usage: dict | None = None,
 ) -> Iterator[str]:
-    """The answer piece by piece, as Gemini writes it. The tokens are logged at the end, and
-    put in `usage` if a dict is given (filled once the answer is complete)."""
-    model, config = _config(use, system, None, None)
+    """The answer piece by piece, as Gemini writes it. The tokens are logged at the end, and put
+    in `usage` if a dict is given. "The end" includes a reader who stops early (the chat's Stop
+    closes the generator): the counts are then those Gemini reported up to that point."""
+    model, config = _config(use, system, None, max_output_tokens)
     started = time.monotonic()
     last = None
-    for chunk in _client().models.generate_content_stream(
-        model=model, contents=contents, config=config
-    ):
-        last = chunk.usage_metadata or last
-        if chunk.text:
-            yield chunk.text
-    _log_usage(use, model, last, started, usage)
+    try:
+        for chunk in _client().models.generate_content_stream(
+            model=model, contents=contents, config=config
+        ):
+            last = chunk.usage_metadata or last
+            if chunk.text:
+                yield chunk.text
+    finally:
+        _log_usage(use, model, last, started, usage)
 
 
 def _settings(use: str) -> tuple[str, str]:

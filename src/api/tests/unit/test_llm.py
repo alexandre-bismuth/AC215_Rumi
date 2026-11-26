@@ -86,6 +86,26 @@ def test_the_caller_can_get_the_token_counts(fake):
         assert counts["seconds"] >= 0
 
 
+def test_a_stream_stopped_early_still_logs_its_tokens(fake, monkeypatch, caplog):
+    def partial(model, contents, config):  # Gemini reports usage on the first piece already
+        yield SimpleNamespace(text="An ", usage_metadata=usage())
+        yield SimpleNamespace(text="answer.", usage_metadata=usage())
+
+    monkeypatch.setattr(fake, "generate_content_stream", partial)
+    counts = {}
+    with caplog.at_level(logging.INFO, logger="llm"):
+        pieces = llm.stream("chat", "Explain it.", usage=counts)
+        assert next(pieces) == "An "
+        pieces.close()  # the reader pressed Stop
+    assert "gemini chat gemini-chat: 120 input tokens" in caplog.text
+    assert counts["output"] == 8
+
+
+def test_an_answer_can_be_capped(fake):
+    list(llm.stream("chat", "Explain it.", max_output_tokens=4000))
+    assert fake.requests[0]["config"].max_output_tokens == 4000
+
+
 def test_no_model_set_means_unavailable(fake, monkeypatch):
     monkeypatch.delenv("CHAT_MODEL")
     with pytest.raises(llm.Unavailable, match="CHAT_MODEL"):
