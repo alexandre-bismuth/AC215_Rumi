@@ -9,7 +9,7 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 | `/signin` | Sign-in | Google or GitHub, in a pop-up window ([Sign-in](#sign-in)); pages send you here when you aren't signed in, and back afterwards |
 | `/` | Onboarding | Onboarding form: research description and weekly-email choice; the browser's time zone is sent silently (UTC if the API doesn't know it) |
 | `/digest` | Daily digest | "Must see" and "Relevant to you" cards with 👍/👎 |
-| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | Item detail | About this work, the passage closest to your description, the abstract (collapsed), figures, 👍/👎 |
+| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | The paper | The paper, why it's here, its summary and abstract, More like this / Less like this, related papers, and "Ask Rumi", its chat |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
 The footer shows whether the API answers on `GET /health`. 👍/👎 show the vote the API has saved, so a reload keeps it. The top bar shows who is signed in, with "Sign out".
@@ -66,6 +66,7 @@ npm run lint    # ESLint with Next.js's recommended rules
 - `app/**/page.js`: one file per URL; the folder path is the URL. `loading.js` next to a page is its loading screen.
 - `app/error.js`, `app/global-error.js`, `app/not-found.js`: the error and not-found pages.
 - `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
+- `app/items/[id]/chat/route.js`: the one route handler of the chat. Its answers stream, and a server action returns only once, at the end. It passes the API's stream on and adds the sign-in, as actions do. `components/chat/` draws the chat: Markdown and math, with no raw HTML.
 - `app/globals.css`: all styles ([Styling](#styling)).
 - `components/`: the parts pages share: `ItemCard`, `FeedbackButtons`, `OnboardingForm`, `TimezoneField`, `NavLinks` (the top-bar links, hidden on sign-in and onboarding), `AccountMenu`, `SignInButtons`, `PendingHint`, and `MathText`, which renders the LaTeX math in paper text with [KaTeX](https://katex.org/), on the server.
 - `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`). It adds the user's sign-in from the session cookie, and the identity token on Cloud Run.
