@@ -1,10 +1,9 @@
 // URL: /signin  — Sign-in (wireframe screen 0).
-// MS2 uses one built-in development user, so the sign-in buttons are shown
-// but disabled. Real sign-in (Google, Microsoft, GitHub or email, via
-// Firebase) comes in MS3.
+// Sign-in isn't switched on yet: everyone uses one built-in development user, so the Google and
+// GitHub buttons (the two providers turned on in Firebase) are shown but disabled.
 import Link from "next/link";
 
-const PROVIDERS = ["Google", "Microsoft", "GitHub", "email"];
+const PROVIDERS = ["Google", "GitHub"];
 
 export default function SignInPage() {
   return (
@@ -17,7 +16,7 @@ export default function SignInPage() {
           Continue with {name}
         </button>
       ))}
-      <p className="note">Sign-in comes in MS3. For now everyone uses a development account.</p>
+      <p className="note">Sign-in isn&apos;t switched on yet. Everyone uses the development account.</p>
 
       <Link href="/" className="button">Continue as development user →</Link>
     </section>

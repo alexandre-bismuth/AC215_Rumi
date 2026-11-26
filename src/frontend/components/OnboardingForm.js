@@ -44,7 +44,9 @@ export default function OnboardingForm({ saved, email }) {
           <input type="checkbox" name="weekly_email" defaultChecked={weeklyEmail} />
           Send me a weekly email of my top papers
         </label>
-        <p className="note">Sent Mondays at 8:30 your time{email ? `, to ${email}` : ""}.</p>
+        <p className="note">
+          Mondays at 8:30 your time{email ? `, to ${email}` : ""}, once sending starts.
+        </p>
 
         <TimezoneField />
         <SubmitButton />

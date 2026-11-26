@@ -52,7 +52,7 @@ export default async function DigestPage() {
 
       <Section
         title="Must see"
-        subtitle="Today's headlines in your field (example papers until MS4)"
+        subtitle="Today's headlines in your field. For now, a fixed set of example papers."
         items={digest.must_see}
         empty="No headlines today."
       />

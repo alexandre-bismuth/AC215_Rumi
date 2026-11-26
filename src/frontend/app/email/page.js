@@ -11,8 +11,8 @@ export default async function EmailPreviewPage() {
     <section>
       <h1>Weekly email preview</h1>
       <p className="note">
-        Sent Mondays at 8:30 in your time zone to everyone who opted in. Sending starts in a
-        later milestone; this is exactly what it will contain.
+        Once sending starts, everyone who opted in gets this email on Mondays at 8:30 their time.
+        This is exactly what it will contain.
       </p>
       {html ? (
         <iframe className="email" title="Weekly email" srcDoc={html} />

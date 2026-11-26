@@ -64,7 +64,7 @@ export default async function ItemPage({ params }) {
         <p><MathText text={item.abstract} /></p>
       </details>
 
-      {/* Only figures with a url can be shown; some have only a local file for now. */}
+      {/* Only figures with a url can be shown; some have only a local file. */}
       {item.figures.some((figure) => figure.url) && (
         <>
           <h2>Figures</h2>
@@ -73,7 +73,7 @@ export default async function ItemPage({ params }) {
               .filter((figure) => figure.url)
               .map((figure) => (
                 <figure key={figure.url}>
-                  {/* Shown straight from arXiv in MS2, so Next.js's own image optimizer isn't used. */}
+                  {/* Shown straight from their URL: Next.js's own image optimizer isn't used. */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={figure.url} alt={figure.caption ?? "Figure from the paper"} />
                   {figure.caption && <figcaption>{figure.caption}</figcaption>}
@@ -82,9 +82,6 @@ export default async function ItemPage({ params }) {
           </div>
         </>
       )}
-
-      <h2 className="muted">Discussion — coming soon</h2>
-      <p className="note">Discussion from Hacker News, Bluesky and OpenReview will appear here.</p>
     </section>
   );
 }
