@@ -146,6 +146,16 @@ class CopyCheckpoints(TrainerCallback):
                 shutil.rmtree(old)
 
 
+def last_checkpoint(folder: Path) -> str | None:
+    """The checkpoint an earlier attempt of this run copied to the bucket, if any: Vertex runs a
+    failed step once more (pipeline.py), and it resumes from there."""
+    latest = folder / "latest"
+    if not latest.exists():
+        return None
+    log.info("resuming from %s", folder / latest.read_text())
+    return str(folder / latest.read_text())
+
+
 def wandb_key() -> str:
     """The W&B key: from the environment locally, from Secret Manager on Vertex AI."""
     if key := os.environ.get("WANDB_API_KEY"):
@@ -194,10 +204,8 @@ def main() -> None:
     started = datetime.now(UTC)
     data, out = local_path(args.data), local_path(args.out)
     run_id = out.name
-    # A checkpoint of this run, if an earlier attempt saved one (Vertex retries a failed step).
     checkpoints = out / "checkpoints"
-    latest = checkpoints / "latest"
-    resume = str(checkpoints / latest.read_text()) if latest.exists() else None
+    resume = last_checkpoint(checkpoints)
 
     # 1. Data: triplets from the train and validation users.
     cap = args.per_user or None
@@ -278,8 +286,6 @@ def main() -> None:
     # 3. Train, measuring the validation loss before and after.
     val_loss_before = trainer.evaluate()["eval_loss"] if val["profile"] else None
     start = time.perf_counter()
-    if resume:
-        log.info("resuming from %s", resume)
     result = trainer.train(resume_from_checkpoint=resume)
     seconds = time.perf_counter() - start
     val_loss_after = trainer.evaluate()["eval_loss"] if val["profile"] else None

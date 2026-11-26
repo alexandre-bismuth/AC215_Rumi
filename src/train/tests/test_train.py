@@ -183,9 +183,10 @@ def test_checkpoints_are_copied_to_the_bucket_keeping_only_the_latest(tmp_path):
         (local / f"checkpoint-{step}" / "model.safetensors").write_text(str(step))
     args = SimpleNamespace(output_dir=str(local))
     copy = train.CopyCheckpoints(bucket)
+    assert train.last_checkpoint(bucket) is None  # a first attempt starts from scratch
     for step in (2, 4):
         copy.on_save(args, SimpleNamespace(global_step=step, max_steps=8), None)
-    assert (bucket / "latest").read_text() == "checkpoint-4"  # what a restarted job resumes from
+    assert train.last_checkpoint(bucket) == str(bucket / "checkpoint-4")  # what a retry resumes
     assert [p.name for p in bucket.glob("checkpoint-*")] == ["checkpoint-4"]
     # The run's last step: the model is saved right after, so nothing is copied.
     copy.on_save(args, SimpleNamespace(global_step=8, max_steps=8), None)
