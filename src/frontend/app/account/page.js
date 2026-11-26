@@ -1,6 +1,6 @@
 // URL: /account — the signed-in user's account: who they are, links to what Rumi knows of their
-// research (onboarding and lane A's pages own it), the weekly email and time zone, sign out, and
-// deleting their data.
+// research (/account/sources and /account/topics edit it), the weekly email and time zone, sign
+// out, and deleting their data.
 import Link from "next/link";
 import DeleteData from "@/components/account/DeleteData";
 import PreferencesForm from "@/components/account/PreferencesForm";
@@ -55,9 +55,8 @@ export default async function AccountPage() {
         <Section id="research" title="Your research">
           <p className="text-body text-grey">What Rumi ranks each day’s papers against.</p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-body">
-            <li><Link href="/welcome" className="text-ink underline">Your description</Link></li>
+            <li><Link href="/account/sources" className="text-ink underline">Your description and sources</Link></li>
             <li><Link href="/account/topics" className="text-ink underline">Your topics</Link></li>
-            <li><Link href="/account/sources" className="text-ink underline">Your sources</Link></li>
           </ul>
         </Section>
 
