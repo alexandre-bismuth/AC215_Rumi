@@ -9,9 +9,13 @@ import search as retrieval
 import search_client
 from fastapi.testclient import TestClient
 from main import app
+from models import Figure
 
 client = TestClient(app)
 
+FIGURE_URL = "https://arxiv.org/html/2610.00001v1/x1.png"
+
+# As _paper_rows returns them: the items table's columns, plus the paper's first figures.
 PAPERS = {
     "arxiv:2610.00001": {
         "item_id": "arxiv:2610.00001",
@@ -19,6 +23,7 @@ PAPERS = {
         "abstract": "We study long\ncontexts. " + "More words. " * 100,
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),
         "details": {"authors": ["A. One", "B. Two"], "primary_category": "cs.CL"},
+        "figures": [Figure(url=FIGURE_URL, caption="Figure 1: Overview.")],
     },
     "arxiv:2610.00002": {
         "item_id": "arxiv:2610.00002",
@@ -26,6 +31,7 @@ PAPERS = {
         "abstract": "Short abstract.",
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),
         "details": {"authors": ["C. Three"], "primary_category": "cs.IR"},
+        "figures": [],
     },
 }
 
@@ -103,6 +109,12 @@ def test_detail_page_keeps_the_reason_from_the_digest():
     item = search_client.get_item("arxiv:2610.00001")
     assert item.reason_short == "Closest passage: 3 Method"
     assert search_client.get_item("arxiv:0000.00000") is None
+
+
+def test_the_paper_page_gets_the_papers_figures():
+    figures = client.get("/items/arxiv:2610.00001").json()["figures"]
+    assert figures == [{"url": FIGURE_URL, "caption": "Figure 1: Overview."}]
+    assert client.get("/items/arxiv:2610.00002").json()["figures"] == []
 
 
 def test_each_user_sees_the_reasons_of_their_own_search():

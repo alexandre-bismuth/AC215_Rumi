@@ -10,8 +10,8 @@ Switching is a config change, not a code change.
 
 search.search() returns chunks; the digest shows papers. So live mode groups the chunks by
 paper, keeps each paper's best chunk, and reads the paper's abstract and category from the
-items table. For now, the summary and description are the start of the abstract, and the
-reasons quote the passage closest to the profile.
+items table, plus its first figures from the figures table. For now, the summary and description
+are the start of the abstract, and the reasons quote the passage closest to the profile.
 """
 
 import json
@@ -21,7 +21,7 @@ from datetime import date
 from pathlib import Path
 
 import search as retrieval
-from models import Item
+from models import Figure, Item
 
 MOCK_FILE = Path(__file__).parent / "mock_items.json"
 
@@ -39,6 +39,16 @@ ITEMS_SQL = """
 SELECT item_id, title, abstract, published_at, details
 FROM items
 WHERE item_id = ANY(%s)
+"""
+
+# The paper page shows 1 to 3 figures: the first ones by number, since Figure 1 is often the
+# paper's overview. Every row of the figures table has an image URL.
+MAX_FIGURES = 3
+FIGURES_SQL = """
+SELECT item_id, caption, url
+FROM figures
+WHERE item_id = ANY(%s)
+ORDER BY item_id, number
 """
 
 # Each user's reasons from their last live search, by user id then paper id, so the detail page
@@ -61,13 +71,21 @@ def _mock_items() -> list[Item]:
 
 
 def _paper_rows(item_ids: list[str]) -> dict[str, dict]:
-    """The items table's rows for these papers, by id."""
+    """The items table's rows for these papers, by id, each with its first figures."""
     with retrieval.connect() as conn:
-        return {row["item_id"]: row for row in conn.execute(ITEMS_SQL, (item_ids,))}
+        papers = conn.execute(ITEMS_SQL, (item_ids,))
+        rows = {row["item_id"]: row | {"figures": []} for row in papers}
+        # index creates the figures table; a database loaded from the example day has none yet.
+        if conn.execute("SELECT to_regclass('figures') AS name").fetchone()["name"]:
+            for figure in conn.execute(FIGURES_SQL, (item_ids,)):
+                shown = rows[figure["item_id"]]["figures"]
+                if len(shown) < MAX_FIGURES:
+                    shown.append(Figure(url=figure["url"], caption=figure["caption"]))
+    return rows
 
 
 def _to_item(row: dict) -> Item:
-    """An app Item from an items row (no reasons: those depend on the search)."""
+    """An app Item from an items row and its figures (no reasons: those depend on the search)."""
     details = row["details"] or {}
     abstract = " ".join(row["abstract"].split())  # arXiv abstracts keep their line breaks
     return Item(
@@ -80,8 +98,7 @@ def _to_item(row: dict) -> Item:
         description=textwrap.shorten(abstract, 600, placeholder=" ..."),
         abstract=abstract,
         submitted_date=row["published_at"].date().isoformat(),
-        # Figures aren't in the database yet, so the detail page shows none. A later pipeline
-        # step will pick 1–3 per paper and store them.
+        figures=row["figures"],
     )
 
 

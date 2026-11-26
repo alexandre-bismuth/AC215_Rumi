@@ -199,7 +199,7 @@ A new vote on the same paper replaces the old row, every column (`INSERT ... ON 
 - `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s, and serves it on port 9000.
 - `app_routes.py`: the app's routes. They keep profiles and 👍/👎 in the accounts tables, through `accounts.py`.
 - `templates/weekly_email.html`: the weekly email (Jinja), with inline styles because email clients ignore most CSS.
-- `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. In live mode, `search_client.py` fills them from the `items` table; the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
+- `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. In live mode, `search_client.py` fills them from the `items` table, and each paper's first 3 figures from the `figures` table (none if the database has no such table yet, as the example day); the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
 - `users.py`: who is calling: checks the Firebase sign-in, or returns the development user where sign-in is optional ([Sign-in](#sign-in-userspy)).
 - `accounts.py`: the accounts tables (above), the function that creates them, and those that save and read profiles and votes.
 - `search.py`: Retrieval's `/search` route and the search itself (above).
