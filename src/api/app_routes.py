@@ -82,19 +82,27 @@ def build_digest(user: User) -> Digest:
     return Digest(date=search_client.day(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
 
 
+def with_votes(user: User, items: list[Item]) -> list[Item]:
+    """The items with the user's 👍/👎 on each, so the buttons show it after a reload."""
+    votes = accounts.get_votes(user.id, [item.id for item in items])
+    return [item.model_copy(update={"vote": votes.get(item.id)}) for item in items]
+
+
 @router.get("/digest")
 def digest(user: CurrentUser) -> Digest:
-    """Today's digest for the signed-in user."""
-    return build_digest(user)
+    """Today's digest for the signed-in user, with their votes."""
+    today = build_digest(user)
+    return today.model_copy(update={"must_see": with_votes(user, today.must_see),
+                                    "relevant": with_votes(user, today.relevant)})  # fmt: skip
 
 
 @router.get("/items/{item_id}")
-def item(item_id: str) -> Item:
-    """One paper, for its detail page. Ids look like "arxiv:2506.05176"."""
+def item(item_id: str, user: CurrentUser) -> Item:
+    """One paper, for its detail page, with the user's vote. Ids look like "arxiv:2506.05176"."""
     found = search_client.get_item(item_id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such paper")
-    return found
+    return with_votes(user, [found])[0]
 
 
 @router.post("/feedback")

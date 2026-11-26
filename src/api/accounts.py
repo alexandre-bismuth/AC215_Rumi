@@ -110,3 +110,13 @@ def save_vote(user: User, vote: Feedback) -> None:
     with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
         _add_user(conn, user)
         conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))
+
+
+def get_votes(user_id: str, item_ids: list[str]) -> dict[str, str]:
+    """The user's 👍/👎 on these papers, by paper id ("up" or "down"); unvoted papers are left out."""
+    with search.connect() as conn:
+        rows = conn.execute(
+            "SELECT item_id, vote FROM feedback WHERE user_id = %s AND item_id = ANY(%s)",
+            (user_id, item_ids),
+        ).fetchall()
+    return {row["item_id"]: row["vote"] for row in rows}

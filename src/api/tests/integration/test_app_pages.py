@@ -73,6 +73,17 @@ def test_feedback_is_recorded(fake_accounts):
     assert fake_accounts == {("dev-user", "arxiv:2506.05176"): "up"}
 
 
+def test_votes_come_back_with_the_digest_and_the_paper():
+    client.post("/profile", json={"interests": "retrieval"})
+    client.post("/feedback", json={"item_id": "arxiv:2501.12948", "vote": "down"})  # a "Must see"
+    body = client.get("/digest").json()
+    votes = {item["id"]: item["vote"] for item in body["must_see"] + body["relevant"]}
+    assert votes.pop("arxiv:2501.12948") == "down"
+    assert set(votes.values()) == {None}  # the papers not voted on
+    assert client.get("/items/arxiv:2501.12948").json()["vote"] == "down"
+    assert client.get("/items/arxiv:2506.05176").json()["vote"] is None
+
+
 def test_feedback_vote_must_be_up_or_down():
     response = client.post("/feedback", json={"item_id": "arxiv:2506.05176", "vote": "maybe"})
     assert response.status_code == 422
