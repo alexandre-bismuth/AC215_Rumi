@@ -82,6 +82,24 @@ test("More like this and Less like this keep the last choice after a reload", as
   await expect(lead(page).getByRole("button", { name: "More like this" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("the pressed vote, clicked again, is taken back", async ({ page }, testInfo) => {
+  onlyOnDesktop(testInfo);
+  await page.goto("/");
+  const more = lead(page).getByRole("button", { name: "More like this" });
+  if ((await more.getAttribute("aria-pressed")) !== "true") {
+    await more.click();
+    await expect(more).toHaveAttribute("aria-pressed", "true");
+    await expect(more).toHaveAttribute("aria-busy", "false");
+  }
+  await more.click();
+  await expect(more).toHaveAttribute("aria-pressed", "false");
+  await expect(more).toHaveAttribute("aria-busy", "false"); // the API has answered
+  await page.reload();
+  for (const name of ["More like this", "Less like this"]) {
+    await expect(lead(page).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+  }
+});
+
 test("a vote that can't be sent says so, and the buttons still work", async ({ page }) => {
   await page.goto("/");
   const more = lead(page).getByRole("button", { name: "More like this" });
