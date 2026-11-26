@@ -31,6 +31,10 @@ from rumi_common.manifest import Run
 
 log = logging.getLogger("ingest_papers")
 
+# NLP and machine learning, plus retrieval and statistical ML, which add few papers since most
+# are cross-listed in cs.LG. About 330 papers a day, at most 442 (2026-11-12 to 11-18).
+CATEGORIES = ["cs.CL", "cs.LG", "cs.AI", "cs.IR", "stat.ML"]
+
 
 def run_day(
     day: date,
@@ -50,7 +54,11 @@ def run_day(
     for category in categories:
         for paper in download_listing(client, category, day, raw / "listing", refresh_listing):
             papers.setdefault(paper["id"], paper)
-    selected = list(papers.values())[:max_papers]  # API order: newest first
+    # Newest first across all categories: each listing is newest first, but the listings come
+    # one after another, so cutting them as they are would fill RUMI_MAX_PAPERS with the first
+    # category. Ties (same second) are broken by id, so the order never depends on the API.
+    newest_first = sorted(papers.values(), key=lambda p: (p["published"], p["id"]), reverse=True)
+    selected = newest_first[:max_papers]
     log.info("%d unique papers, processing %d", len(papers), len(selected))
 
     # 2-3. Full text and Item. One failing paper must not stop the batch.
@@ -87,7 +95,9 @@ def run_day(
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Fetch one day of arXiv papers (day from RUMI_DAY).")
-    p.add_argument("--categories", nargs="+", default=["cs.CL"], help="default: cs.CL")
+    p.add_argument(
+        "--categories", nargs="+", default=CATEGORIES, help=f"default: {' '.join(CATEGORIES)}"
+    )
     p.add_argument(
         "--refresh-listing", action="store_true", help="re-query the API even if pages are saved"
     )
