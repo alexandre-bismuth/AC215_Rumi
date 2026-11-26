@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -173,3 +174,19 @@ def test_wandb_key_from_secret_manager(monkeypatch):
     monkeypatch.delenv("WANDB_API_KEY", raising=False)
     monkeypatch.setattr(secretmanager, "SecretManagerServiceClient", FakeClient)
     assert train.wandb_key() == "vertex-key"
+
+
+def test_checkpoints_are_copied_to_the_bucket_keeping_only_the_latest(tmp_path):
+    local, bucket = tmp_path / "local", tmp_path / "bucket"
+    for step in (2, 4):
+        (local / f"checkpoint-{step}").mkdir(parents=True)
+        (local / f"checkpoint-{step}" / "model.safetensors").write_text(str(step))
+    args = SimpleNamespace(output_dir=str(local))
+    copy = train.CopyCheckpoints(bucket)
+    for step in (2, 4):
+        copy.on_save(args, SimpleNamespace(global_step=step, max_steps=8), None)
+    assert (bucket / "latest").read_text() == "checkpoint-4"  # what a restarted job resumes from
+    assert [p.name for p in bucket.glob("checkpoint-*")] == ["checkpoint-4"]
+    # The run's last step: the model is saved right after, so nothing is copied.
+    copy.on_save(args, SimpleNamespace(global_step=8, max_steps=8), None)
+    assert (bucket / "latest").read_text() == "checkpoint-4"

@@ -1,7 +1,8 @@
 """train: fine-tunes Qwen3-Embedding-0.6B so a researcher's profile lands near the papers they liked.
 
 Reads:  <data>/train.jsonl and <data>/val.jsonl, one row per (user, paper, rating)
-Writes: <out>/model/ (the fine-tuned model) and <out>/manifest.json (what produced it)
+Writes: <out>/model/ (the fine-tuned model) and <out>/manifest.json (what produced it);
+        while it runs, <out>/checkpoints/, which a restarted job resumes from
 
     python train.py --data <dir> --out <dir> [--epochs 1 --lr 2e-5 --batch-size 32]
                     [--wandb-project rumi]
@@ -14,6 +15,7 @@ import json
 import logging
 import os
 import random
+import shutil
 import tempfile
 import time
 from collections import defaultdict
@@ -30,6 +32,7 @@ from sentence_transformers.sentence_transformer.training_args import (
     BatchSamplers,
     SentenceTransformerTrainingArguments,
 )
+from transformers import TrainerCallback
 
 log = logging.getLogger("train")
 
@@ -124,6 +127,25 @@ class WeightedRankingLoss(MultipleNegativesRankingLoss):
         return (per_row * labels.to(per_row.dtype)).mean()
 
 
+class CopyCheckpoints(TrainerCallback):
+    """Copies each checkpoint the trainer saves on local disk to `folder` in the bucket, so a job
+    that fails or is restarted resumes from it instead of starting over. `latest` is written once
+    the copy is complete, so a half-copied checkpoint is never resumed from."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+
+    def on_save(self, args, state, control, **kwargs):
+        if state.global_step >= state.max_steps:
+            return  # the end of the run: the model itself is saved next
+        name = f"checkpoint-{state.global_step}"
+        shutil.copytree(Path(args.output_dir) / name, self.folder / name, dirs_exist_ok=True)
+        (self.folder / "latest").write_text(name)
+        for old in self.folder.glob("checkpoint-*"):
+            if old.name != name:
+                shutil.rmtree(old)
+
+
 def wandb_key() -> str:
     """The W&B key: from the environment locally, from Secret Manager on Vertex AI."""
     if key := os.environ.get("WANDB_API_KEY"):
@@ -172,6 +194,10 @@ def main() -> None:
     started = datetime.now(UTC)
     data, out = local_path(args.data), local_path(args.out)
     run_id = out.name
+    # A checkpoint of this run, if an earlier attempt saved one (Vertex retries a failed step).
+    checkpoints = out / "checkpoints"
+    latest = checkpoints / "latest"
+    resume = str(checkpoints / latest.read_text()) if latest.exists() else None
 
     # 1. Data: triplets from the train and validation users.
     cap = args.per_user or None
@@ -210,10 +236,14 @@ def main() -> None:
         import wandb
 
         os.environ["WANDB_API_KEY"] = wandb_key()
-        wandb.init(project=args.wandb_project, name=run_id, config={**vars(args)})
+        # The run's id is its W&B id too, so a resumed attempt continues the same curves.
+        wandb.init(
+            project=args.wandb_project, name=run_id, id=run_id, resume="allow", config=vars(args)
+        )
 
     training_args = SentenceTransformerTrainingArguments(
-        output_dir=tempfile.mkdtemp(),  # trainer's scratch space; only the final model is kept
+        # Checkpoints go to local disk first (fast), then CopyCheckpoints copies them to the bucket.
+        output_dir=tempfile.mkdtemp(),
         num_train_epochs=args.epochs,
         learning_rate=args.lr,
         warmup_steps=0.1,  # ramp the learning rate up over the first 10% of steps
@@ -229,7 +259,9 @@ def main() -> None:
         eval_strategy="steps" if val["profile"] else "no",
         eval_steps=0.25,  # validation loss 4 times per run: each pass costs minutes
         logging_steps=0.02,  # training loss 50 times per run
-        save_strategy="no",
+        save_strategy="steps",
+        save_steps=0.25,  # a quarter of the run at most is lost if the job fails
+        save_total_limit=1,  # one full checkpoint (weights and optimizer) is ~7 GB
         report_to="wandb" if args.wandb_project else "none",
         run_name=run_id,
         seed=args.seed,
@@ -240,12 +272,15 @@ def main() -> None:
         train_dataset=Dataset.from_dict(train),
         eval_dataset=Dataset.from_dict(val) if val["profile"] else None,
         loss=loss,
+        callbacks=[CopyCheckpoints(checkpoints)],
     )
 
     # 3. Train, measuring the validation loss before and after.
     val_loss_before = trainer.evaluate()["eval_loss"] if val["profile"] else None
     start = time.perf_counter()
-    result = trainer.train()
+    if resume:
+        log.info("resuming from %s", resume)
+    result = trainer.train(resume_from_checkpoint=resume)
     seconds = time.perf_counter() - start
     val_loss_after = trainer.evaluate()["eval_loss"] if val["profile"] else None
     log.info(
@@ -295,6 +330,7 @@ def main() -> None:
         "wandb_url": wandb_url,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    shutil.rmtree(checkpoints, ignore_errors=True)  # the run is complete: no need to resume
     log.info("wrote %s", out / "model")
 
 
