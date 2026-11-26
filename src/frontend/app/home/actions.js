@@ -4,11 +4,17 @@
 "use server";
 
 import { apiDelete, apiPost, apiPut } from "@/lib/api";
+import { checkItemId } from "@/lib/ids";
 
 // Save a paper, or remove it from the saved ones. { signIn: true } when the sign-in has expired.
 export async function setSaved(itemId, saved) {
+  const id = checkItemId(itemId);
+  if (!id) {
+    return { ok: false };
+  }
   try {
-    await (saved ? apiPut(`/saved/${itemId}`) : apiDelete(`/saved/${itemId}`));
+    const path = `/saved/${encodeURIComponent(id)}`;
+    await (saved ? apiPut(path) : apiDelete(path));
     return { ok: true };
   } catch (error) {
     return { ok: false, signIn: error.status === 401 };
