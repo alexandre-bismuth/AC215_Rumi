@@ -118,7 +118,7 @@ def test_search_finds_topics_by_name_alias_and_code(client):
 def test_description_topics_and_sources_make_the_profile_text(db, client, github, monkeypatch):
     assert client.put("/sources/description", json={"text": "  I recommend papers.  "}).json()[
         "description"] == "I recommend papers."  # fmt: skip
-    assert interests(db) == "I recommend papers."
+    assert interests(db) is None  # no profile before step 2's "Build my front page"
 
     client.put("/topics/followed", json={"ids": ["retrieval-and-embeddings", "anthropic"]})
     assert interests(db) == (
@@ -141,7 +141,18 @@ def test_description_topics_and_sources_make_the_profile_text(db, client, github
     )
 
 
+def test_the_profile_exists_only_once_onboarding_is_done(db, client, github):
+    # GET /profile's 404 is what sends a user to /welcome (app/page.js).
+    client.post("/sources/github", json={"value": "ada"})
+    client.put("/sources/description", json={"text": "Retrieval."})
+    client.put("/topics/followed/cs.IR")  # from /topics, before finishing onboarding
+    assert client.get("/profile").status_code == 404
+    client.put("/topics/followed", json={"ids": ["cs.IR"]})  # "Build my front page"
+    assert client.get("/profile").json()["interests"].startswith("Retrieval.")
+
+
 def test_a_new_text_clears_the_stored_vector(db, client):
+    client.put("/topics/followed", json={"ids": ["cs.IR"]})
     client.put("/sources/description", json={"text": "Retrieval."})
     db.execute("UPDATE profiles SET embedding = array_fill(0.1, ARRAY[1024])::vector, "
                "embedding_model = 'm'")  # fmt: skip
@@ -152,7 +163,7 @@ def test_a_new_text_clears_the_stored_vector(db, client):
 
 
 def test_removing_everything_removes_the_profile(db, client):
-    client.put("/topics/followed/cs.CL")
+    client.put("/topics/followed", json={"ids": ["cs.CL"]})
     assert interests(db) == "Topics I follow: Computation and language."
     client.delete("/topics/followed/cs.CL")
     assert interests(db) is None  # the app sends them to onboarding again

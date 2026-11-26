@@ -6,8 +6,9 @@ the digest's search embeds (accounts.py, search_client.py): their description, t
 they follow, then the summary of their sources. Its parts have their own lengths, so together
 they stay under the 512 tokens the embedding model reads.
 
-A user is onboarded once they have a profile text: the step 2 button needs a topic. Removing
-everything removes the profile, and the app sends them back to onboarding.
+The profiles row is made only by step 2's "Build my front page" (PUT /topics/followed), so
+GET /profile answers 404, and the app keeps sending the user to /welcome, until onboarding is done.
+Later changes update it; removing everything removes it, and the app sends them back.
 """
 
 import logging
@@ -31,13 +32,17 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 TOPICS_MAX = 500  # characters of topic names in the profile text
 
-# Only the text changes here: the weekly-email columns are the account page's. A new text makes
-# the stored vector stale, as in accounts.py.
-SAVE_PROFILE_TEXT = """
+# Only the text changes here. A new text makes the stored vector stale, as in accounts.py.
+CREATE_PROFILE = """
 INSERT INTO profiles (user_id, interests) VALUES (%(user_id)s, %(text)s)
 ON CONFLICT (user_id) DO UPDATE
 SET interests = excluded.interests, updated_at = now(), embedding = NULL, embedding_model = NULL
 WHERE profiles.interests IS DISTINCT FROM excluded.interests
+"""
+UPDATE_PROFILE = """
+UPDATE profiles
+SET interests = %(text)s, updated_at = now(), embedding = NULL, embedding_model = NULL
+WHERE user_id = %(user_id)s AND interests IS DISTINCT FROM %(text)s
 """
 
 
@@ -50,8 +55,8 @@ def create_tables() -> None:
 
 def delete_user(conn, user_id: str) -> None:
     """Remove the user's sources, summary and topics, in the caller's transaction (DELETE /me)."""
-    sources.delete_user(conn, user_id)
-    topics.delete_user(conn, user_id)
+    sources.delete_rows(conn, user_id)
+    topics.delete_rows(conn, user_id)
 
 
 def profile_text(conn, user_id: str) -> str:
@@ -72,19 +77,24 @@ def profile_text(conn, user_id: str) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def save_profile_text(conn, user_id: str) -> None:
+def save_profile_text(conn, user_id: str, create: bool = False) -> None:
+    """Write the profile text: into the existing profile, or into a new one when `create` (the end
+    of onboarding). An empty text removes the profile."""
     text = profile_text(conn, user_id)
     if text:
-        conn.execute(SAVE_PROFILE_TEXT, {"user_id": user_id, "text": text})
+        conn.execute(
+            CREATE_PROFILE if create else UPDATE_PROFILE, {"user_id": user_id, "text": text}
+        )
     else:
         conn.execute("DELETE FROM profiles WHERE user_id = %s", (user_id,))
 
 
-def change(user: User, write, refresh: bool = False):
+def change(user: User, write, refresh: bool = False, finish: bool = False):
     """Run write(conn) for the user, then save their profile text; returns what write returned.
 
     refresh: their description or sources changed, so the summary and suggestions are made
     again (sources.refresh), between two transactions so none stays open while Gemini answers.
+    finish: this ends onboarding, so the profile is made if there is none.
     """
     with search.connect() as conn:
         with conn.transaction():
@@ -93,7 +103,7 @@ def change(user: User, write, refresh: bool = False):
         if refresh:
             sources.refresh(conn, user.id)
         with conn.transaction():
-            save_profile_text(conn, user.id)
+            save_profile_text(conn, user.id, create=finish)
     return result
 
 
@@ -157,14 +167,14 @@ def check_topics(conn, ids: list[str]) -> None:
 
 @router.put("/topics/followed")
 def set_followed(body: Followed, user: CurrentUser) -> list[topics.Topic]:
-    """Follow exactly these topics (step 2's "Build my front page")."""
+    """Follow exactly these topics: step 2's "Build my front page", which ends onboarding."""
     ids = list(dict.fromkeys(body.ids))
 
     def write(conn):
         check_topics(conn, ids)
         topics.set_followed(conn, user.id, ids)
 
-    change(user, write)
+    change(user, write, finish=True)
     return followed_topics(user)
 
 

@@ -7,7 +7,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { followOnly } from "@/app/welcome/actions";
+import { followOnly, savePreferences } from "@/app/welcome/actions";
 import { Button, Notice } from "@/components/ui";
 import TopicChip from "./TopicChip";
 import TopicSearch from "./TopicSearch";
@@ -36,6 +36,7 @@ export default function TopicPicker({ picks }) {
   // Topics added by search, and followed topics no section shows: listed under the search.
   const [extra, setExtra] = useState(picks.others);
   const [error, setError] = useState(null);
+  const [weeklyEmail, setWeeklyEmail] = useState(false);
   const [building, startBuilding] = useTransition();
   const router = useRouter();
 
@@ -68,6 +69,9 @@ export default function TopicPicker({ picks }) {
         setError(result.error);
         return;
       }
+      // The time zone, for the weekly email's hour. The account page shows and changes both.
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      await savePreferences({ timezone, weekly_email: weeklyEmail });
       router.push("/");
     });
   }
@@ -102,6 +106,19 @@ export default function TopicPicker({ picks }) {
           </div>
         )}
       </section>
+
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          checked={weeklyEmail}
+          onChange={(e) => setWeeklyEmail(e.target.checked)}
+          className="mt-1 size-4 shrink-0 accent-ink"
+        />
+        <span>
+          Email me my top papers each week
+          <span className="block text-meta text-grey">You can choose the day and time in your account.</span>
+        </span>
+      </label>
 
       {error && <Notice tone="error" title={error} />}
 

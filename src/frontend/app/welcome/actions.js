@@ -74,6 +74,13 @@ export async function followTopic(id, follow) {
   return call(follow ? "PUT" : "DELETE", `/topics/followed/${encodeURIComponent(id)}`);
 }
 
+// The browser's time zone and the weekly-email choice, saved with the account's preferences
+// (PATCH /me/preferences, lane D's). A zone the API doesn't know is left out rather than lost.
+export async function savePreferences({ timezone, weekly_email }) {
+  const saved = await call("PATCH", "/me/preferences", { timezone, weekly_email });
+  return saved.error ? call("PATCH", "/me/preferences", { weekly_email }) : saved;
+}
+
 // Step 2's "Build my front page": follow exactly these topics (the page then opens the front page).
 export async function followOnly(ids) {
   return call("PUT", "/topics/followed", { ids });

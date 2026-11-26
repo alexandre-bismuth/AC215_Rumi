@@ -29,11 +29,19 @@ function pdf(text) {
   return Buffer.from(out, "latin1");
 }
 
-// Open a page and wait until it reacts: a click or a file before React has taken over the page
-// would be lost.
+// Wait until React has taken over the page (hydration): a click or a file before then is lost.
+// React marks each element it manages with a "__reactProps$…" key. (Waiting for the network to go
+// quiet doesn't work: the production build keeps prefetching.)
+async function hydrated(page) {
+  await page.waitForFunction(() => {
+    const button = document.querySelector("main button");
+    return button && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
+  });
+}
+
 async function open(page, path) {
   await page.goto(path);
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
 }
 
 async function uploadPdf(page, name, text) {
@@ -74,6 +82,7 @@ test.describe("onboarding flows", () => {
     const chip = page.getByRole("button", { name: /^Symplectic geometry/ });
     await expect(chip).toHaveAttribute("aria-pressed", wasPicked ? "false" : "true");
 
+    await page.getByLabel("Email me my top papers each week").check();
     await page.getByRole("button", { name: "Build my front page" }).click();
     await expect(page).toHaveURL(/\/$/, { timeout: 30_000 }); // the front page can take a while to build
   });
@@ -95,11 +104,11 @@ test.describe("onboarding flows", () => {
     await topic.click();
     await expect(topic).toHaveAttribute("aria-pressed", "true");
     await page.reload();
-    await page.waitForLoadState("networkidle");
+    await hydrated(page);
     await expect(yours.getByRole("button", { name: "Causal inference" })).toBeVisible();
     await yours.getByRole("button", { name: "Causal inference" }).click();
     await page.reload();
-    await page.waitForLoadState("networkidle");
+    await hydrated(page);
     await expect(yours.getByRole("button", { name: "Causal inference" })).toHaveCount(0);
   });
 
@@ -131,7 +140,7 @@ test.describe("onboarding flows", () => {
     await row.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(row).toHaveCount(0);
     await page.reload();
-    await page.waitForLoadState("networkidle");
+    await hydrated(page);
     await expect(page.getByText(name)).toHaveCount(0);
   });
 });

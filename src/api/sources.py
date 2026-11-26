@@ -104,8 +104,9 @@ def create_tables(conn) -> None:
         conn.execute(ADOPT_OLD_PROFILES, (DESCRIPTION_MAX,))
 
 
-def delete_user(conn, user_id: str) -> None:
-    """Remove everything this file stores about the user. Runs in the caller's transaction."""
+def delete_rows(conn, user_id: str) -> None:
+    """Remove everything this file stores about the user, in the caller's transaction
+    (onboarding.delete_user, the one DELETE /me calls)."""
     conn.execute("DELETE FROM source_summaries WHERE user_id = %s", (user_id,))
     conn.execute("DELETE FROM sources WHERE user_id = %s", (user_id,))
 
