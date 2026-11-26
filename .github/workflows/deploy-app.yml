@@ -46,6 +46,18 @@ jobs:
           docker push $REPO/api:$SHA
           docker push $REPO/frontend:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
+      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
+      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
+      # and the signed-in user's token. FIREBASE_API_KEY turns sign-in on. Deployed before the
+      # api: if the api's deploy then fails, the site keeps working as before.
+      - name: Deploy frontend
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
+            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
+            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
+            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY
       # Private: only the frontend's service account may call it. Live search over Cloud SQL,
       # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
       # one instance is enough for now. The database password is a Secret Manager secret, mounted
@@ -59,14 +71,3 @@ jobs:
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "/secrets/postgres_password=${DB_SECRET}:latest" \
             --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db"
-      # Public (made public once by an admin; a redeploy keeps it). Its pages call the api with
-      # the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),
-      # and the signed-in user's token. FIREBASE_API_KEY turns sign-in on.
-      - name: Deploy frontend
-        env:
-          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
-        run: |
-          gcloud run deploy frontend --image $REPO/frontend:$SHA --region us-east4 --project rumi-ac215 \
-            --service-account rumi-frontend@rumi-ac215.iam.gserviceaccount.com \
-            --port 3000 --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 \
-            --set-env-vars API_URL=$API_URL,API_AUTH=google,FIREBASE_API_KEY=$FIREBASE_API_KEY
