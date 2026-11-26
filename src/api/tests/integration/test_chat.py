@@ -20,6 +20,8 @@ from main import app
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+COUNTS = {"model": "gemini-chat", "input": 900, "cached": 600, "output": 40, "thinking": 25,
+          "seconds": 1.5}  # fmt: skip
 PAPER = "arxiv:2506.05176"  # Qwen3 Embedding, in the mock file
 client = TestClient(app)
 
@@ -57,15 +59,20 @@ class FakeGemini:
         self.fail_after = None  # raise after this many pieces
         self.streams, self.generated = [], []
 
-    def stream(self, use, contents, *, system=None):
-        self.streams.append({"use": use, "contents": contents, "system": system})
-        for i, piece in enumerate(self.pieces):
-            if i == self.fail_after:
-                raise httpx.ReadTimeout("Gemini stopped answering")
-            yield piece
+    def stream(self, use, contents, *, system=None, max_output_tokens=None, usage=None):
+        self.streams.append({"use": use, "contents": contents, "system": system,
+                             "max_output_tokens": max_output_tokens})  # fmt: skip
+        try:
+            for i, piece in enumerate(self.pieces):
+                if i == self.fail_after:
+                    raise httpx.ReadTimeout("Gemini stopped answering")
+                yield piece
+        finally:  # as llm.py: the counts, however the stream ends
+            usage.update(COUNTS)
 
-    def generate(self, use, contents, **options):
+    def generate(self, use, contents, *, usage=None, **options):
         self.generated.append(contents)
+        usage.update(COUNTS, model="gemini-suggest")
         return json.dumps(
             {"questions": ["Why synthetic data?", "How big is it?", "Which baseline?"]}
         )
@@ -118,10 +125,18 @@ def test_an_answer_streams_then_both_messages_are_shown_again(db, gemini):
     assert events[3]["id"] == state["paper"]["messages"][1]["id"]
     assert state["research"]["messages"] == []  # each mode has its own conversation
     assert state["used"] == 1
-    # One answer and one set of follow-ups, counts only.
-    calls = db.execute("SELECT kind, seconds FROM chat_calls ORDER BY call_id").fetchall()
-    assert [c["kind"] for c in calls] == ["answer", "suggest"]
-    assert all(c["seconds"] is not None for c in calls)
+    # One answer and one set of follow-ups: their counts, never their text.
+    calls = db.execute(
+        "SELECT kind, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, seconds "
+        "FROM chat_calls ORDER BY call_id"
+    ).fetchall()
+    assert calls == [
+        {"kind": "answer", "model": "gemini-chat", "input_tokens": 900, "cached_tokens": 600,
+         "output_tokens": 40, "thinking_tokens": 25, "seconds": 1.5},
+        {"kind": "suggest", "model": "gemini-suggest", "input_tokens": 900, "cached_tokens": 600,
+         "output_tokens": 40, "thinking_tokens": 25, "seconds": 1.5},
+    ]  # fmt: skip
+    assert gemini.streams[0]["max_output_tokens"] == chat.ANSWER_TOKENS
 
 
 def test_the_model_reads_the_paper_the_profile_the_level_and_the_history(db, gemini):
@@ -235,6 +250,9 @@ def test_stop_keeps_what_was_written(db, gemini):
     asyncio.run(read_two_events_then_stop())
     row = db.execute("SELECT text, status FROM messages WHERE role = 'model'").fetchone()
     assert row == {"text": "Qwen3 Embedding ", "status": "stopped"}
+    # A stopped answer was paid for: its counts are kept.
+    tokens = db.execute("SELECT input_tokens FROM chat_calls WHERE call_id = %s", (call,))
+    assert tokens.fetchone() == {"input_tokens": 900}
 
 
 def test_suggestions_are_written_once_then_kept(db, gemini):

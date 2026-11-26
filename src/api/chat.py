@@ -48,6 +48,7 @@ PAPER_CHARS = 120_000
 SOURCES_CHARS = 60_000  # the user's sources, in research mode (~15k tokens)
 HISTORY = 20  # earlier messages sent back with each question: the last 10 turns
 VOTES = 20  # the user's latest votes, in research mode
+ANSWER_TOKENS = 4_000  # at most per answer, thinking included: ~2,000 words
 # The example day's papers whose licence keeps their text out have this instead.
 PLACEHOLDER = "The text of this paper is not included in the example data"
 
@@ -385,14 +386,21 @@ def answers_today(conn: psycopg.Connection, user_id: str, timezone: str) -> int:
     ).fetchone()["n"]
 
 
-def save_call(user_id: str, kind: str, model: str, started: float, first_word: float | None):
-    """Record a Gemini call: the daily limit and the cost read these rows."""
+# A call's counts, from the `usage` dict llm.py fills in.
+COUNTS = """input_tokens = %(input)s, cached_tokens = %(cached)s, output_tokens = %(output)s,
+thinking_tokens = %(thinking)s, seconds = %(seconds)s"""
+
+
+def save_suggest_call(user_id: str, usage: dict) -> None:
+    """Record a call of the suggestions model, for the cost."""
     with search.connect() as conn:
-        conn.execute(
-            "INSERT INTO chat_calls (user_id, kind, model, first_word_seconds, seconds) "
-            "VALUES (%s, %s, %s, %s, %s)",
-            (user_id, kind, model, first_word, time.monotonic() - started),
-        )
+        call = conn.execute(
+            "INSERT INTO chat_calls (user_id, kind, model) VALUES (%s, 'suggest', %s) "
+            "RETURNING call_id",
+            (user_id, usage["model"]),
+        ).fetchone()["call_id"]
+        conn.execute(f"UPDATE chat_calls SET {COUNTS} WHERE call_id = %(call)s",
+                     {**usage, "call": call})  # fmt: skip
 
 
 def line(**event) -> str:
@@ -450,14 +458,16 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
         f"{LEVELS[level]}\n\nWrite three questions this researcher might ask about the paper "
         f"{goal}. Each under 60 characters, specific to this paper, in their voice."
     )
-    started = time.monotonic()
+    usage = {}
     try:
-        answer = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA)
+        answer = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage)
         questions = [q.strip() for q in json.loads(answer)["questions"] if q.strip()][:3]
     except FAILURES as error:  # no key, Gemini down, or a malformed answer
         log.warning("suggestions failed: %s", type(error).__name__)
         return FALLBACK[mode]
-    save_call(user.id, "suggest", os.environ.get("SUGGEST_MODEL", ""), started, None)
+    finally:
+        if usage:  # Gemini answered, even if not as asked: it was paid for
+            save_suggest_call(user.id, usage)
     with search.connect() as conn:
         conn.execute(
             "UPDATE conversations SET suggestions = %s WHERE conversation_id = %s",
@@ -527,8 +537,8 @@ def ask(item_id: str, question: Question, user: CurrentUser) -> StreamingRespons
 async def answer_events(user_id, item, conversation, call, system, turns, question, remaining):
     """The answer's events. Whatever happens (done, Stop, an error), what was written is saved."""
     started, first_word = time.monotonic(), None
-    answer, status = "", "failed"
-    pieces = llm.stream("chat", turns, system=system)
+    answer, status, usage = "", "failed", {}
+    pieces = llm.stream("chat", turns, system=system, max_output_tokens=ANSWER_TOKENS, usage=usage)
     yield line(type="start", remaining=remaining)
     try:
         # llm.stream blocks while it waits for Gemini: each piece is fetched in a worker thread.
@@ -547,10 +557,10 @@ async def answer_events(user_id, item, conversation, call, system, turns, questi
         log.warning("answer failed after %d characters: %s", len(answer), type(error).__name__)
         yield line(type="error", detail="Rumi couldn't finish this answer.")
     finally:
-        pieces.close()
-        message = save_answer(conversation, call, answer, status, started, first_word)
-        log.info("answer %s: %d characters, first word after %.1f s, %.1f s in all", status,
-                 len(answer), first_word or 0, time.monotonic() - started)  # fmt: skip
+        pieces.close()  # llm.py then fills `usage`
+        message = save_answer(conversation, call, answer, status, usage, first_word)
+        log.info("answer %s: %d characters, first word after %.1f s", status, len(answer),
+                 first_word or 0)  # fmt: skip
     if status != "done":
         return
     yield line(type="done", id=message)
@@ -561,13 +571,15 @@ async def answer_events(user_id, item, conversation, call, system, turns, questi
         log.warning("follow-ups failed: %s", type(error).__name__)
 
 
-def save_answer(conversation, call, answer, status, started, first_word) -> int | None:
-    """Keep the answer (if anything was written) and the call's timings; returns its id."""
+def save_answer(conversation, call, answer, status, usage, first_word) -> int | None:
+    """Keep the answer (if anything was written) and the call's counts; returns its id."""
     with search.connect() as conn:
-        conn.execute(
-            "UPDATE chat_calls SET first_word_seconds = %s, seconds = %s WHERE call_id = %s",
-            (first_word, time.monotonic() - started, call),
-        )
+        if usage:
+            conn.execute(
+                f"UPDATE chat_calls SET {COUNTS}, model = %(model)s, "
+                "first_word_seconds = %(first_word)s WHERE call_id = %(call)s",
+                {**usage, "first_word": first_word, "call": call},
+            )
         if not answer:
             return None
         row = conn.execute(
@@ -580,14 +592,17 @@ def save_answer(conversation, call, answer, status, started, first_word) -> int 
 
 def followups(user_id: str, item: Item, question: str, answer: str) -> list[str]:
     """Three questions to ask next, by the suggestions model, from the last turn only."""
-    started = time.monotonic()
     prompt = (
         f"Paper: {item.title}\n\nThe researcher asked: {question}\n\nThe answer:\n{answer}\n\n"
         "Write three short follow-up questions (under 60 characters each) the researcher might "
         "ask next, in their voice. Don't repeat the question."
     )
-    result = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA)
-    save_call(user_id, "suggest", os.environ.get("SUGGEST_MODEL", ""), started, None)
+    usage = {}
+    try:
+        result = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage)
+    finally:
+        if usage:
+            save_suggest_call(user_id, usage)
     return [q.strip() for q in json.loads(result)["questions"] if q.strip()][:3]
 
 
