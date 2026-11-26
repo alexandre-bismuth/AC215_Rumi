@@ -39,9 +39,10 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Mode = Literal["paper", "research"]
 Level = Literal["newcomer", "practitioner", "expert"]
 
-# Answers per user per day, from midnight in their time zone. Measured on 20 questions (11/26) about
-# papers of ~11k tokens: $0.058 an answer with Neon, $0.026 with Hydrogen. The longest papers (27k
-# tokens) cost about 2.5 times more, so a user costs at most ~$3 a day with Neon.
+# Answers per user per day, from midnight in their time zone. Measured on 20 first questions (11/26)
+# about papers of ~11k tokens: $0.058 an answer with Neon, $0.026 with Hydrogen. The longest papers
+# (27k tokens) cost about 2.5 times more, so about $3 a day for a heavy user with Neon, more with
+# long sources or conversations.
 DAILY_LIMIT = 20
 # What the model reads, at most. 120,000 characters (~27k tokens) is the whole text of 9 papers in
 # 10 on the example day; longer papers lose their end, where the appendices are.
@@ -443,8 +444,9 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
 
 @router.get("/chat/{item_id}/suggestions")
 def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
-    """Three questions to start with, written for this user and paper by the suggestions model,
-    from the abstract (not the full text, so it is cheap). Made once, then kept."""
+    """Three questions to start with, written for this user and paper by the suggestions model.
+    Cheap: from the abstract, the user's description and their sources' titles, not the texts.
+    Made once, then kept."""
     item = find_paper(item_id, user)
     with search.connect() as conn:
         conversation = conversation_id(conn, user.id, item.id, mode)
@@ -454,8 +456,11 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
         if saved:
             return saved
         profile = accounts.get_profile(user.id)
-        user_text, _ = about_user(conn, user.id, mode, profile and profile.interests)
+        titles = [s["title"] for s in user_sources(conn, user.id)] if mode == "research" else []
         level = get_level(conn, user.id)
+    user_text = profile.interests if profile else "They haven't told Rumi about their research yet."
+    if titles:
+        user_text += f"\nTheir sources: {', '.join(titles)}"
     goal = "to use it in their own research" if mode == "research" else "to understand it"
     prompt = (
         f"Paper: {item.title}\nAbstract: {item.abstract}\n\n# The researcher\n{user_text}\n"

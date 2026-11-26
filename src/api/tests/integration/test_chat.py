@@ -189,6 +189,10 @@ def test_research_mode_reads_the_users_sources(db, gemini):
     system = gemini.streams[0]["system"]
     assert "I work on rerankers." in system and "Private." not in system
     assert "Already in the profile text." not in system
+    # Suggested questions read only the sources' titles: they must stay cheap.
+    client.get(f"/chat/{PAPER}/suggestions", params={"mode": "research"})
+    assert "cv-2026.pdf" in gemini.generated[-1]
+    assert "I work on rerankers." not in gemini.generated[-1]
     assert chat.MODES["research"] in system
 
 

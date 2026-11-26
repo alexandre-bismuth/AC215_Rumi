@@ -76,6 +76,21 @@ test("a question is answered as it streams, with the paper's sections cited", as
   expect(sent).toEqual([{ mode: "paper", text: "How is it trained?", retry: false }]);
 });
 
+test("at 360 px nothing scrolls sideways, even with wide math and code in an answer", async ({ page }) => {
+  const wide = {
+    id: 7,
+    role: "model",
+    status: "done",
+    text: "$$\\sum_{i=1}^{n} \\exp(f_\\phi(h_i)) \\cdot \\frac{\\partial \\mathcal{L}}{\\partial \\theta} + \\sum_{j=1}^{m} \\log p(y_j)$$\n\n`a_very_long_identifier_without_any_spaces_in_it_at_all`\n\n```\nfor step in range(number_of_training_steps): optimizer.step()\n```",
+  };
+  await mockChat(page, { state: { ...STATE, paper: { ...STATE.paper, messages: [wide] } }, answer: streamed });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(PAPER);
+  await expect(page.getByRole("list", { name: "Conversation" })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
+});
+
 test("the two modes are tabs, usable with the keyboard", async ({ page }) => {
   await mockChat(page, { answer: streamed });
   await page.goto(PAPER);
