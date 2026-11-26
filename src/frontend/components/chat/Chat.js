@@ -5,7 +5,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Button, Notice, Skeleton } from "@/components/ui";
+import { Button, Notice } from "@/components/ui";
 import Answer, { plainAnswer } from "./Answer";
 import { QuestionChip, TextButton } from "./Chip";
 import Composer from "./Composer";
@@ -23,6 +23,12 @@ const LEVELS = [
 // The panel's height: the screen's, less the top bar, on wide screens; most of it on phones.
 const FRAME = "flex flex-col rounded-lg border border-line bg-raised";
 const TALL = "h-[80svh] min-h-[28rem] @min-[60rem]:h-[calc(100svh-7rem)]";
+
+// A grey block where something is loading. Line, not the shared Skeleton's Raised: the panel is
+// Raised already.
+function Placeholder({ className }) {
+  return <div aria-hidden="true" className={`rounded-md bg-line motion-safe:animate-pulse ${className}`} />;
+}
 
 export default function ChatPanel({ itemId }) {
   const [state, setState] = useState({ status: "loading" });
@@ -53,8 +59,8 @@ export default function ChatPanel({ itemId }) {
       {state.status === "loading" && (
         <>
           <p className="sr-only">Loading the chat…</p>
-          <Skeleton className="h-11" />
-          <Skeleton className="h-24" />
+          <Placeholder className="h-11" />
+          <Placeholder className="h-24" />
         </>
       )}
       {state.status === "ready" && (
@@ -240,7 +246,7 @@ function Suggestions({ chat, ask }) {
       <p className="text-grey">{intro}</p>
       {chat.suggestions === null ? (
         <div className="flex flex-col gap-2">
-          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-9 w-3/4 rounded-2xl" />)}
+          {[0, 1, 2].map((i) => <Placeholder key={i} className="h-9 w-3/4" />)}
         </div>
       ) : (
         <div className="flex flex-col items-start gap-2">
