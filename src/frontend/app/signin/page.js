@@ -36,9 +36,9 @@ export default async function SignInPage({ searchParams }) {
       )}
 
       <p className="border-t border-line pt-6 text-meta text-grey">
-        From your Google or GitHub account, Rumi keeps only your email address.{" "}
-        <Link href="/privacy" className="text-ink underline">Privacy</Link>{" "}
-        <Link href="/terms" className="text-ink underline">Terms</Link>
+        From your Google or GitHub account, Rumi keeps only your email address. See{" "}
+        <Link href="/privacy" className="text-ink underline">privacy</Link> and{" "}
+        <Link href="/terms" className="text-ink underline">terms</Link>.
       </p>
     </div>
   );

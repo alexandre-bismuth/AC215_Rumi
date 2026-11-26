@@ -37,11 +37,12 @@ function Title({ item, className }) {
 
 function Lead({ item }) {
   return (
-    <article className="grid min-w-0 flex-[999_1_640px] gap-7 rounded border border-line p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <Figure className="min-h-48 lg:min-h-72" />
+    <article className="grid min-w-0 flex-[999_1_640px] gap-5 rounded border border-line p-4 sm:gap-7 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <Figure className="h-36 sm:h-auto sm:min-h-48 lg:min-h-72" />
       <div className="flex flex-col gap-3">
         <p className="text-meta text-grey">Top pick. {meta(item)}</p>
-        <h3 className="font-serif text-headline font-semibold leading-tight">
+        {/* 32 px from a tablet up; on a phone a paper's long title would fill the screen. */}
+        <h3 className="font-serif text-title font-semibold leading-snug sm:text-headline sm:leading-tight">
           <Title item={item} />
         </h3>
         <p className="text-body text-ink"><MathText text={item.summary} /></p>
