@@ -85,8 +85,9 @@ def test_only_a_hugging_face_model_is_downloaded_at_build(monkeypatch):
     monkeypatch.setattr(
         huggingface_hub, "snapshot_download", lambda m, revision: downloads.append(m)
     )
+    monkeypatch.setenv("EMBED_MODEL_REVISION", "main")
     for model in ("Qwen/Qwen3-Embedding-0.6B", "/app/embed/model"):  # a folder is copied in
-        monkeypatch.setattr(main, "MODEL", model)
+        monkeypatch.setenv("EMBED_MODEL", model)
         sys.modules.pop("download_model", None)
         importlib.import_module("download_model")
     assert downloads == ["Qwen/Qwen3-Embedding-0.6B"]

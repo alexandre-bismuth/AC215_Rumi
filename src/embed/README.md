@@ -77,7 +77,7 @@ To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo 
    done
    ```
    Until a day is done, searches on it compare vectors from two models.
-5. Recompute any profile vector the API stored with the old model.
+5. Give the API the same two settings (`deploy-app.yml`): it recomputes the profile vectors it stored with another model.
 
 To go back: deploy without the two build arguments, remove the two lines from `.env`, and re-index.
 
