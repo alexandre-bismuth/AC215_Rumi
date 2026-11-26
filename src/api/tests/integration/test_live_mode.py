@@ -56,8 +56,9 @@ class FakeConnection:
 
 
 @pytest.fixture(autouse=True)
-def live(monkeypatch):
-    """Live mode, with search.search() and the items table replaced by fakes."""
+def live(monkeypatch, fake_accounts):
+    """Live mode, with search.search(), the items table and the accounts tables replaced by
+    fakes."""
     monkeypatch.setenv("SEARCH_MODE", "live")
     # Best first: two chunks of paper 1, then paper 2.
     chunks = [chunk("arxiv:2610.00001", 1, ["3 Method"]),

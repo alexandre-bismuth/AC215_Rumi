@@ -18,10 +18,18 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9.1"]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
 
 [tool.uv]
 package = false  # a script to run, not a library to install
 
 [tool.pytest.ini_options]
 pythonpath = ["."]  # lets tests import train.py
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails

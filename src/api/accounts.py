@@ -2,10 +2,12 @@
 
 The API creates them when it starts (main.py), because `make app` doesn't run index, which
 creates items and chunks. IF NOT EXISTS: a restart keeps the tables and their rows.
-The columns are described in README.md (Accounts tables).
+The columns are described in README.md (Accounts tables). The app's routes read and write them
+with the functions below.
 """
 
 import search
+from models import Feedback, Profile, User
 
 SCHEMA = """
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -48,7 +50,63 @@ CREATE TABLE IF NOT EXISTS feedback (
 """
 
 
+# A user's row, made by their first write (nothing else makes it before sign-in exists).
+ADD_USER = "INSERT INTO users (user_id, email) VALUES (%s, %s) ON CONFLICT (user_id) DO NOTHING"
+
+# Saving again replaces the profile. In DO UPDATE, profiles is the saved row and excluded the new
+# one. New interests make a stored vector stale: it is cleared with its model (the CHECK keeps
+# them together). A new time zone or email choice keeps it.
+SAVE_PROFILE = """
+INSERT INTO profiles (user_id, interests, weekly_email, timezone)
+VALUES (%(user_id)s, %(interests)s, %(weekly_email)s, %(timezone)s)
+ON CONFLICT (user_id) DO UPDATE
+SET interests = excluded.interests, weekly_email = excluded.weekly_email,
+    timezone = excluded.timezone, updated_at = now(),
+    embedding = CASE WHEN profiles.interests = excluded.interests THEN profiles.embedding END,
+    embedding_model = CASE WHEN profiles.interests = excluded.interests
+                           THEN profiles.embedding_model END
+RETURNING interests, weekly_email, timezone
+"""
+
+# A new vote on the same paper replaces every column of the old one.
+SAVE_VOTE = """
+INSERT INTO feedback (user_id, item_id, vote) VALUES (%s, %s, %s)
+ON CONFLICT (user_id, item_id) DO UPDATE
+SET vote = excluded.vote, score = excluded.score, comment = excluded.comment,
+    voted_at = excluded.voted_at
+"""
+
+
 def create_tables() -> None:
     """Create the tables that don't exist yet; existing tables and rows are left as they are."""
     with search.connect() as conn:
         conn.execute(SCHEMA)
+
+
+def _add_user(conn, user: User) -> None:
+    """Give the user their row if they have none. Lowercased: the UNIQUE rule is case-sensitive."""
+    conn.execute(ADD_USER, (user.id, user.email.lower()))
+
+
+def save_profile(user: User, profile: Profile) -> Profile:
+    """Save the user's profile, replacing the one they had; returns it as stored."""
+    with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
+        _add_user(conn, user)
+        row = conn.execute(SAVE_PROFILE, {"user_id": user.id, **profile.model_dump()}).fetchone()
+    return Profile(**row)
+
+
+def get_profile(user_id: str) -> Profile | None:
+    """The user's profile, or None if they haven't saved one."""
+    with search.connect() as conn:
+        row = conn.execute(
+            "SELECT interests, weekly_email, timezone FROM profiles WHERE user_id = %s", (user_id,)
+        ).fetchone()
+    return Profile(**row) if row else None
+
+
+def save_vote(user: User, vote: Feedback) -> None:
+    """Save a 👍/👎, replacing the user's earlier vote on that paper."""
+    with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
+        _add_user(conn, user)
+        conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))

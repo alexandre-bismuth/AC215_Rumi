@@ -20,10 +20,14 @@ services:
       # The example day (make app): loaded only when the database is first created, so a
       # database that already exists is never changed.
       - ./data/example-day:/docker-entrypoint-initdb.d:ro
-    healthcheck: # lets other services wait until the database accepts connections
-      test: ["CMD", "pg_isready", "-U", "rumi"]
+    # Lets other services wait until the database accepts connections. Over TCP (-h localhost),
+    # as they connect: while a new database loads the example day, Postgres answers only on its
+    # local socket, so checking the socket would let api start too early.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rumi", "-h", "localhost"]
       interval: 2s
       retries: 30
+      start_period: 3m # the example day's first load; failed checks in this time don't count
 
   # Downloads the day's arXiv papers (RUMI_DAY in .env) and writes their Items
   # (src/ingest_papers/README.md). The only step that uses the network.

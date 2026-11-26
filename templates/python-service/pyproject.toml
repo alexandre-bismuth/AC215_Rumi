@@ -6,7 +6,7 @@ requires-python = "==3.12.*"
 dependencies = ["rumi-common"]
 
 [dependency-groups]
-dev = ["pytest>=9.1"]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
 
 [tool.uv]
 package = false  # a script to run, not a library to install
@@ -16,3 +16,11 @@ rumi-common = { path = "../common", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["."]  # lets tests import main.py
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails

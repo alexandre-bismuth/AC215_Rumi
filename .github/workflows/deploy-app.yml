@@ -41,9 +41,9 @@ jobs:
           docker push $REPO/frontend:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
       # Private: only the frontend's service account may call it. Live search over Cloud SQL,
-      # embedding queries on embed. One instance at most, since profiles and feedback are still
-      # kept in memory: a second instance wouldn't see them. The database password is a Secret
-      # Manager secret, mounted as a file where search.py reads it.
+      # embedding queries on embed. Profiles and votes are in Cloud SQL too, so copies would agree;
+      # one instance is enough for now. The database password is a Secret Manager secret, mounted
+      # as a file where search.py reads it.
       - name: Deploy api
         run: |
           gcloud run deploy api --image $REPO/api:$SHA --region us-east4 --project rumi-ac215 \
