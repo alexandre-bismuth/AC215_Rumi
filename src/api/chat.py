@@ -39,8 +39,9 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Mode = Literal["paper", "research"]
 Level = Literal["newcomer", "practitioner", "expert"]
 
-# Answers per user per day, from midnight in their time zone. A turn costs about $0.03-0.10 with
-# Neon (the paper is ~8k tokens at the median, 27k at most), so one user costs $2 a day at most.
+# Answers per user per day, from midnight in their time zone. Measured on 20 questions (11/26) about
+# papers of ~11k tokens: $0.058 an answer with Neon, $0.026 with Hydrogen. The longest papers (27k
+# tokens) cost about 2.5 times more, so a user costs at most ~$3 a day with Neon.
 DAILY_LIMIT = 20
 # What the model reads, at most. 120,000 characters (~27k tokens) is the whole text of 9 papers in
 # 10 on the example day; longer papers lose their end, where the appendices are.
