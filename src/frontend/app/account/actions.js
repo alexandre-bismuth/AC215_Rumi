@@ -9,7 +9,6 @@ import { SESSION_COOKIE, apiDelete, apiPatch } from "@/lib/api";
 const ERRORS = {
   0: "Not saved: Rumi's server isn't answering. Try again in a minute.",
   401: "Not saved: your sign-in has expired. Sign in again.",
-  409: "Not saved: this email address already belongs to another Rumi account.",
   422: "Not saved: Rumi didn't accept this time zone. Choose another one.",
 };
 const failed = (error) => ERRORS[error.status] ?? ERRORS[0];
