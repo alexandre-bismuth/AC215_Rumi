@@ -482,6 +482,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/14/dd/2e11f0976ecb3ce48ef3f324837460e9ea50071fa4eb01f1e49df87d3cee/google_auth-2.62.1-py3-none-any.whl", hash = "sha256:015399a5abde39033c69404cc1c079e6d4c2de2993e164c9f4eac6e5376ad72b", size = 267975, upload-time = "2026-11-03T03:06:01.422Z" },
 ]
 
+[package.optional-dependencies]
+requests = [
+    { name = "requests" },
+]
+
 [[package]]
 name = "google-cloud-secret-manager"
 version = "2.32.0"
@@ -1654,7 +1659,9 @@ source = { virtual = "." }
 dependencies = [
     { name = "accelerate" },
     { name = "datasets" },
+    { name = "google-auth", extra = ["requests"] },
     { name = "google-cloud-secret-manager" },
+    { name = "httpx" },
     { name = "numpy" },
     { name = "rank-bm25" },
     { name = "sentence-transformers" },
@@ -1671,7 +1678,9 @@ dev = [
 requires-dist = [
     { name = "accelerate", specifier = ">=1.10" },
     { name = "datasets", specifier = ">=4.0" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.40" },
     { name = "google-cloud-secret-manager", specifier = ">=2.24" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "rank-bm25", specifier = ">=0.2.2" },
     { name = "sentence-transformers", specifier = ">=6.1" },
