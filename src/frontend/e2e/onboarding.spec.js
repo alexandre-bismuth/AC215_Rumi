@@ -1,0 +1,149 @@
+// Onboarding, topics and sources (lane A): step 1's sources, step 2's topics, /topics and the
+// account's sources page. The flows save the shared development user's sources and topics, so they
+// run once, one after the other, at desktop width; at phone width the same pages are checked for fit.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, test } from "@playwright/test";
+
+// A one-page PDF showing `text`, written by hand as in the API's tests (test_connectors.py).
+function pdf(text) {
+  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((body, i) => {
+    const offset = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+// Open a page and wait until it reacts: a click or a file before React has taken over the page
+// would be lost.
+async function open(page, path) {
+  await page.goto(path);
+  await page.waitForLoadState("networkidle");
+}
+
+async function uploadPdf(page, name, text) {
+  // The drop zone's file input (the only one that takes several files); "Choose files" opens it.
+  await page.locator('input[type="file"][multiple]').setInputFiles({ name, mimeType: "application/pdf", buffer: pdf(text) });
+  return page.getByRole("list", { name: "Your files" }).getByRole("listitem").filter({ hasText: name });
+}
+
+test.describe("onboarding flows", () => {
+  test.describe.configure({ mode: "serial" });
+  test.skip(({ isMobile }) => isMobile, "they change the shared development user: desktop runs them");
+
+  test("a PDF and a few words, then topics, then the front page", async ({ page }) => {
+    await open(page, "/welcome");
+    await expect(page.getByRole("heading", { name: "Show Rumi what you work on" })).toBeVisible();
+    const name = `cv-${Date.now()}.pdf`;
+    const row = await uploadPdf(page, name, "Dense retrieval for recommender systems");
+    await expect(row).toContainText("1 page");
+    await page.getByLabel("In your own words").fill("I work on dense retrieval to recommend papers.");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page).toHaveURL(/\/welcome\/topics$/);
+    await expect(page.getByRole("heading", { name: "Pick what to follow" })).toBeVisible();
+    // Without Gemini (CI), the suggestions are the catalog's names found in what was shared.
+    const fromWork = page.getByRole("region", { name: "From your work" });
+    await expect(fromWork.getByRole("button", { name: "Retrieval and embeddings" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Hottest" })).toBeVisible();
+
+    // The search, from the keyboard: type, then Enter picks the first match (or, if it was
+    // picked already, as when this test runs twice on a laptop, unpicks it).
+    const search = page.getByRole("combobox", { name: "Anything else" });
+    await search.fill("symplectic");
+    const option = page.getByRole("option").first();
+    await expect(option).toContainText("Symplectic geometry");
+    const wasPicked = (await option.textContent()).endsWith("Added");
+    await search.press("Enter");
+    await expect(page.getByRole("listbox")).toBeHidden(); // closed after a pick
+    const chip = page.getByRole("button", { name: /^Symplectic geometry/ });
+    await expect(chip).toHaveAttribute("aria-pressed", wasPicked ? "false" : "true");
+
+    await page.getByRole("button", { name: "Build my front page" }).click();
+    await expect(page).toHaveURL(/\/$/, { timeout: 30_000 }); // the front page can take a while to build
+  });
+
+  test("a link to a private address is refused, with the reason", async ({ page }) => {
+    await open(page, "/welcome");
+    const field = page.getByLabel("Any other page: a website, a lab page, a blog");
+    await field.fill("http://127.0.0.1/admin");
+    await field.press("Enter");
+    // The reason is tied to the field, so screen readers read it with it.
+    await expect(field).toHaveAccessibleDescription("Rumi only opens public web pages.");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("on /topics, a followed topic stays followed after a reload, then can be unfollowed", async ({ page }) => {
+    await open(page, "/topics");
+    const yours = page.getByRole("region", { name: "Your topics" });
+    const topic = page.getByRole("region", { name: "Research areas" }).getByRole("button", { name: "Causal inference" });
+    await topic.click();
+    await expect(topic).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await expect(yours.getByRole("button", { name: "Causal inference" })).toBeVisible();
+    await yours.getByRole("button", { name: "Causal inference" }).click();
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await expect(yours.getByRole("button", { name: "Causal inference" })).toHaveCount(0);
+  });
+
+  test("an Obsidian folder is read in the browser: its notes, not its settings", async ({ page }) => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "vault-"));
+    fs.writeFileSync(path.join(vault, "Retrieval ideas.md"), "Try late interaction for RAG.");
+    fs.mkdirSync(path.join(vault, ".obsidian"));
+    fs.writeFileSync(path.join(vault, ".obsidian", "workspace.md"), "settings, not notes");
+    fs.writeFileSync(path.join(vault, "diagram.png"), "not text");
+    await open(page, "/account/sources");
+    const added = page.getByRole("list", { name: "Your Obsidian" });
+    if (await added.count()) {
+      await added.getByRole("button", { name: /^Remove/ }).click(); // left by an earlier run
+      await added.getByRole("button", { name: "Remove", exact: true }).click();
+    }
+    await page.locator("input[webkitdirectory]").setInputFiles(vault); // "Choose a folder" opens it
+    await expect(added.getByRole("listitem")).toContainText(path.basename(vault));
+    await expect(added.getByRole("listitem")).toContainText("1 note");
+  });
+
+  test("on the account page, a source is removed once confirmed", async ({ page }) => {
+    await open(page, "/account/sources");
+    await expect(page.getByRole("heading", { name: "Your sources" })).toBeVisible();
+    const name = `paper-${Date.now()}.pdf`;
+    const row = await uploadPdf(page, name, "Machine translation");
+    await expect(row).toContainText("1 page");
+    await row.getByRole("button", { name: `Remove ${name}` }).click();
+    await expect(row.getByRole("button", { name: "Remove", exact: true })).toBeFocused();
+    await row.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText(name)).toHaveCount(0);
+  });
+});
+
+test("onboarding, topics and sources fit the screen, with named controls", async ({ page }) => {
+  for (const path of ["/welcome", "/welcome/topics", "/topics", "/account/sources", "/account/topics"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
+  }
+  await page.goto("/welcome");
+  await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+  await expect(page.getByText("Soon")).toHaveCount(2); // Notion and Slack: shown, with nothing to click
+});

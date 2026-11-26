@@ -51,9 +51,6 @@ html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; ta
 .figures img, .email { display: revert; vertical-align: revert; }
 .feedback button { font: revert; color: revert; }
 .provider { color: revert; }
-.form textarea { color: revert; background-color: revert; }
-.form textarea::placeholder { color: revert; opacity: revert; }
-.form .checkbox input { margin: revert; font: revert; color: revert; }
 body > button { font: revert; color: revert; background-color: revert; border: revert; padding: revert; appearance: revert; } /* global-error.js */
 
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
@@ -145,19 +142,6 @@ h2.muted { color: var(--muted); }
   font: inherit;
 }
 .provider:disabled { color: var(--muted); cursor: not-allowed; }
-
-/* Onboarding form. */
-.form { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.5rem; }
-.form label { font-weight: 600; }
-.form textarea {
-  font: inherit;
-  padding: 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  resize: vertical;
-}
-.form .checkbox { font-weight: normal; display: flex; gap: 0.5rem; align-items: center; margin-top: 0.8rem; }
-.form .button { align-self: flex-start; margin-top: 0.8rem; }
 
 /* Paper tags and reasons (item detail page). */
 .tag { background: var(--tint); color: var(--navy); font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 4px; }
