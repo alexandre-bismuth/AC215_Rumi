@@ -18,6 +18,7 @@ import context_search
 import google.auth.exceptions
 import home
 import httpx
+import onboarding
 import psycopg
 import search
 import uvicorn
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
     database the API starts anyway; the routes that need one answer 503 while it is down."""
     try:
         accounts.create_tables()
+        onboarding.create_tables()  # topics and sources (they reference users)
         home.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
         log.warning("accounts tables not created: %s", error)
@@ -45,6 +47,7 @@ app.include_router(app_routes.router)
 app.include_router(search.router)
 app.include_router(context_search.router)
 app.include_router(home.router)
+app.include_router(onboarding.router)
 
 
 def unavailable(request: Request, error: Exception) -> JSONResponse:
