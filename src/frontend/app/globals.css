@@ -47,8 +47,6 @@ html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; ta
 :where(main > section) h1 { font-weight: revert; }
 :where(main > section) p { margin: revert; }
 :where(main > section) a { text-decoration: revert; }
-.figures figure { margin: revert; }
-.figures img { display: revert; vertical-align: revert; }
 .feedback button { font: revert; color: revert; }
 
 /* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
@@ -137,17 +135,6 @@ h2.muted { color: var(--muted); }
 .feedback button[aria-pressed="true"] { background: var(--tint); border-color: var(--navy); }
 .error { color: #b91c1c; }
 
-/* Item detail page. */
-.top-line { margin-top: 1rem; }
-.paper-title { color: var(--text); font-size: 1.9rem; }
-.actions { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
-.actions .feedback { margin-left: auto; }
-.why h2 { margin-top: 0.3rem; color: var(--navy); }
-.abstract { margin: 1.5rem 0; border-top: 1px solid var(--line); padding-top: 1rem; }
-.abstract summary { cursor: pointer; color: var(--navy); font-family: Georgia, serif; font-size: 1.1rem; }
-.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
-.figures img { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
-.figures figcaption { font-size: 0.85rem; color: var(--muted); font-style: italic; }
 
 /* Loading screens: grey bars in the shape of what is coming, pulsing gently. */
 .skeleton { height: 0.9rem; margin: 0.6rem 0; border-radius: 4px; background: var(--line); }

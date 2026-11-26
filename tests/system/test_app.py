@@ -92,8 +92,8 @@ def test_feedback_is_saved_and_shown_again_on_the_paper_page():
     assert response.status_code == 200
     assert response.json() == {"saved": True}
     page = httpx.get(f"{FRONTEND}/items/arxiv:2501.12948", timeout=TIMEOUT)
-    # The 👍 button comes pressed, as after a reload.
-    assert re.search(r'<button[^>]*aria-label="Good suggestion"[^>]*aria-pressed="true"', page.text)
+    # "More like this" comes pressed, as after a reload.
+    assert re.search(r'<button[^>]*aria-pressed="true"[^>]*>More like this</button>', page.text)
 
 
 def test_blank_profile_is_refused():
