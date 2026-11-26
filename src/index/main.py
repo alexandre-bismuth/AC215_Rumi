@@ -95,12 +95,6 @@ def item_row(item: Item, day: date, run_id: str) -> tuple:
             item.published_at, categories, Jsonb(details), run_id)  # fmt: skip
 
 
-def add_token(request: httpx.Request) -> httpx.Request:
-    """A fresh identity token on every request to embed: a token lasts 1 h, a day can take more."""
-    request.headers["Authorization"] = f"Bearer {embed_token()}"
-    return request
-
-
 def embed_token() -> str:
     """An identity token for the embed service, which accepts only callers with the Invoker role."""
     request = Request()
@@ -113,6 +107,12 @@ def embed_token() -> str:
     # A service account: the embed-invoker key (GOOGLE_APPLICATION_CREDENTIALS), or on GCP the
     # service's own account.
     return id_token.fetch_id_token(request, EMBED_URL)
+
+
+def add_token(request: httpx.Request) -> httpx.Request:
+    """A fresh identity token on every request to embed: a token lasts 1 h, a day can take more."""
+    request.headers["Authorization"] = f"Bearer {embed_token()}"
+    return request
 
 
 def call(client: httpx.Client, method: str, path: str, **kwargs) -> dict:
