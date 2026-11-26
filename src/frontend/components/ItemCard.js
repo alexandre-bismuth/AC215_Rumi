@@ -3,6 +3,7 @@
 import Link from "next/link";
 import FeedbackButtons from "@/components/FeedbackButtons";
 import MathText from "@/components/MathText";
+import PendingHint from "@/components/PendingHint";
 import { shortAuthors } from "@/lib/format";
 
 export default function ItemCard({ item }) {
@@ -11,10 +12,10 @@ export default function ItemCard({ item }) {
       <div className="card-top">
         <span className="tag">{item.category}</span>
         <span className="note">{item.id}</span>
-        <FeedbackButtons itemId={item.id} />
+        <FeedbackButtons itemId={item.id} saved={item.vote} />
       </div>
       <h3>
-        <Link href={`/items/${item.id}`}><MathText text={item.title} /></Link>
+        <Link href={`/items/${item.id}`}><MathText text={item.title} /><PendingHint /></Link>
       </h3>
       <p className="note">{shortAuthors(item.authors)}</p>
       <p><MathText text={item.summary} /></p>

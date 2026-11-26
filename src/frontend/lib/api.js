@@ -69,16 +69,22 @@ export async function apiGetText(path) {
   }
 }
 
-// POST a JSON body. Throws if the API refuses, so the caller can show an error.
+// POST a JSON body. Throws if the API refuses, so the caller can show an error; the error's
+// status is the API's answer (e.g. 422, a body the API refused), or 0 when it can't be reached.
 export async function apiPost(path, body) {
-  const res = await fetch(`${apiUrl()}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
+  let res;
+  try {
+    res = await fetch(`${apiUrl()}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw Object.assign(new Error(`API not reachable for POST ${path}`), { status: 0 });
+  }
   if (!res.ok) {
-    throw new Error(`API answered ${res.status} to POST ${path}`);
+    throw Object.assign(new Error(`API answered ${res.status} to POST ${path}`), { status: res.status });
   }
   return res.json();
 }
