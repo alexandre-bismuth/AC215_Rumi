@@ -20,6 +20,10 @@ from PIL.Image import Image
 
 # A numbered heading: "3.1.2. Text Modification" or "4 Results".
 HEADING_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s")
+# Limits for one PDF, so a huge or broken file can't hold up the day (arXiv PDFs took 6-30 s
+# each, ADR 0019). Docling checks the time between pages and keeps what it converted so far.
+PDF_TIMEOUT_S = 300
+PDF_MAX_PAGES = 100  # pages after it (the end of a long appendix) are left out
 
 
 def make_converter() -> DocumentConverter:
@@ -32,6 +36,7 @@ def make_converter() -> DocumentConverter:
         do_ocr=False,
         generate_picture_images=True,
         accelerator_options=AcceleratorOptions(device="cpu", num_threads=4),
+        document_timeout=PDF_TIMEOUT_S,
     )
     return DocumentConverter(
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options)}
@@ -45,7 +50,7 @@ def convert_html(converter: DocumentConverter, article: Tag, name: str) -> Docli
 
 
 def convert_pdf(converter: DocumentConverter, path: Path) -> DoclingDocument:
-    doc = converter.convert(path).document
+    doc = converter.convert(path, page_range=(1, PDF_MAX_PAGES)).document
     rebuild_heading_levels(doc)
     return doc
 
