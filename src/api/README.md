@@ -18,7 +18,7 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /digest/texts` with `{"ids": [...]}` | Has Gemini write the missing headlines and summaries of these papers (1–13), in one call, and keeps them; `{"written": n}`, 0 without a Gemini key | Done |
 | `GET /saved`, `PUT /saved/{id}`, `DELETE /saved/{id}` | The user's saved papers, last saved first; save one (404 if it doesn't exist) or remove it | Done |
 | `POST /search/papers` with `{"q": ...}` | Papers whose title, an author or a topic matches `q` (1–200 characters), over every indexed day, 30 at most. In the body, so access logs hold no query | Done |
-| `GET /items/{id}` | One paper for its detail page, with the user's `vote`, or 404 | Done |
+| `GET /items/{id}` | One paper for its page, as the front page shows it: its `headline` and `summary`, the user's `vote`, whether they `saved` it, and `why` it's here when it is one of their picks; or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
 | `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
 | `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
