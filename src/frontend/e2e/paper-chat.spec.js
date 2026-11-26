@@ -49,6 +49,9 @@ test("the paper page shows the paper, with its arXiv link and votes", async ({ p
   await expect(page.getByRole("link", { name: /Open on arXiv/ })).toHaveAttribute("href", "https://arxiv.org/abs/2501.12948");
   await expect(page.getByRole("button", { name: "More like this" })).toBeVisible();
   await expect(page.getByText("Show the abstract")).toBeVisible();
+  await expect(page).toHaveTitle(/DeepSeek-R1.* \| Rumi/);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
 });
 
 test("a question is answered as it streams, with the paper's sections cited", async ({ page }) => {
