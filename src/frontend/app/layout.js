@@ -1,5 +1,6 @@
 // The frame shared by every page: top bar, page content, footer.
 // In Next.js, app/layout.js wraps all pages; each app/**/page.js is one URL.
+import { Source_Sans_3, Source_Serif_4 } from "next/font/google";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -8,6 +9,21 @@ import NavLinks from "@/components/NavLinks";
 import { SESSION_COOKIE, isApiUp } from "@/lib/api";
 import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
+
+// The design's two typefaces. next/font downloads them at build time and serves them with the app
+// (no request to Google from the browser). Each sets a CSS variable, on <html> below, that the
+// theme in globals.css maps to font-serif and font-sans. preload: false while no page uses them,
+// so browsers don't download them for nothing.
+const serif = Source_Serif_4({
+  weight: ["400", "600"],
+  variable: "--font-source-serif",
+  preload: false,
+});
+const sans = Source_Sans_3({
+  weight: ["400", "600"],
+  variable: "--font-source-sans",
+  preload: false,
+});
 
 export const metadata = {
   title: "Rumi",
@@ -43,7 +59,7 @@ export default async function RootLayout({ children }) {
   const session = (await cookies()).get(SESSION_COOKIE)?.value;
 
   return (
-    <html lang="en">
+    <html lang="en" className={`${serif.variable} ${sans.variable}`}>
       <body>
         <header className="topbar">
           <Link href="/" className="logo">Rumi</Link>

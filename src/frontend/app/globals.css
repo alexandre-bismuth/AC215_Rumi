@@ -1,6 +1,63 @@
-/* One stylesheet for the whole app. Colours and fonts follow the wireframes:
-   white background, navy accent, serif headings, sans-serif text. */
+/* The app's styles: Tailwind CSS, its theme, then the rules from before Tailwind.
 
+   Cascade layers, lowest priority first. Tailwind fills "theme" (its variables), "base" (Preflight,
+   its reset of the browser's defaults) and "utilities" (its classes). "legacy" holds the rules from
+   before Tailwind: above base, so they still beat Preflight; below utilities, so a class such as
+   text-grey beats them on the same element. Left outside any layer, they would beat every layer,
+   utilities included. This line must come before the import, whose own list has no "legacy". */
+@layer theme, base, legacy, components, utilities;
+@import "tailwindcss";
+
+/* The theme holds only the design tokens (direction B). "initial" switches off Tailwind's default
+   colours and type sizes, so only these exist as classes (bg-ground, text-grey, text-meta, …).
+   No page uses them yet. */
+@theme {
+  --color-*: initial;
+  --color-ground: #0F1216; /* page background */
+  --color-raised: #171B21; /* panels, inputs, figure placeholders */
+  --color-line: #262C35; /* decorative dividers only */
+  --color-edge: #5A6473; /* field and button borders */
+  --color-ink: #E9ECF1; /* titles and text */
+  --color-grey: #A1A9B5; /* secondary text */
+  --color-blue: #A9BCFF; /* only the next action and focus rings; text on it is ground */
+  --color-red: #FFB4A9; /* error text */
+
+  --text-*: initial;
+  --text-headline: 32px; /* page titles and the lead headline (serif) */
+  --text-title: 18px; /* item titles */
+  --text-body: 15px; /* text, buttons, nav */
+  --text-meta: 13px; /* meta lines */
+}
+
+/* The two typefaces, as font-serif and font-sans. next/font (app/layout.js) sets these variables on
+   <html>. "inline", as Tailwind's docs advise for a theme value that is another variable: the
+   classes then use that variable directly. */
+@theme inline {
+  --font-serif: var(--font-source-serif);
+  --font-sans: var(--font-source-sans);
+}
+
+/* ---- The rules from before Tailwind. They leave as each screen is rebuilt. ---- */
+@layer legacy {
+
+/* Preflight undone where these rules rely on the browser's defaults: "revert" puts back the
+   browser's own value. Scoped to the old classes where possible; the bare html, h1, p and a rules
+   also hold Preflight off rebuilt screens until they leave. */
+html { -webkit-tap-highlight-color: revert; -webkit-text-size-adjust: revert; tab-size: revert; }
+h1, .card h3 { font-weight: revert; }
+p { margin: revert; }
+a { text-decoration: revert; }
+.figures figure { margin: revert; }
+.figures img, .email { display: revert; vertical-align: revert; }
+.feedback button { font: revert; color: revert; }
+.provider { color: revert; }
+.form textarea { color: revert; background-color: revert; }
+.form textarea::placeholder { color: revert; opacity: revert; }
+.form .checkbox input { margin: revert; font: revert; color: revert; }
+body > button { font: revert; color: revert; background-color: revert; border: revert; padding: revert; appearance: revert; } /* global-error.js */
+
+/* Colours and fonts follow the wireframes: white background, navy accent, serif headings,
+   sans-serif text. */
 :root {
   --navy: #1f3a8a;
   --text: #1f2937;
@@ -198,3 +255,5 @@ a.account { color: var(--navy); }
 /* Sign-in buttons that can be clicked. */
 .provider:not(:disabled) { cursor: pointer; }
 .provider:not(:disabled):hover { border-color: var(--navy); }
+
+} /* end of @layer legacy */

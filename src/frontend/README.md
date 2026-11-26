@@ -66,12 +66,16 @@ npm run lint    # ESLint with Next.js's recommended rules
 - `app/**/page.js`: one file per URL; the folder path is the URL. `loading.js` next to a page is its loading screen.
 - `app/error.js`, `app/global-error.js`, `app/not-found.js`: the error and not-found pages.
 - `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
-- `app/globals.css`: all styles.
+- `app/globals.css`: all styles ([Styling](#styling)).
 - `components/`: the parts pages share: `ItemCard`, `FeedbackButtons`, `OnboardingForm`, `TimezoneField`, `NavLinks` (the top-bar links, hidden on sign-in and onboarding), `AccountMenu`, `SignInButtons`, `PendingHint`, and `MathText`, which renders the LaTeX math in paper text with [KaTeX](https://katex.org/), on the server.
 - `lib/api.js`: the only place that knows the API's address (`apiGet`, `apiGetText`, `apiPost`). It adds the user's sign-in from the session cookie, and the identity token on Cloud Run.
 - `lib/firebase.js`: Firebase Authentication in the browser (`@firebase/app` and `@firebase/auth` only).
 - `lib/format.js`: text helpers (the first three authors, then "et al.").
 - `Dockerfile`: two stages; builds the app, then runs only the compiled server as the non-root `node` user.
+
+## Styling
+
+[Tailwind CSS](https://tailwindcss.com/), through its PostCSS plugin (`postcss.config.mjs`). Its theme, in `app/globals.css`, holds only the design tokens from ADR 0049 (direction B): eight colours, four type sizes and the two typefaces, which `next/font` loads in `app/layout.js`. The rules from before Tailwind sit in the same file, in the `legacy` layer, until each screen is rebuilt.
 
 ## Deployment
 
