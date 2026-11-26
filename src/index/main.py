@@ -28,9 +28,10 @@ from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("index")
 
-# The embedding model, pinned to one revision so every run embeds the same way.
-MODEL = "Qwen/Qwen3-Embedding-0.6B"
-MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+# The embedding model, the one embed serves (its EMBED_MODEL and EMBED_MODEL_REVISION; by default
+# the base model at a pinned revision), so every vector in the database comes from one model.
+MODEL = os.environ.get("EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION", "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
@@ -55,9 +56,14 @@ CREATE TABLE IF NOT EXISTS items (
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
     categories   text[] NOT NULL,          -- for "any of these categories" filters
-    details      jsonb,                    -- authors, license, ... as in the Item record
+    details      jsonb NOT NULL,           -- authors, license, ... as in the Item record; {{}} if none
     run_id       text NOT NULL
 );
+-- Tables made before details was required: fill its gaps, then require it.
+UPDATE items SET details = '{{}}' WHERE details IS NULL;
+ALTER TABLE items ALTER COLUMN details SET NOT NULL;
+-- The API searches one day, the latest by default: max(day).
+CREATE INDEX IF NOT EXISTS items_day ON items (day);
 
 -- One row per chunk: the unit we search.
 CREATE TABLE IF NOT EXISTS chunks (
@@ -69,23 +75,30 @@ CREATE TABLE IF NOT EXISTS chunks (
     text_for_embedding text NOT NULL,
     embedding          vector({DIMENSIONS}) NOT NULL,
     -- Keyword search: the stemmed words of the chunk's own text, without the title > section
-    -- prefix, which only the vector side sees. Kept up to date by Postgres.
+    -- prefix, which only the vector side sees. Kept up to date by Postgres; unused for now.
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
     run_id             text NOT NULL
 );
 
--- HNSW: approximate nearest neighbours by cosine distance. GIN: which chunks contain a word.
+-- HNSW: approximate nearest neighbours by cosine distance. No keyword index: /search is vector
+-- only, so the GIN index on tsv cost every insert for nothing.
 CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
+DROP INDEX IF EXISTS chunks_tsv;
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
 """
 
 
 def item_row(item: Item, day: date, run_id: str) -> tuple:
-    details = item.details.model_dump(mode="json") if item.details else None
+    details = item.details.model_dump(mode="json") if item.details else {}
     categories = item.details.categories if item.details else []
     return (item.item_id, day, item.source, item.kind, item.title, item.text, item.url,
             item.published_at, categories, Jsonb(details), run_id)  # fmt: skip
+
+
+def add_token(request: httpx.Request) -> httpx.Request:
+    """A fresh identity token on every request to embed: a token lasts 1 h, a day can take more."""
+    request.headers["Authorization"] = f"Bearer {embed_token()}"
+    return request
 
 
 def embed_token() -> str:
@@ -124,9 +137,13 @@ def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]
     health = call(client, "GET", "/health")
     log.info("embed ready in %.0f s: %s in %s on %s, code %s", time.perf_counter() - start,
              health["model"], health["dtype"], health["gpu"], health["git_commit"])  # fmt: skip
-    # The vectors must come from the same model as the CPU path and as the queries.
+    # The vectors must all come from one model: the one the database's other days were embedded
+    # with, and the one the API's queries go through (embed itself).
     if (health["model"], health["model_revision"]) != (MODEL, MODEL_REVISION):
-        raise RuntimeError(f"embed serves {health['model']}@{health['model_revision']}")
+        raise RuntimeError(
+            f"embed serves {health['model']}@{health['model_revision']}, index expects "
+            f"{MODEL}@{MODEL_REVISION}: set EMBED_MODEL and EMBED_MODEL_REVISION (embed's README)"
+        )
 
     start = time.perf_counter()
     vectors = []
@@ -176,8 +193,7 @@ def run_day(day: date) -> None:
 
     # Slow, so done before opening the database transaction.
     if EMBED_URL:
-        headers = {"Authorization": f"Bearer {embed_token()}"}  # valid 1 h; a day took 4–9 min
-        with httpx.Client(base_url=EMBED_URL, headers=headers, timeout=600) as client:
+        with httpx.Client(base_url=EMBED_URL, auth=add_token, timeout=600) as client:
             vectors, health = embed_remote(chunks, client)
         run.params["embedder"] = {"url": EMBED_URL, "device": health["device"],
                                   "gpu": health["gpu"], "code_version": health["git_commit"]}  # fmt: skip
@@ -198,7 +214,8 @@ def run_day(day: date) -> None:
             cur.execute("DELETE FROM items WHERE day = %s OR item_id = ANY(%s)",
                         (day, [i.item_id for i in items]))  # fmt: skip
             cur.executemany(
-                "INSERT INTO items VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "INSERT INTO items (item_id, day, source, kind, title, abstract, url, published_at,"
+                " categories, details, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [item_row(i, day, run.run_id) for i in items],
             )
             cur.executemany(

@@ -1,6 +1,6 @@
 # index
 
-Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors). Postgres also keeps a full-text index of the chunks, unused since `/search` went vector only.
+Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B (or the fine-tuned model `embed` serves) and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors).
 
 The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Run, when `EMBED_URL` is set (the default in Compose), and on this machine's CPU otherwise.
 
@@ -45,16 +45,19 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
 | `EMBED_URL` | The `embed` service; set in `docker-compose.yml`. Empty: embed on CPU |
 | `GOOGLE_APPLICATION_CREDENTIALS` | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`) |
 | `EMBED_BATCH_SIZE` | On CPU: chunks embedded at once (default 16); lower it if memory runs out |
+| `EMBED_MODEL`, `EMBED_MODEL_REVISION` | The model `embed` must serve (default: the base model at its pinned revision); set in `.env` when a fine-tuned model is promoted ([`embed`'s README](../embed/README.md#serve-a-fine-tuned-model)). The CPU path embeds with the base model only |
 
 ## Design choices
 
 - **Qwen3-Embedding-0.6B, pinned revision**: an open model small enough to run on a laptop CPU, so the same model can later run on users' machines and be fine-tuned by us; its 1024 dimensions fit pgvector's HNSW limit (2,000).
-- **On a GPU service, with CPU as the fallback**: a whole day (2.8M tokens) takes ~2 h on a laptop CPU and a few minutes on the L4. The CPU path stays so the pipeline runs without GCP access. `index` checks that the service runs the same model and revision before using it.
+- **On a GPU service, with CPU as the fallback**: a whole day (2.8M tokens) takes ~2 h on a laptop CPU and a few minutes on the L4. The CPU path stays so the pipeline runs without GCP access. `index` checks that the service runs the model and revision it is set to before using it.
+- **A fresh token for every request to `embed`**: a token lasts an hour, and a slow day can take longer.
 - **256 chunks per request**: the vectors come back as ~5 MB of JSON, well under Cloud Run's 32 MB limit. Requests that fail because Cloud Run is briefly unavailable are retried.
 - **float32 on CPU**, not the bfloat16 the model is saved in: CPUs without bfloat16 support (Apple M1, many x86) fall back to a path that was ~500x slower in our tests (0.6 vs ~350 tokens/s on an M1). The GPU service uses bfloat16; its vectors match the CPU ones closely (cosine ≥ 0.998), but a day's chunks and the queries should go through the same path.
 - **Vectors are normalized**, so cosine distance is the search metric (`vector_cosine_ops`).
 - **Documents are embedded without an instruction**; Qwen3 adds its instruction to queries only.
 - **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.
-  - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words.
+  - Vector index: HNSW. No keyword index since `/search` went vector only (the GIN index cost every insert for nothing); Postgres still generates the `tsvector` from `text`, ready if keyword search comes back.
+  - An index on `items(day)`, since every search filters on one day. `details` is never NULL (`{}` when a paper has none).
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.
