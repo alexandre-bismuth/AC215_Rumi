@@ -20,14 +20,15 @@ import socket
 import time
 import zipfile
 from dataclasses import dataclass
-from xml.etree import ElementTree
+from xml.parsers import expat
 
 import httpx
 import pypdf
 
 MAX_TEXT = 100_000  # characters kept per source (~25k tokens)
 MAX_FILE_BYTES = 20 * 1024 * 1024  # 20 MB: Cloud Run accepts requests up to 32 MiB
-MAX_XML_BYTES = 30 * 1024 * 1024  # unzipped, of the parts read from a Word or PowerPoint file
+MAX_XML_BYTES = 10 * 1024 * 1024  # unzipped, of the parts read from a Word or PowerPoint file
+MAX_PARAGRAPHS = 100_000  # read from one; empty ones count too, so a flood of them stops early
 MAX_PAGE_BYTES = 5 * 1024 * 1024  # of a web page; the rest isn't read
 MAX_PDF_PAGES = 300
 MAX_REDIRECTS = 5
@@ -56,8 +57,9 @@ class Read:
 
 
 def clean(text: str) -> str:
-    """One line per paragraph, without repeated spaces or empty lines, cut at MAX_TEXT."""
-    lines = (" ".join(line.split()) for line in text.splitlines())
+    """One line per paragraph, without repeated spaces or empty lines, cut at MAX_TEXT. Only the
+    start is split into lines: four times MAX_TEXT leaves room for the spaces taken out."""
+    lines = (" ".join(line.split()) for line in text[: 4 * MAX_TEXT].splitlines())
     return "\n".join(line for line in lines if line)[:MAX_TEXT]
 
 
@@ -89,11 +91,8 @@ def read_file(data: bytes, name: str) -> Read:
     utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")  # a byte-order mark: UTF-16 (Windows)
     if extension not in TEXT_TYPES or (not utf16 and b"\x00" in data[:8192]):  # binary
         raise SourceError(UNREADABLE)
-    raw = (
-        data.decode("utf-16", errors="replace")
-        if utf16
-        else data.decode("utf-8-sig", errors="replace")
-    )
+    head = data[:MAX_PAGE_BYTES]  # 5 MB: far more than MAX_TEXT, whatever the encoding
+    raw = head.decode("utf-16" if utf16 else "utf-8-sig", errors="replace")
     if extension in (".html", ".htm"):
         page = PageText()
         page.feed(raw)
@@ -142,8 +141,9 @@ OFFICE_PARTS = {
 
 
 def read_office(data: bytes, name: str) -> Read:
-    """The paragraphs of a .docx, .pptx, .odt or .odp file. The unzipped size is counted as it is
-    read (a zip can claim any size), and XML with a DOCTYPE is refused: no entity is expanded."""
+    """The paragraphs of a .docx, .pptx, .odt or .odp file, read as they are unzipped. The
+    unzipped size is counted as it is read (a zip can claim any size), and reading stops once
+    there is MAX_TEXT of text or MAX_PARAGRAPHS paragraphs."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = archive.namelist()
@@ -155,35 +155,83 @@ def read_office(data: bytes, name: str) -> Read:
                 (n for n in names if pattern.fullmatch(n)),
                 key=lambda n: int(pattern.fullmatch(n).groups()[0]) if pattern.groups else 0,
             )
-            lines, budget = [], MAX_XML_BYTES
-            for part in parts:
-                with archive.open(part) as file:
-                    xml = file.read(budget + 1)
-                budget -= len(xml)
-                if budget < 0:
-                    raise SourceError("This file is too big to read.")
-                if b"<!DOCTYPE" in xml:
-                    raise SourceError(UNREADABLE)
-                lines += paragraphs(ElementTree.fromstring(xml))
-    except (zipfile.BadZipFile, ElementTree.ParseError, KeyError, ValueError):
+            reader, budget = Paragraphs(), MAX_XML_BYTES
+            try:
+                for part in parts:
+                    parser = reader.parser()
+                    with archive.open(part) as file:
+                        while chunk := file.read(65_536):
+                            budget -= len(chunk)
+                            if budget < 0:
+                                raise SourceError("This file is too big to read.")
+                            parser.Parse(chunk, False)
+                    parser.Parse(b"", True)
+            except Paragraphs.Enough:
+                pass
+    except (zipfile.BadZipFile, expat.ExpatError, KeyError, ValueError):
         raise SourceError("Rumi couldn't read this file. Is it damaged?") from None
-    text = clean("\n".join(lines))
+    text = clean("\n".join(reader.lines))
     if not text:
         raise SourceError("This file has no text Rumi can read.")
-    detail = plural(len(parts), "slide") if kind == "ppt/presentation.xml" else (
-        plural(len(text.split()), "word"))  # fmt: skip
+    slides = kind == "ppt/presentation.xml"
+    detail = plural(len(parts), "slide") if slides else plural(len(text.split()), "word")
     return Read(title=name, detail=detail, text=text)
 
 
-def paragraphs(root: ElementTree.Element) -> list[str]:
-    """The text of each paragraph (<w:p>, <a:p>, <text:p>, <text:h>), in order. A paragraph
-    inside another (an OpenDocument note) is read once, with the outer one."""
-    lines, inside = [], set()
-    for element in root.iter():
-        if element.tag.rsplit("}", 1)[-1] in ("p", "h") and element not in inside:
-            lines.append("".join(element.itertext()))
-            inside.update(element.iter())
-    return lines
+class Paragraphs:
+    """The text of each paragraph (<w:p>, <a:p>, <text:p>, <text:h>), in order, from XML parsed
+    as it streams in (expat, no tree: memory stays at the text kept). A paragraph inside another,
+    such as an OpenDocument note, goes with the outer one.
+
+    A DOCTYPE or an entity declaration is refused by the parser itself, whatever the part's
+    encoding, so no entity is ever defined, let alone expanded (billion laughs)."""
+
+    class Enough(Exception):
+        """MAX_TEXT of text, or MAX_PARAGRAPHS paragraphs: the rest isn't read."""
+
+    def __init__(self):
+        self.lines, self.current, self.depth, self.length, self.count = [], [], 0, 0, 0
+
+    def parser(self) -> expat.XMLParserType:
+        """A parser for one part (each is a document of its own)."""
+        parser = expat.ParserCreate()
+        parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+        parser.StartDoctypeDeclHandler = self.refuse
+        parser.EntityDeclHandler = self.refuse
+        parser.StartElementHandler = self.start
+        parser.EndElementHandler = self.end
+        parser.CharacterDataHandler = self.text
+        return parser
+
+    @staticmethod
+    def refuse(*args):
+        raise SourceError(UNREADABLE)
+
+    @staticmethod
+    def paragraph(tag: str) -> bool:
+        return tag.rsplit(":", 1)[-1] in ("p", "h")
+
+    def start(self, tag, attributes):
+        if self.paragraph(tag):
+            self.depth += 1
+
+    def text(self, data):
+        if self.depth:
+            self.current.append(data)
+
+    def end(self, tag):
+        if not self.paragraph(tag) or not self.depth:
+            return
+        self.depth -= 1
+        if self.depth:
+            return
+        line, self.current = "".join(self.current), []
+        if line.strip():
+            self.lines.append(line)
+            self.length += len(line)
+        self.count += 1
+        if self.length > MAX_TEXT or self.count >= MAX_PARAGRAPHS:
+            raise self.Enough
 
 
 # --- Semantic Scholar (an author, found by name) ---

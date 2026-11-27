@@ -293,6 +293,33 @@ def test_xml_with_entities_is_refused_before_it_is_parsed():
         connectors.read_file(make_zip({"word/document.xml": bomb}), "cv.docx")
 
 
+def test_entities_are_refused_in_any_encoding():
+    """A DOCTYPE in UTF-16 has no "<!DOCTYPE" bytes: the parser itself refuses it."""
+    bomb = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE d [<!ENTITY a "aaaaaaaaaa">]>' \
+           f"<w:document {W}><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:document>"  # fmt: skip
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("word/document.xml", bomb.encode("utf-16"))
+    with pytest.raises(connectors.SourceError, match="Rumi reads PDF, Word"):
+        connectors.read_file(data.getvalue(), "cv.docx")
+
+
+def test_a_flood_of_empty_paragraphs_stops_early():
+    flood = f"<w:document {W}><w:body>{'<w:p/>' * 1_000_000}</w:body></w:document>"
+    with pytest.raises(connectors.SourceError, match="no text"):  # 100,000 read, then it stops
+        connectors.read_file(make_zip({"word/document.xml": flood}), "cv.docx")
+
+
+def test_reading_stops_once_there_is_enough_text():
+    read = connectors.read_file(make_docx(*["retrieval " * 1_000] * 50), "long.docx")
+    assert len(read.text) == connectors.MAX_TEXT
+
+
+def test_a_huge_text_file_is_read_only_as_far_as_it_is_kept():
+    data = b"word " * 4_000_000  # 20 MB, one line
+    assert len(connectors.read_file(data, "notes.txt").text) == connectors.MAX_TEXT
+
+
 def test_a_zip_that_unpacks_past_the_limit_is_refused(monkeypatch):
     monkeypatch.setattr(connectors, "MAX_XML_BYTES", 1_000)
     with pytest.raises(connectors.SourceError, match="too big"):
