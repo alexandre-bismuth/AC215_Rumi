@@ -300,7 +300,8 @@ function Problem({ chat, last, limit }) {
   if (chat.notice === "limit") {
     return (
       <Notice title="That's today's questions.">
-        You&apos;ve asked {limit} questions today, Rumi&apos;s daily limit. You can ask more tomorrow.
+        You&apos;ve asked {limit} questions in the last 24 hours, Rumi&apos;s daily limit. You can ask
+        more once a day has passed since the first.
       </Notice>
     );
   }

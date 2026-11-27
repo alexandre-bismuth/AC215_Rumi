@@ -103,8 +103,10 @@ class FakeGemini:
     def __init__(self, papers):
         self.papers, self.calls = papers, []
 
-    def __call__(self, use, contents, system=None, schema=None, user_id=None):
+    def __call__(self, use, contents, system=None, schema=None, user_id=None,
+                 max_output_tokens=None):  # fmt: skip
         self.calls.append((use, contents))
+        assert max_output_tokens  # a cap, so the credit held is the call's most
         return json.dumps({"papers": self.papers})
 
 

@@ -99,7 +99,11 @@ export default async function AdminPage() {
         {declined.length > 0 && (
           <Part id="declined" title={`Declined (${declined.length})`}>
             <ul className="border-b border-line">
-              {declined.map((r) => <Row key={r.user_id} request={r} />)}
+              {declined.map((r) => (
+                <Row key={r.user_id} request={r}>
+                  <DecideButtons userId={r.user_id} email={r.email} approveOnly />
+                </Row>
+              ))}
             </ul>
           </Part>
         )}

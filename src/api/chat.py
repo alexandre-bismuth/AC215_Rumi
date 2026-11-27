@@ -41,11 +41,14 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Mode = Literal["paper", "research"]
 Level = Literal["newcomer", "practitioner", "expert"]
 
-# Answers per user per day, from midnight in their time zone. Measured on 20 first questions (11/26)
+# Answers per user in any 24 hours. Not since midnight in their time zone: a user could change
+# their time zone to one that just passed midnight, again and again. Measured on 20 first questions (11/26)
 # about papers of ~11k tokens: $0.058 an answer with Neon, $0.026 with Hydrogen. The longest papers
 # (27k tokens) cost about 2.5 times more, so about $3 a day for a heavy user with Neon, more with
 # long sources or conversations.
 DAILY_LIMIT = 20
+# Three short questions, thinking included: a cap, so the credit held before the call is its most.
+SUGGEST_TOKENS = 2_048
 # What the model reads, at most. 120,000 characters (~27k tokens) is the whole text of 9 papers in
 # 10 on the example day; longer papers lose their end, where the appendices are.
 PAPER_CHARS = 120_000
@@ -378,12 +381,12 @@ def get_level(conn: psycopg.Connection, user_id: str) -> Level:
     return row["level"] if row else "practitioner"
 
 
-def answers_today(conn: psycopg.Connection, user_id: str, timezone: str) -> int:
-    """The user's answers since midnight in their time zone."""
+def answers_today(conn: psycopg.Connection, user_id: str) -> int:
+    """The user's answers in the last 24 hours."""
     return conn.execute(
-        "SELECT count(*) AS n FROM chat_calls WHERE user_id = %(user)s AND kind = 'answer' "
-        "AND called_at >= date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s",
-        {"user": user_id, "tz": timezone},
+        "SELECT count(*) AS n FROM chat_calls WHERE user_id = %s AND kind = 'answer' "
+        "AND called_at >= now() - interval '24 hours'",
+        (user_id,),
     ).fetchone()["n"]
 
 
@@ -417,7 +420,7 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
     """The chat as the page opens: both conversations, what each uses, the limit."""
     item = find_paper(item_id, user)
     profile = accounts.get_profile(user.id)
-    interests, timezone = (profile.interests, profile.timezone) if profile else (None, "UTC")
+    interests = profile.interests if profile else None
     with search.connect() as conn:
         _, sections, full = paper_text(conn, item)
         paper_chip = "This paper, full text" if full else "This paper, abstract only"
@@ -432,7 +435,7 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
             available=llm.available("chat"),
             access=invites.access(user.id),
             level=get_level(conn, user.id),
-            used=answers_today(conn, user.id, timezone),
+            used=answers_today(conn, user.id),
             limit=DAILY_LIMIT,
             sections=sections,
             **modes,
@@ -467,7 +470,7 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
     usage = {}
     try:
         answer = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage,
-                              user_id=user.id)  # fmt: skip
+                              max_output_tokens=SUGGEST_TOKENS, user_id=user.id)  # fmt: skip
         questions = [q.strip() for q in json.loads(answer)["questions"] if q.strip()][:3]
     except FAILURES as error:  # no key, not invited, Gemini down, or a malformed answer
         log.warning("suggestions failed: %s", type(error).__name__)
@@ -498,13 +501,13 @@ def ask(item_id: str, question: Question, user: CurrentUser) -> StreamingRespons
     if not text and not question.retry:
         raise HTTPException(status_code=422, detail="Write a question first")
     profile = accounts.get_profile(user.id)
-    interests, timezone = (profile.interests, profile.timezone) if profile else (None, "UTC")
+    interests = profile.interests if profile else None
 
     with search.connect() as conn:
         with conn.transaction():
             # One request per user at a time past this point, so two can't both pass the limit.
             conn.execute("SELECT pg_advisory_xact_lock(hashtext('chat:' || %s))", (user.id,))
-            used = answers_today(conn, user.id, timezone)
+            used = answers_today(conn, user.id)
             if used >= DAILY_LIMIT:
                 raise HTTPException(status_code=429, detail="Daily limit reached")
             conversation = conversation_id(conn, user.id, item.id, question.mode)
@@ -616,7 +619,7 @@ def followups(user_id: str, item: Item, question: str, answer: str) -> list[str]
     usage = {}
     try:
         result = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage,
-                              user_id=user_id)  # fmt: skip
+                              max_output_tokens=SUGGEST_TOKENS, user_id=user_id)  # fmt: skip
     finally:
         if usage:
             save_suggest_call(user_id, usage)

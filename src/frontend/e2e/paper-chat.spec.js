@@ -112,7 +112,7 @@ test("the daily limit is explained, and the question is kept", async ({ page }) 
   const box = page.getByRole("textbox", { name: "Ask a question about this paper" });
   await box.fill("One more question");
   await box.press("Enter");
-  await expect(page.getByText("You've asked 20 questions today")).toBeVisible();
+  await expect(page.getByText("You've asked 20 questions in the last 24 hours")).toBeVisible();
   await expect(box).toBeDisabled();
   await expect(box).toHaveValue("One more question");
 });

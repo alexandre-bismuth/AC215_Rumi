@@ -253,7 +253,8 @@ def test_a_stream_stopped_before_its_counts_is_charged_a_guess(fake, charges):
     assert next(pieces) == "An "
     pieces.close()
     ((_, counts, dollars, estimated),) = charges.rows
-    assert estimated and counts == {"input": 200, "output": 0, "thinking": 0}
+    # Thinking isn't seen, so a stop is charged a typical amount of it, not nothing.
+    assert estimated and counts == {"input": 200, "output": 0, "thinking": llm.STOPPED_THINKING}
     assert dollars > 0
 
 

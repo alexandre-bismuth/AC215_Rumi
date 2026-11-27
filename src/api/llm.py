@@ -45,6 +45,9 @@ PRICES = {
 }
 CHARS_PER_TOKEN = 4  # to guess token counts from characters (a call's most, a stopped stream)
 RESERVE_OUTPUT = 8_192  # output tokens held for a call that sets no max_output_tokens
+# Thinking charged for a stream stopped before Gemini reported its counts: thinking comes first and
+# isn't seen, so a stop would otherwise make it free. About what one answer thinks at level "low".
+STOPPED_THINKING = 1_000
 
 
 class Unavailable(Exception):
@@ -231,7 +234,7 @@ def _log_usage(use: str, model: str, metadata, started: float, into: dict | None
 
     Vertex reports the counts only with a stream's last piece. A stream stopped before it has
     none, though its input was billed: the counts are then None ("unknown"), not 0, and the
-    charge is guessed from `guess`, the characters sent and written."""
+    charge is guessed from `guess`, the characters sent and written, plus STOPPED_THINKING."""
     seconds = round(time.monotonic() - started, 2)
     if metadata is None:
         counts = dict.fromkeys(("input", "cached", "output", "thinking"))
@@ -258,7 +261,7 @@ def _log_usage(use: str, model: str, metadata, started: float, into: dict | None
     if estimated:
         sent, written = guess
         counts = {"input": sent // CHARS_PER_TOKEN, "output": written // CHARS_PER_TOKEN,
-                  "thinking": 0}  # fmt: skip
+                  "thinking": STOPPED_THINKING}  # fmt: skip
     try:
         invites.settle(spend, counts, cost(model, counts), estimated)
     except (search.Unavailable, psycopg.Error) as error:  # the answer is kept all the same

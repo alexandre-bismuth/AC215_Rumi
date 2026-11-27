@@ -449,8 +449,11 @@ def write_texts(items: list[Item], user_id: str) -> int:
         return 0
     try:
         papers = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
+        # A cap, so the credit held before the call is its most: 13 headlines and summaries,
+        # thinking included, take far less.
         answer = llm.generate("suggest", json.dumps(papers, ensure_ascii=False),
-                              system=TEXTS_PROMPT, schema=TEXTS_SCHEMA, user_id=user_id)  # fmt: skip
+                              system=TEXTS_PROMPT, schema=TEXTS_SCHEMA,
+                              max_output_tokens=llm.RESERVE_OUTPUT, user_id=user_id)  # fmt: skip
         wanted = {i.id for i in todo}
         rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
                 for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip

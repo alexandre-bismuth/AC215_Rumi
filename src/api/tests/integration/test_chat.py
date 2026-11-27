@@ -207,14 +207,13 @@ def test_the_daily_limit_holds_even_after_starting_over(db, gemini, monkeypatch)
     assert len(gemini.streams) == 2
 
 
-def test_the_limit_counts_from_midnight_in_the_users_time_zone(db, gemini):
-    client.post("/profile", json={"interests": "retrieval", "timezone": "Pacific/Kiritimati"})
+def test_the_limit_counts_the_last_24_hours_whatever_the_time_zone(db, gemini):
     ask()
-    # An answer from yesterday, in the user's time zone, doesn't count.
-    db.execute(
-        "UPDATE chat_calls SET called_at = date_trunc('day', now() AT TIME ZONE "
-        "'Pacific/Kiritimati') AT TIME ZONE 'Pacific/Kiritimati' - interval '1 minute'"
-    )
+    db.execute("UPDATE chat_calls SET called_at = now() - interval '23 hours'")
+    # A time zone that has just passed midnight doesn't reset the count.
+    client.post("/profile", json={"interests": "retrieval", "timezone": "Pacific/Kiritimati"})
+    assert client.get(f"/chat/{PAPER}").json()["used"] == 1
+    db.execute("UPDATE chat_calls SET called_at = now() - interval '25 hours'")
     assert client.get(f"/chat/{PAPER}").json()["used"] == 0
 
 
