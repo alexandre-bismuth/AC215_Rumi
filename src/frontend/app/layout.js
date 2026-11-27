@@ -2,11 +2,13 @@
 // docs). In Next.js, app/layout.js wraps all pages; each app/**/page.js is one URL.
 import { Source_Sans_3, Source_Serif_4 } from "next/font/google";
 import { cookies } from "next/headers";
+import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import AccountMenu from "@/components/AccountMenu";
 import NavLinks from "@/components/NavLinks";
 import SearchBox from "@/components/SearchBox";
+import logo from "@/components/logo.png";
 import { SESSION_COOKIE, isApiUp, tokenClaims } from "@/lib/api";
 import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
@@ -70,7 +72,10 @@ export default async function RootLayout({ children }) {
         </a>
         <header className="border-b border-line">
           <div className="mx-auto flex h-16 w-full max-w-[1280px] items-center gap-4 px-4 sm:gap-8 sm:px-10">
-            <Link href="/" className="font-serif text-title font-semibold text-ink no-underline">Rumi</Link>
+            <Link href="/" className="flex shrink-0 items-center gap-2.5 font-serif text-title font-semibold text-ink no-underline">
+              <Image src={logo} alt="" width={32} height={32} priority unoptimized />
+              Rumi
+            </Link>
             <NavLinks className="hidden sm:flex" />
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
               <SearchBox />
