@@ -23,9 +23,11 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `DELETE /feedback/{id}` | Takes back the user's 👍/👎 on that paper (204) | Done |
 | `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
 | `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
+| `GET /gemini`, `POST /gemini/request` | The user's access to the Gemini features, which are invite-only: `state` (`none`, `requested`, `on`, `used_up`, `declined`), the `credit` granted and the dollars `left`; for an admin, also `admin: true` and the requests `pending`. A request is made once ([Gemini invites](#gemini-invites-invitespy)) | Done |
+| `GET /admin/gemini`, `POST /admin/gemini/{uid}` with `{"decision": "approve"}` | Admins only (403 otherwise): every request, waiting ones first, with what each user has spent; approve (with `GEMINI_CREDIT` dollars) or decline a waiting one (409 if it isn't waiting) | Done |
 | `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview. Its math is plain text ("α-divergence"): email clients can't render LaTeX | Done |
 
-`/me`, `/profile`, `/digest`, `/saved`, `/search/papers`, `/items`, `/feedback` and `/email/preview` act for the signed-in user; `/search` and `/context-search` also need a sign-in ([Sign-in](#sign-in-userspy)).
+`/me`, `/gemini`, `/admin`, `/profile`, `/digest`, `/saved`, `/search/papers`, `/items`, `/feedback` and `/email/preview` act for the signed-in user; `/search` and `/context-search` also need a sign-in ([Sign-in](#sign-in-userspy)).
 
 ## Example requests
 
@@ -223,6 +225,17 @@ A new vote on the same paper replaces the old vote and its time (`INSERT ... ON 
 
 Tables, created at startup: `conversations` (one per user, paper and mode, with its suggested questions), `messages` (questions and answers, each `done`, `stopped` or `failed`), `chat_calls` (each Gemini call's tokens and time to first word; NULL when Gemini sent no counts, as for a stopped answer) and `chat_settings` (each user's level).
 
+## Gemini invites (`invites.py`)
+
+The Gemini features (headlines and summaries, suggested topics and questions, the summary of a user's sources, the chat) are invite-only in the public beta, and free for the user: we pay.
+
+- **Asking:** one click on `/welcome`, `/account` or a paper's page (`POST /gemini/request`). An admin approves or declines it on the site's `/admin` page. Admins are the Firebase uids in `ADMIN_UIDS`, never emails: emails aren't unique and GitHub's aren't verified. A log line, "Gemini access requested", triggers an email alert (`src/monitoring`).
+- **The gate:** `llm.generate` and `llm.stream` take the `user_id` of the user whose request makes the call. Before calling Gemini they raise `llm.NotAllowed` (an `llm.Unavailable`, so every fallback applies) unless that user is approved with credit left. Without access the app still works: titles instead of headlines, keyword topics instead of Gemini's, the fixed questions, and a request card where the chat would be. Headlines and summaries already written show to everyone: they come from the paper alone, are the same for every user, and cost nothing more to show.
+- **Credit:** `GEMINI_CREDIT` dollars per approved user (10), across every use. Each call is charged to its user at list price (`llm.PRICES`: input at the input price, output and thinking at the output price; cached input in full). A stream stopped before Gemini reports its counts is charged a guess from its characters. A call starts only with credit left, so the last one can go a little past it. The chat's daily limit of 20 answers stays.
+- **Locally** (`SIGN_IN=optional`: `make app`, CI, the tests) every user counts as approved, with the same credit. `GEMINI_INVITES=required` turns that off, to try the invite flow on a laptop.
+
+Tables, created at startup: `gemini_access` (one row per user who asked: email and provider for the admin, `requested`, `approved` or `declined`, the credit granted, who decided and when) and `gemini_spend` (one row per Gemini call: model, token counts, dollars, whether they were guessed; never text). `delete_user()` removes a user's rows.
+
 ## Files
 
 - `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s with a plain message (the error itself is logged), and serves it on `$PORT` (9000 by default).
@@ -234,6 +247,8 @@ Tables, created at startup: `conversations` (one per user, paper and mode, with 
 - `search.py`: Retrieval's `/search` route and the search itself (above), and `connect()`: a connection from a pool of at most 4 per API copy (Cloud SQL's db-f1-micro allows 25), each statement limited to 10 s.
 - `context_search.py`: the `/context-search` route and its loop (above).
 - `chat.py`: the paper chat: its routes, tables, prompts and daily limit (above).
+- `llm.py`: every Gemini call of the app's features: the model of each use, the gate and the charge ([Gemini invites](#gemini-invites-invitespy)).
+- `invites.py`: who may use Gemini, the requests and their approval, and each user's credit (above).
 - `paper.py`: related papers, from the average of each paper's chunk vectors.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
@@ -254,6 +269,9 @@ Tables, created at startup: `conversations` (one per user, paper and mode, with 
 | `PORT` | `9000` | The port the API serves on; Cloud Run sets it |
 | `APP_URL` | `http://localhost:3000` | Where the weekly email's links point |
 | `GOOGLE_APPLICATION_CREDENTIALS` | none | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`); outside Docker, your own login (`gcloud auth application-default login`); on Cloud Run, unset: the service's own account |
+| `ADMIN_UIDS` | none | The admins' Firebase uids, comma-separated: they approve Gemini requests on `/admin`. `docker-compose.yml` sets `dev-user`; on Cloud Run, the repository variable `ADMIN_UIDS` (`deploy-app.yml`) |
+| `GEMINI_CREDIT` | `10` | Dollars of Gemini an approved user gets |
+| `GEMINI_INVITES` | none | `required`: the invite flow even where sign-in is optional (otherwise everyone counts as approved there) |
 | `LLM_KEY_FILE` | `/secrets/llm-service-account.json` | The key `/context-search` uses to call Gemini on Vertex AI (a service account allowed only that); the project is the key's |
 | `LLM_MODEL`, `LLM_LOCATION`, `LLM_THINKING` | none | The Gemini model, where it is served, and its thinking level (`low`, `medium` or `high`); set in `.env` (`.env.example`: `gemini-3.8-flash`, `us`, `low`). `/context-search` answers 503 without them |
 

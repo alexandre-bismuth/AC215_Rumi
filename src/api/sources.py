@@ -218,13 +218,13 @@ def refresh(user_id: str) -> dict:
     if not shared:  # nothing to read: nothing stored (the user may have no row yet)
         return {"made_from": "", "summary": "", "suggested": [], "model": None}
     made_from = fingerprint(shared)
-    gemini = llm.available("suggest")
+    gemini = llm.available("suggest", user_id)  # invite-only: else the keywords' topics
     if stored and stored["made_from"] == made_from and (stored["model"] or not gemini):
         return stored
     summary_text, suggested, model = "", [], None
     if shared and gemini:
         try:
-            summary_text, suggested = ask_gemini(shared)
+            summary_text, suggested = ask_gemini(shared, user_id)
             model = os.environ.get("SUGGEST_MODEL")
         except Exception as error:  # noqa: BLE001 - Gemini down or an unusable answer: fall back
             log.warning("suggestions fell back to keywords: %s", type(error).__name__)
@@ -246,8 +246,9 @@ def refresh(user_id: str) -> dict:
     return row
 
 
-def ask_gemini(shared: list[dict]) -> tuple[str, list[str]]:
-    """One call: the summary of the user's work, and the catalog topics suggested, best first."""
+def ask_gemini(shared: list[dict], user_id: str) -> tuple[str, list[str]]:
+    """One call, charged to the user: the summary of their work, and the catalog topics
+    suggested, best first."""
     per_source = max(2_000, PROMPT_CHARS // len(shared))
     blocks = [
         f'<{source["kind"]} title="{source["title"]}">\n{source["text"][:per_source]}\n'
@@ -261,6 +262,7 @@ def ask_gemini(shared: list[dict]) -> tuple[str, list[str]]:
         system=SYSTEM,
         schema=SCHEMA_OUT,
         max_output_tokens=4_096,  # thinking counts toward it; the answer itself is ~150 tokens
+        user_id=user_id,
     )
     parsed = json.loads(answer)
     ids = {t["id"] for t in topics.CATALOG}

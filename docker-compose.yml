@@ -97,6 +97,8 @@ services:
       # No sign-in needed on a laptop: requests without one act as the development user. A
       # sign-in, if sent, is still checked. On Cloud Run sign-in is required (src/api/users.py).
       SIGN_IN: optional
+      # Who approves Gemini requests on /admin: the development user (src/api/invites.py).
+      ADMIN_UIDS: dev-user
     volumes:
       - ../secrets:/secrets:ro # postgres_password, embed-invoker.json, llm-service-account.json
     ports:

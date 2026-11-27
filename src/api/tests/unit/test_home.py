@@ -85,7 +85,7 @@ def test_no_texts_are_pending_without_gemini(ada_with_profile):
 
 
 def test_texts_are_pending_for_picks_without_them(ada_with_profile, monkeypatch):
-    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     ada_with_profile.texts["arxiv:2506.05176"] = ("Written", "Already.")
     pending = home.front_page(ADA).texts_pending
     assert len(pending) == 4 and "arxiv:2506.05176" not in pending
@@ -103,7 +103,7 @@ class FakeGemini:
     def __init__(self, papers):
         self.papers, self.calls = papers, []
 
-    def __call__(self, use, contents, system=None, schema=None):
+    def __call__(self, use, contents, system=None, schema=None, user_id=None):
         self.calls.append((use, contents))
         return json.dumps({"papers": self.papers})
 
@@ -112,7 +112,7 @@ def test_texts_are_written_from_the_paper_alone_and_kept(fake_home, monkeypatch)
     gemini = FakeGemini([{"id": "arxiv:1", "headline": " X does Y. ", "summary": "Because Z."},
                          {"id": "arxiv:9", "headline": "Not asked for", "summary": "Dropped."}])  # fmt: skip
     monkeypatch.setattr(llm, "generate", gemini)
-    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")]) == 1
+    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")], ADA.id) == 1
     assert fake_home.texts == {"arxiv:1": ("X does Y", "Because Z.")}
     use, contents = gemini.calls[0]
     assert use == "suggest"
@@ -124,7 +124,7 @@ def test_written_texts_are_not_asked_for_again(fake_home, monkeypatch):
     fake_home.texts["arxiv:1"] = ("Old", "Old.")
     gemini = FakeGemini([])
     monkeypatch.setattr(llm, "generate", gemini)
-    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
     assert gemini.calls == []
 
 
@@ -133,7 +133,7 @@ def test_written_texts_are_not_asked_for_again(fake_home, monkeypatch):
                                                             "summary": "x"}]})])  # fmt: skip
 def test_a_malformed_answer_writes_nothing(fake_home, monkeypatch, answer):
     monkeypatch.setattr(llm, "generate", lambda *args, **kwargs: answer)
-    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
     assert fake_home.texts == {} and home._writing == set()
 
 
@@ -142,14 +142,14 @@ def test_without_gemini_nothing_is_written(fake_home, monkeypatch):
         raise llm.Unavailable("no key")
 
     monkeypatch.setattr(llm, "generate", unavailable)
-    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
 
 
 def test_papers_being_written_are_not_asked_for_twice(fake_home, monkeypatch):
     gemini = FakeGemini([])
     monkeypatch.setattr(llm, "generate", gemini)
     monkeypatch.setattr(home, "_writing", {"arxiv:1"})
-    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
     assert gemini.calls == []
 
 

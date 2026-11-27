@@ -1,9 +1,13 @@
-"""llm.py: which model each use calls, the fallbacks without a key, and the token log."""
+"""llm.py: which model each use calls, the fallbacks without a key, the token log, and the gate:
+each call checked against the user's access and charged to them (invites.py is faked here;
+test_invites.py runs it on Postgres)."""
 
 import logging
 from types import SimpleNamespace
 
+import invites
 import llm
+import psycopg
 import pytest
 from google.genai import types
 
@@ -35,7 +39,16 @@ def usage():
 
 
 @pytest.fixture
-def fake(monkeypatch):
+def charges(monkeypatch):
+    """Every user is "on", unless the test changes `state`; the charges are kept in a list."""
+    kept = SimpleNamespace(state="on", rows=[])
+    monkeypatch.setattr(invites, "access", lambda user_id: invites.Access(state=kept.state))
+    monkeypatch.setattr(invites, "record", lambda *row: kept.rows.append(row))
+    return kept
+
+
+@pytest.fixture
+def fake(monkeypatch, charges):
     models = FakeModels()
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(models=models))
     monkeypatch.setenv("SUGGEST_MODEL", "gemini-suggest")
@@ -46,8 +59,8 @@ def fake(monkeypatch):
 
 
 def test_each_use_calls_its_own_model_and_thinking_level(fake):
-    assert llm.generate("suggest", "Write a headline.") == "An answer."
-    assert "".join(llm.stream("chat", "Explain it.")) == "An answer."
+    assert llm.generate("suggest", "Write a headline.", user_id="ada") == "An answer."
+    assert "".join(llm.stream("chat", "Explain it.", user_id="ada")) == "An answer."
     suggest, chat = fake.requests
     assert suggest["model"] == "gemini-suggest"
     assert suggest["config"].thinking_config.thinking_level == "MEDIUM"
@@ -57,7 +70,9 @@ def test_each_use_calls_its_own_model_and_thinking_level(fake):
 
 def test_a_schema_asks_for_json_and_a_system_text_is_passed(fake):
     schema = {"type": "object", "properties": {"headline": {"type": "string"}}}
-    llm.generate("suggest", "Paper text", system="You write headlines.", schema=schema)
+    llm.generate(
+        "suggest", "Paper text", system="You write headlines.", schema=schema, user_id="ada"
+    )
     config = fake.requests[0]["config"]
     assert config.response_mime_type == "application/json"
     assert config.response_json_schema == schema
@@ -66,16 +81,16 @@ def test_a_schema_asks_for_json_and_a_system_text_is_passed(fake):
 
 def test_tokens_are_logged_but_never_the_text(fake, caplog):
     with caplog.at_level(logging.INFO, logger="llm"):
-        llm.generate("suggest", "A private description")
-        list(llm.stream("chat", "A private question"))
+        llm.generate("suggest", "A private description", user_id="ada")
+        list(llm.stream("chat", "A private question", user_id="ada"))
     assert "120 input tokens (20 cached), 8 output + 30 thinking" in caplog.text
     assert "private" not in caplog.text and "An answer" not in caplog.text
 
 
 def test_the_caller_can_get_the_token_counts(fake):
     whole, streamed = {}, {}
-    llm.generate("suggest", "Write a headline.", usage=whole)
-    pieces = llm.stream("chat", "Explain it.", usage=streamed)
+    llm.generate("suggest", "Write a headline.", usage=whole, user_id="ada")
+    pieces = llm.stream("chat", "Explain it.", usage=streamed, user_id="ada")
     assert next(pieces) == "An " and streamed == {}  # filled once the answer is complete
     list(pieces)
     for counts, model in ((whole, "gemini-suggest"), (streamed, "gemini-chat")):
@@ -94,7 +109,7 @@ def test_a_stream_stopped_early_still_logs_its_tokens(fake, monkeypatch, caplog)
     monkeypatch.setattr(fake, "generate_content_stream", partial)
     counts = {}
     with caplog.at_level(logging.INFO, logger="llm"):
-        pieces = llm.stream("chat", "Explain it.", usage=counts)
+        pieces = llm.stream("chat", "Explain it.", usage=counts, user_id="ada")
         assert next(pieces) == "An "
         pieces.close()  # the reader pressed Stop
     assert "gemini chat gemini-chat: 120 input tokens" in caplog.text
@@ -105,7 +120,7 @@ def test_a_stream_stopped_before_any_count_says_unknown(fake, caplog):
     # As on Vertex: the counts come only with the last piece, and the reader stops before it.
     counts = {}
     with caplog.at_level(logging.INFO, logger="llm"):
-        pieces = llm.stream("chat", "Explain it.", usage=counts)
+        pieces = llm.stream("chat", "Explain it.", usage=counts, user_id="ada")
         next(pieces)
         pieces.close()
     assert "stopped before Gemini reported its tokens" in caplog.text
@@ -114,14 +129,14 @@ def test_a_stream_stopped_before_any_count_says_unknown(fake, caplog):
 
 
 def test_an_answer_can_be_capped(fake):
-    list(llm.stream("chat", "Explain it.", max_output_tokens=4000))
+    list(llm.stream("chat", "Explain it.", max_output_tokens=4000, user_id="ada"))
     assert fake.requests[0]["config"].max_output_tokens == 4000
 
 
 def test_no_model_set_means_unavailable(fake, monkeypatch):
     monkeypatch.delenv("CHAT_MODEL")
     with pytest.raises(llm.Unavailable, match="CHAT_MODEL"):
-        list(llm.stream("chat", "Hello"))
+        list(llm.stream("chat", "Hello", user_id="ada"))
     assert not llm.available("chat")
     assert llm.available("suggest")
 
@@ -133,7 +148,7 @@ def test_no_key_and_not_on_cloud_run_means_unavailable(monkeypatch, tmp_path):
     llm._client.cache_clear()
     try:
         with pytest.raises(llm.Unavailable, match="no key"):
-            llm.generate("suggest", "Hello")
+            llm.generate("suggest", "Hello", user_id="ada")
         assert not llm.available("suggest")
     finally:
         llm._client.cache_clear()
@@ -151,3 +166,64 @@ def test_on_cloud_run_the_service_account_is_used(monkeypatch, tmp_path):
         assert made["project"] == "rumi-test" and made["credentials"] == "service-creds"
     finally:
         llm._client.cache_clear()
+
+
+@pytest.mark.parametrize("state", ["none", "requested", "declined", "used_up"])
+def test_a_user_without_access_never_reaches_gemini(fake, charges, state):
+    charges.state = state
+    with pytest.raises(llm.NotAllowed) as refused:
+        llm.generate("suggest", "Write a headline.", user_id="ada")
+    assert refused.value.state == state
+    with pytest.raises(llm.NotAllowed):
+        llm.stream("chat", "Explain it.", user_id="ada")  # refused at once, not at the first piece
+    assert isinstance(refused.value, llm.Unavailable)  # so every caller's fallback applies
+    assert not llm.available("chat", "ada") and llm.available("chat")
+    assert fake.requests == [] and charges.rows == []
+
+
+def test_without_a_key_the_access_isnt_even_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(llm, "KEY_FILE", str(tmp_path / "missing.json"))
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("SUGGEST_MODEL", "gemini-suggest")
+    monkeypatch.setattr(invites, "access", lambda user_id: pytest.fail("read the database"))
+    llm._client.cache_clear()
+    try:
+        assert not llm.available("suggest", "ada")
+    finally:
+        llm._client.cache_clear()
+
+
+def test_each_call_is_charged_to_its_user_at_list_price(fake, charges, monkeypatch):
+    monkeypatch.setenv("SUGGEST_MODEL", "gemini-4-hydrogen")
+    llm.generate("suggest", "Write a headline.", user_id="ada")
+    list(llm.stream("chat", "Explain it.", user_id="bob"))
+    (user, use, model, _, dollars, estimated), chat = charges.rows
+    assert (user, use, model, estimated) == ("ada", "suggest", "gemini-4-hydrogen", False)
+    # 120 input tokens at $1.50 per 1M, 8 output + 30 thinking at $7.50 per 1M.
+    assert dollars == pytest.approx((120 * 1.50 + 38 * 7.50) / 1e6)
+    assert chat[0] == "bob" and chat[2] == "gemini-chat"
+
+
+def test_a_model_without_a_price_is_charged_the_highest(caplog):
+    counts = {"input": 1_000_000, "output": 1_000_000, "thinking": 0}
+    assert llm.cost("gemini-3.5-flash-lite", counts) == pytest.approx(2.80)
+    assert llm.cost("gemini-9-unknown", counts) == pytest.approx(18.00)  # Neon's prices
+    assert "no price for gemini-9-unknown" in caplog.text
+
+
+def test_a_stream_stopped_before_its_counts_is_charged_a_guess(fake, charges):
+    pieces = llm.stream("chat", "x" * 400, system="y" * 400, user_id="ada")
+    assert next(pieces) == "An "
+    pieces.close()
+    ((_, _, _, counts, dollars, estimated),) = charges.rows
+    assert estimated and counts == {"input": 200, "output": 0, "thinking": 0}
+    assert dollars > 0
+
+
+def test_an_answer_is_kept_when_its_charge_cant_be_written(fake, monkeypatch, caplog):
+    def down(*row):
+        raise psycopg.OperationalError("database down")
+
+    monkeypatch.setattr(invites, "record", down)
+    assert llm.generate("suggest", "Write a headline.", user_id="ada") == "An answer."
+    assert "gemini suggest call not charged: OperationalError" in caplog.text
