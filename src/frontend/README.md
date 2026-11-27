@@ -14,7 +14,7 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 | `/items/<id>`, e.g. `/items/arxiv:2506.05176` | The paper | The paper, why it's here, its summary and abstract, More like this / Less like this, related papers, and "Ask Rumi", its chat |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 
-The footer shows whether the API answers on `GET /health`. 👍/👎 show the vote the API has saved, so a reload keeps it. The top bar shows who is signed in, with "Sign out".
+The footer says so when the API doesn't answer on `GET /health`, and nothing while it does. 👍/👎 show the vote the API has saved, so a reload keeps it. The top bar shows who is signed in, with "Sign out".
 
 ## Sign-in
 
@@ -64,7 +64,7 @@ npm run lint    # ESLint with Next.js's recommended rules
 
 ## Files
 
-- `app/layout.js`: the frame around every page (top bar, footer with API status).
+- `app/layout.js`: the frame around every page (top bar, footer with the API status when it is down).
 - `app/**/page.js`: one file per URL; the folder path is the URL. `loading.js` next to a page is its loading screen.
 - `app/error.js`, `app/global-error.js`, `app/not-found.js`: the error and not-found pages.
 - `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
@@ -78,7 +78,7 @@ npm run lint    # ESLint with Next.js's recommended rules
 
 ## Styling
 
-[Tailwind CSS](https://tailwindcss.com/), through its PostCSS plugin (`postcss.config.mjs`). Its theme, in `app/globals.css`, holds only the design tokens from ADR 0049 (direction B): eight colours, four type sizes and the two typefaces, which `next/font` loads in `app/layout.js`. The rules from before Tailwind sit in the same file, in the `legacy` layer, until each screen is rebuilt.
+[Tailwind CSS](https://tailwindcss.com/), through its PostCSS plugin (`postcss.config.mjs`). Its theme, in `app/globals.css`, holds only the design tokens from ADR 0049 (direction B): eight colours, five type sizes and three typefaces: the two `next/font` loads in `app/layout.js`, and the pixel font of the landing headline, which `components/landing/PixelHeadline.js` loads for that page only. The rules from before Tailwind sit in the same file, in the `legacy` layer, until each screen is rebuilt.
 
 ## Deployment
 

@@ -9,7 +9,7 @@ import { apiGet } from "@/lib/api";
 
 export const metadata = {
   title: "Sign in",
-  description: "Sign in to Rumi with Google or GitHub to get today's arXiv papers, picked for your research.",
+  description: "Sign in to Rumi with Google or GitHub to get today’s hottest signals, picked for your research.",
 };
 
 export default async function SignInPage({ searchParams }) {
@@ -21,7 +21,7 @@ export default async function SignInPage({ searchParams }) {
     <div className="mx-auto flex w-full max-w-[400px] flex-col gap-8 px-4 py-16 sm:py-24">
       <div className="flex flex-col gap-2">
         <h1 className="font-serif text-headline font-normal leading-tight">Sign in to Rumi</h1>
-        <p className="text-body text-grey">Today’s arXiv papers, picked for your research.</p>
+        <p className="text-body text-grey">Today’s hottest signals, picked for your research.</p>
       </div>
 
       {apiKey ? (

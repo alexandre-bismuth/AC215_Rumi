@@ -27,10 +27,20 @@ test("the front page leads with a top pick and says why", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "For you" })).toBeVisible();
   await expect(lead(page).getByText("Top pick for you.")).toBeVisible();
-  await expect(lead(page).getByText(/^Why for you: /)).toBeVisible();
+  await expect(lead(page).getByText(/^(You follow |Close to your research description)/)).toBeVisible();
   const ask = lead(page).getByRole("link", { name: "Ask about this paper" });
   await expect(ask).toHaveAttribute("href", /^\/items\/arxiv:/);
   await expect(page.getByRole("heading", { name: "Your topics today" })).toBeVisible();
+});
+
+test("the top pick's paper page says why in the same box, without a heading", async ({ page }) => {
+  await page.goto("/");
+  const why = lead(page).getByText(/^(You follow |Close to your research description)/);
+  const reason = await why.textContent();
+  await lead(page).getByRole("link", { name: "Ask about this paper" }).click();
+  await expect(page).toHaveURL(/\/items\/arxiv:/);
+  await expect(page.getByRole("main").getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Why it's here" })).toHaveCount(0);
 });
 
 test("a source filter is a link that marks itself as chosen", async ({ page }) => {

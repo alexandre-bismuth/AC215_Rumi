@@ -100,12 +100,12 @@ export default async function ItemPage({ params }) {
             </figure>
           )}
 
-          {/* Only the user's picks say why: a topic they follow, or their description. */}
+          {/* Only the user's picks say why, in the API's words: "You follow X.", or close to their
+              description. The same raised box as on the front page. */}
           {item.why && (
-            <section aria-labelledby="why" className="rounded-md bg-raised px-4.5 py-4">
-              <h2 id="why" className="font-semibold">Why it&apos;s here</h2>
-              <p className="mt-1">{item.why}</p>
-            </section>
+            <p className="rounded-sm bg-raised px-3 py-2.5 text-body text-ink">
+              <MathText text={item.why} />
+            </p>
           )}
 
           <section aria-labelledby="short" className="flex flex-col gap-2">

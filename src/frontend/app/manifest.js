@@ -3,7 +3,7 @@ export default function manifest() {
   return {
     name: "Rumi",
     short_name: "Rumi",
-    description: "Today’s arXiv papers, picked for your research.",
+    description: "Today’s hottest signals, picked for your research.",
     start_url: "/",
     display: "standalone",
     background_color: "#0F1216",
