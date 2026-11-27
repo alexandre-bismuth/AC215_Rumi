@@ -12,9 +12,10 @@ The flow, through the frontend (src/frontend/app/connect/):
    another site can't make someone import an account into theirs, or theirs into someone's
    (CSRF). The code becomes a token, the token reads what was picked, and the token is revoked,
    even when the reading failed.
-Slack's sign-in page has no picker: step 3 lists the user's channels, and the token comes back
-sealed for 15 minutes, which the frontend keeps in an httpOnly cookie until the user picks
-(POST /connect/slack/import). Abandoned, it expires: Slack's user tokens rotate (12 hours).
+Slack's sign-in page has no picker: step 3 seals the token for 15 minutes instead, which the
+frontend keeps in an httpOnly cookie while it lists the user's channels (POST
+/connect/slack/channels) and the user picks some (POST /connect/slack/import). Abandoned, the
+seal expires, and so does the token: Slack's user tokens rotate (12 hours).
 
 Each provider's app is made once (oauth-apps/README.md). Its client id and secret come from the
 env var <PROVIDER>_OAUTH (from Secret Manager on Cloud Run) or the file
@@ -134,13 +135,17 @@ class Finish(BaseModel):
 
 class Finished(BaseModel):
     """GitHub and Notion: the source added, or (GitHub, nothing picked yet) the page where the
-    user installs the app on the repositories they pick. Slack: the token sealed, and the
-    channels to pick from."""
+    user installs the app on the repositories they pick. Slack: the token, sealed."""
 
     source: onboarding.Source | None = None
     install: str | None = None
     pending: str | None = None
-    channels: list[dict] | None = None
+
+
+class Channel(BaseModel):
+    id: str
+    name: str
+    private: bool
 
 
 class Pending(BaseModel):
@@ -185,12 +190,10 @@ def finish(
         except (connectors.SourceError, httpx.HTTPError, KeyError, ValueError) as error:
             log.warning("%s sign-in failed: %s", provider, type(error).__name__)
             raise HTTPException(422, "failed") from None
-        if provider == "slack":
-            channels = read_safely(
-                provider, lambda: module.channels(http, token), http, settings, token
+        if provider == "slack":  # read once the user picks channels
+            return Finished(
+                pending=seal(settings, {"user": user.id, "provider": provider, **token})
             )
-            pending = seal(settings, {"user": user.id, "provider": provider, **token})
-            return Finished(pending=pending, channels=channels)
         try:
             read = read_safely(provider, lambda: module.read(http, settings, token))
         finally:
@@ -200,9 +203,8 @@ def finish(
     return Finished(source=onboarding.save(user, provider, read, replace=True))
 
 
-def read_safely(provider: str, work, http=None, settings=None, token=None):
-    """Run a provider's read; its failures become the "empty" and "failed" answers. With a
-    token, it is revoked if the read fails (Slack's channels, before the user picks)."""
+def read_safely(provider: str, work):
+    """Run a provider's read; its failures become the "empty" and "failed" answers."""
     try:
         return work()
     except connectors.NothingPicked:
@@ -210,19 +212,38 @@ def read_safely(provider: str, work, http=None, settings=None, token=None):
     except (connectors.SourceError, httpx.HTTPError, KeyError, ValueError, TypeError) as caught:
         log.warning("%s read failed: %s", provider, type(caught).__name__)
         error = "failed"
-    if token:
-        PROVIDERS[provider].revoke(http, settings, token)
     raise HTTPException(422, error)
+
+
+def slack_token(body: Pending, user: User) -> tuple[dict, dict]:
+    """Slack's settings, and the token the user's cookie holds, if still theirs and recent."""
+    _, settings = provider_or_404("slack")
+    try:
+        return settings, unseal(settings, body.pending, PENDING_TTL, user, "slack")
+    except HTTPException:
+        raise HTTPException(422, "That took too long. Connect Slack again.") from None
+
+
+@router.post("/connect/slack/channels")
+def slack_channels(body: Pending, user: CurrentUser) -> list[Channel]:
+    """The channels the user is in, to pick from. If Slack won't list them, the token is
+    revoked: the user connects again."""
+    settings, token = slack_token(body, user)
+    with client() as http:
+        try:
+            return connect_slack.channels(http, token)
+        except (connectors.SourceError, httpx.HTTPError, KeyError, ValueError) as error:
+            log.warning("slack channels failed: %s", type(error).__name__)
+            connect_slack.revoke(http, settings, token)
+            raise HTTPException(
+                422, "Rumi couldn't list your Slack channels. Connect it again."
+            ) from None
 
 
 @router.post("/connect/slack/import")
 def slack_import(body: SlackPick, user: CurrentUser) -> onboarding.Source:
     """The channels the user picked: their own messages in them. The token is revoked after."""
-    _, settings = provider_or_404("slack")
-    try:
-        token = unseal(settings, body.pending, PENDING_TTL, user, "slack")
-    except HTTPException:
-        raise HTTPException(422, "That took too long. Connect Slack again.") from None
+    settings, token = slack_token(body, user)
     onboarding.check_room(user, replacing="slack")
     with client() as http:
         try:
@@ -244,9 +265,8 @@ def slack_import(body: SlackPick, user: CurrentUser) -> onboarding.Source:
 @router.post("/connect/slack/cancel", status_code=204)
 def slack_cancel(body: Pending, user: CurrentUser) -> None:
     """The user closed Slack's picker: the token is revoked now rather than left to expire."""
-    _, settings = provider_or_404("slack")
     try:
-        token = unseal(settings, body.pending, PENDING_TTL, user, "slack")
+        settings, token = slack_token(body, user)
     except HTTPException:
         return  # expired or not theirs: nothing to revoke
     with client() as http:

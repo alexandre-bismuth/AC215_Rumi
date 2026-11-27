@@ -277,9 +277,10 @@ def test_notion_stops_when_asked_to_slow_down_and_keeps_what_it_read(client, pro
 
 def test_slack_lists_channels_then_reads_only_the_users_own_messages(client, provider, db, caplog):
     answer = finish(client, "slack").json()
-    assert answer["channels"] == [{"id": "G1", "name": "core", "private": True},
-                                  {"id": "C2", "name": "reading", "private": False}]  # fmt: skip
     assert TOKENS["slack"] not in answer["pending"] and not provider.revoked  # sealed until picked
+    channels = client.post("/connect/slack/channels", json={"pending": answer["pending"]}).json()
+    assert channels == [{"id": "G1", "name": "core", "private": True},
+                        {"id": "C2", "name": "reading", "private": False}]  # fmt: skip
     source = client.post(
         "/connect/slack/import", json={"pending": answer["pending"], "channels": ["C2"]}
     )
@@ -306,6 +307,17 @@ def test_slack_without_own_messages_in_the_picked_channels_says_so(client, provi
     response = client.post("/connect/slack/import", json={"pending": pending, "channels": ["G1"]})
     assert "haven't written in these channels" in response.json()["detail"]
     assert provider.revoked
+
+
+def test_when_slack_wont_list_channels_the_token_is_revoked(client, provider):
+    pending = finish(client, "slack").json()["pending"]
+    provider.answers["GET slack.com/api/users.conversations"] = {
+        "ok": False,
+        "error": "invalid_auth",
+    }
+    response = client.post("/connect/slack/channels", json={"pending": pending})
+    assert "Connect it again" in response.json()["detail"]
+    assert provider.revoked == [f"Bearer {TOKENS['slack']}"]
 
 
 def test_closing_slacks_picker_revokes_the_token(client, provider):
