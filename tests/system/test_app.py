@@ -4,13 +4,15 @@ Run: `make app`, then in a second terminal `make test-system`.
 They save a profile for the development user, replacing the one typed in the app.
 """
 
+import os
 import re
 
 import httpx
 import pytest
 
-API = "http://localhost:9000"
-FRONTEND = "http://localhost:3000"
+# make app's addresses; the same variables as the browser tests, for a stack on other ports.
+API = os.environ.get("E2E_API_URL", "http://localhost:9000")
+FRONTEND = os.environ.get("E2E_BASE_URL", "http://localhost:3000")
 TIMEOUT = 120  # s: in live mode, the first digest waits ~45 s for the embed service to wake up
 PROFILE = {"interests": "I study retrieval-augmented generation over long documents."}
 
@@ -98,3 +100,13 @@ def test_feedback_is_saved_and_shown_again_on_the_paper_page():
 
 def test_blank_profile_is_refused():
     assert httpx.post(f"{API}/profile", json={"interests": "   "}).status_code == 422
+
+
+def test_the_local_user_has_gemini_and_is_an_admin():
+    # Invite-only on Cloud Run; make app counts its user as approved, and makes them the admin.
+    access = httpx.get(f"{API}/gemini").json()
+    assert access["state"] in ("on", "used_up") and access["credit"] > 0
+    assert access["admin"] is True
+    assert httpx.get(f"{API}/admin/gemini").status_code == 200
+    page = httpx.get(f"{FRONTEND}/admin", timeout=TIMEOUT)
+    assert page.status_code == 200 and "Gemini requests" in page.text

@@ -7,6 +7,7 @@ const PAPER = "/items/arxiv:2501.12948";
 
 const STATE = {
   available: true,
+  access: { state: "on", credit: 10, left: 9.5 }, // Gemini is invite-only: this user has it
   level: "practitioner",
   used: 3,
   limit: 20,

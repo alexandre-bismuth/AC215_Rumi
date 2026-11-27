@@ -39,6 +39,7 @@ export function useChat(itemId, initial) {
   const [live, setLive] = useState(null); // the answer being written: { mode, text }
   const [draft, setDraft] = useState("");
   const [used, setUsed] = useState(initial.used);
+  const [usedUp, setUsedUp] = useState(false); // the Gemini credit ran out (403): no more questions
   const [level, setLevel] = useState(initial.level);
   const [announcement, setAnnouncement] = useState(""); // read out by screen readers
   const controller = useRef(null);
@@ -132,7 +133,9 @@ export function useChat(itemId, initial) {
         setThreads((all) => ({ ...all, [m]: [...all[m], replaced] }));
       }
       if (response.status === 429) setUsed(initial.limit);
-      update(setNotices, m, response.status === 429 ? "limit" : REFUSED[response.status] ?? REFUSED[503]);
+      if (response.status === 403) setUsedUp(true); // src/api/chat.py: Gemini is off for this user
+      const notice = { 429: "limit", 403: "used_up" }[response.status];
+      update(setNotices, m, notice ?? REFUSED[response.status] ?? REFUSED[503]);
       end = { status: "failed" };
       return finish();
     }
@@ -191,6 +194,7 @@ export function useChat(itemId, initial) {
     draft,
     setDraft,
     used,
+    usedUp,
     level,
     announcement,
     send,

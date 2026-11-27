@@ -1,11 +1,14 @@
 // "Ask Rumi", the paper's chat: beside the paper on wide screens, below it on phones. Two modes,
 // each with its own saved conversation. Chips say what Rumi reads to answer; answers stream in.
 // It loads in the browser (GET /items/<id>/chat), so the paper shows without waiting for it.
+// Gemini is invite-only: a user without it sees the request (components/gemini) in its place.
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import GeminiAccess from "@/components/gemini/GeminiAccess";
 import { Button, Notice } from "@/components/ui";
+import { dollars } from "@/lib/format";
 import Answer, { plainAnswer } from "./Answer";
 import { QuestionChip, TextButton } from "./Chip";
 import Composer from "./Composer";
@@ -50,7 +53,8 @@ export default function ChatPanel({ itemId }) {
     };
   }, [itemId, attempt, router, pathname]);
 
-  if (state.status === "ready" && state.initial.available) {
+  const ready = state.status === "ready";
+  if (ready && state.initial.available && state.initial.access.state === "on") {
     return <Chat itemId={itemId} initial={state.initial} />;
   }
   return (
@@ -63,8 +67,11 @@ export default function ChatPanel({ itemId }) {
           <Placeholder className="h-24" />
         </>
       )}
-      {state.status === "ready" && (
+      {ready && !state.initial.available && (
         <p className="text-grey">The chat isn&apos;t available here: this copy of Rumi has no Gemini key.</p>
+      )}
+      {ready && state.initial.available && (
+        <GeminiAccess initial={state.initial.access} intro="The chat is one of Rumi’s Gemini features, invite only during the beta." />
       )}
       {state.status === "error" && (
         <Notice tone="error" title="The chat can't be loaded right now." action={
@@ -207,12 +214,12 @@ function Chat({ itemId, initial }) {
             <p className="text-grey motion-safe:animate-pulse">Reading the paper…</p>
           ))}
 
-        {!chat.busy && <Problem chat={chat} last={last} limit={initial.limit} />}
+        {!chat.busy && <Problem chat={chat} last={last} limit={initial.limit} credit={initial.access.credit} />}
 
         {!chat.busy && chat.followups.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {chat.followups.map((q) => (
-              <QuestionChip key={q} onClick={() => ask(q)} disabled={left === 0}>{q}</QuestionChip>
+              <QuestionChip key={q} onClick={() => ask(q)} disabled={left === 0 || chat.usedUp}>{q}</QuestionChip>
             ))}
           </div>
         )}
@@ -226,7 +233,7 @@ function Chat({ itemId, initial }) {
         onSend={ask}
         onStop={chat.stop}
         busy={chat.busy}
-        blocked={left === 0}
+        blocked={chat.usedUp ? "Your Gemini credit is used up" : left === 0 ? "No questions left today" : null}
         left={left}
         inputRef={input}
       />
@@ -280,7 +287,14 @@ function ModelMessage({ message, titles, arxivId, retry }) {
 }
 
 // What went wrong with the last question, in plain words, with Retry when it can help.
-function Problem({ chat, last, limit }) {
+function Problem({ chat, last, limit, credit }) {
+  if (chat.usedUp) {
+    return (
+      <Notice title="Your Gemini credit is used up.">
+        You&apos;ve used your {dollars(credit)} of Gemini credit, so the chat is off. Everything else works as before.
+      </Notice>
+    );
+  }
   if (chat.notice === "limit") {
     return (
       <Notice title="That's today's questions.">
