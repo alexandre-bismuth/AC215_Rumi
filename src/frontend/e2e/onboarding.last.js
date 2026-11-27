@@ -44,10 +44,14 @@ async function open(page, path) {
   await hydrated(page);
 }
 
-async function uploadPdf(page, name, text) {
+async function upload(page, name, mimeType, buffer) {
   // The drop zone's file input (the only one that takes several files); "Choose files" opens it.
-  await page.locator('input[type="file"][multiple]').setInputFiles({ name, mimeType: "application/pdf", buffer: pdf(text) });
-  return page.getByRole("list", { name: "Your files" }).getByRole("listitem").filter({ hasText: name });
+  await page.locator('input[type="file"][multiple]').setInputFiles({ name, mimeType, buffer });
+  return page.getByRole("list", { name: "Your documents" }).getByRole("listitem").filter({ hasText: name });
+}
+
+async function uploadPdf(page, name, text) {
+  return upload(page, name, "application/pdf", pdf(text));
 }
 
 test.describe("onboarding flows", () => {
@@ -88,7 +92,7 @@ test.describe("onboarding flows", () => {
 
   test("a link to a private address is refused, with the reason", async ({ page }) => {
     await open(page, "/welcome");
-    const field = page.getByLabel("Any other page: a website, a lab page, a blog");
+    const field = page.getByLabel("Any other page");
     await field.fill("http://127.0.0.1/admin");
     await field.press("Enter");
     // The reason is tied to the field, so screen readers read it with it.
@@ -128,6 +132,21 @@ test.describe("onboarding flows", () => {
     await page.locator("input[webkitdirectory]").setInputFiles(vault); // "Choose a folder" opens it
     await expect(added.getByRole("listitem")).toContainText(path.basename(vault));
     await expect(added.getByRole("listitem")).toContainText("1 note");
+  });
+
+  test("Markdown and other documents are read too; others say what Rumi reads", async ({ page }) => {
+    await open(page, "/account/sources");
+    const name = `ideas-${Date.now()}.md`;
+    const row = await upload(page, name, "text/markdown", Buffer.from("# Ideas\nLate interaction for retrieval"));
+    await expect(row).toContainText("6 words");
+    await row.getByRole("button", { name: `Remove ${name}` }).click();
+    await row.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(row).toHaveCount(0);
+
+    const photo = await upload(page, "photo.png", "image/png", Buffer.from("not a document"));
+    await expect(photo).toContainText("Rumi reads PDF, Word");
+    await photo.getByRole("button", { name: "Dismiss" }).click();
+    await expect(photo).toHaveCount(0);
   });
 
   test("on the account page, a source is removed once confirmed", async ({ page }) => {

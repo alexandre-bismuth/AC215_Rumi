@@ -1,75 +1,79 @@
 # Testing
 
-Three kinds of tests, as in the course's reference app (`cheese-app-ci-cd`):
+## Tools
 
-| Kind | What it checks | Where |
+| Tool | Used for |
+|---|---|
+| pytest, with pytest-cov | Python tests (unit, integration, system) and their coverage |
+| Playwright | End-to-end tests in a real browser |
+| Ruff | Python lint and format check |
+| ESLint | Frontend lint |
+| `next build` | Frontend production build |
+
+## Test layout
+
+| Kind | What it covers | Where |
 |---|---|---|
-| Unit | One module's functions, called directly, with fakes for everything outside it (no network, no database) | `src/<service>/tests/unit/` |
-| Integration | Several parts together: routes through FastAPI's `TestClient`, SQL on a real Postgres | `src/<service>/tests/integration/` |
-| System | The running app from outside, over HTTP: the frontend (http://localhost:3000) and the API (http://localhost:9000) | `tests/system/` |
+| Unit | One module's functions, with everything outside faked | `src/<service>/tests/unit/` (or `tests/`) |
+| Integration | API routes through FastAPI's `TestClient`, and SQL on a real Postgres | `src/<service>/tests/integration/` |
+| System | The running app over HTTP: API health, pages, a vote | `tests/system/` |
+| End-to-end | A browser clicking through the running app, at desktop and phone width | `src/frontend/e2e/` |
 
-A service with only one kind of test keeps them in `tests/`, until it gets the other kind too.
+## Run the tests by hand
 
-## What is tested
-
-| Where | Tests | What they check |
-|---|---|---|
-| `src/common` | 6 unit | The data schemas (a round trip through a file, misspelled fields refused), the data paths, run manifests and their checksums |
-| `src/ingest_papers` | 15 unit | The waits between arXiv requests (on a fake clock), downloads and normalization on saved files, whole runs with no network |
-| `src/process_papers` | 13 unit | Reading arXiv's HTML, converting it with Docling, chunking, a whole run on a saved paper, offline |
-| `src/index` | 3 unit | The rows it loads, and its requests to the embed service: at most 256 texts each, in order, from the right model |
-| `src/embed` | 6 unit | Its routes: health, documents embedded without a prompt, profiles with the prompt training uses, oversized requests refused |
-| `src/api` | 42 unit, 71 integration | Every route through `TestClient` (onboarding, digest, paper page, 👍/👎 and the saved vote coming back, email preview, `/search`, `/context-search`), with sign-in required or optional; sign-in tokens signed by a test key (expired, another project, another key, no email); live mode with a fake search; the accounts and search SQL on a real Postgres; the time-zone and `embed` token rules; the email's math as plain text |
-| `src/pipeline` | 11 unit | The pipeline's steps and settings (GPU or CPU, reusing a snapshot) and the register step's rule |
-| `src/train` | 18 unit | Training triplets and weights, NDCG and the baselines it is compared with |
-| `src/prepare_data` | 37 unit | Cleaning the ratings, the train, validation and test split (with its leak checks), paper metadata and profiles with their caches and budget, the snapshot |
-| `tests/system` | 8 system | The running app (sign-in optional, as in `make app`): API health, the onboarding and digest pages, a paper's page, the not-found page (a real 404), the email preview, a 👍 shown pressed on the paper page, a blank profile refused |
-
-The frontend has no unit tests: the system tests load its pages.
-
-## Where a new test goes
-
-- It needs the app started by `make app`: **system**.
-- It goes through a route (`TestClient`) or needs a real Postgres: **integration**.
-- Otherwise: **unit**.
-- A file goes in `integration/` if any of its tests does, so that the tests sharing its fakes stay together.
-- Test file names must be unique within a service: pytest imports `unit/test_x.py` and `integration/test_x.py` under the same name, and refuses the second.
-
-## Run
+Unit and integration tests, with coverage:
 
 ```bash
-make test                            # every service's unit and integration tests, with coverage
-cd src/api && uv run pytest          # one service
-cd src/api && uv run pytest tests/unit   # one kind
+make test                               # every service
+cd src/api && uv run pytest             # one service
+```
 
-make app                             # the system tests: start the app, then in a second terminal
+The Postgres tests run only with a test database:
+
+```bash
+docker run -d --name rumi-testdb -e POSTGRES_PASSWORD=test -p 5433:5432 pgvector/pgvector:0.8.5-pg17
+TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/postgres make test
+```
+
+System and end-to-end tests, with the app running (`make app` in another terminal):
+
+```bash
 make test-system
+make test-e2e
 ```
 
-- **Postgres tests** are skipped unless `TEST_DATABASE_URL` is set. CI sets it; locally, start a throwaway database as in [`src/api/README.md`](../src/api/README.md#run-without-docker-development).
-- **System tests** stop with "start the app with `make app` first" when nothing answers. They save a profile for the development user, replacing the one typed in the app.
-
-## Coverage
-
-`make test` prints each service's coverage table, and fails when a service's tests cover under 50% of its own code (test files left out). Each service sets this in its `pyproject.toml` (`[tool.coverage]`):
+Lint and build:
 
 ```bash
-cd src/api && uv run pytest --cov                            # one service, as make test runs it
-cd src/api && uv run pytest --cov --cov-report=term-missing  # plus the lines no test runs
+make lint
+cd src/frontend && npm ci && npm run lint && npm run build
 ```
-
-Without `--cov` (one test file, one kind), nothing is measured and the 50% check doesn't apply.
 
 ## CI
 
-On every pull request and every push to main, GitHub Actions ([`ci.yml`](../.github/workflows/ci.yml)) runs three jobs side by side:
+GitHub Actions ([`ci.yml`](../.github/workflows/ci.yml)) runs on every pull request and every push to `main`:
 
 | Job | What it runs |
 |---|---|
-| `python` | `make lint`, then `make test` with a throwaway Postgres, so the Postgres tests run too. The coverage tables are in the job's log |
-| `frontend` | In `src/frontend`: `npm ci`, `npm run lint` (ESLint), `npm run build` |
-| `app` | `make setup`, then builds and starts `db`, `api` and `frontend` with Docker Compose, and runs `make test-system` against them |
+| `python` | Ruff, then every service's unit and integration tests with coverage, on a test Postgres |
+| `frontend` | ESLint, then `next build` |
+| `app` | Starts the app with Docker Compose, then the system and end-to-end tests |
 
-The `app` job serves example papers (`SEARCH_MODE=mock`): CI has no key for the GPU embed service, and the CPU embed image is too big for the runner.
+The deploys run the same jobs first, and deploy only if they pass.
 
-The deploys ([`deploy-app.yml`](../.github/workflows/deploy-app.yml), [`deploy-embed.yml`](../.github/workflows/deploy-embed.yml)) run the same three jobs first, on the commit they deploy, and deploy nothing unless they pass.
+## Coverage
+
+`make test` fails if any service's tests cover less than 50% of its code. Measured on commit `4837b4d`:
+
+| Service | Coverage |
+|---|---|
+| `api` | 93% |
+| `common` | 99% |
+| `ingest_papers` | 89% |
+| `process_papers` | 85% |
+| `index` | 60% |
+| `embed` | 84% |
+| `prepare_data` | 86% |
+| `train` | 89% |
+| `pipeline` | 71% |
+| `monitoring` | 75% |

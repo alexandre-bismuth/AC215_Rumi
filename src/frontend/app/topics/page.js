@@ -18,7 +18,7 @@ export default async function TopicsPage() {
   return (
     <Page narrow>
       <div className="flex flex-col gap-8">
-        <PageTitle lead="Follow topics to shape your front page. Your changes count from the next one.">
+        <PageTitle lead="Changes show on your next front page.">
           Topics
         </PageTitle>
         <TopicBrowser topics={topics.data} catalog />

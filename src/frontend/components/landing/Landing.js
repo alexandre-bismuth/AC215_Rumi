@@ -1,16 +1,11 @@
 // What a signed-out visitor sees at / (app/page.js), and anyone at /about: what Rumi is, one button
-// to start, and a real front page Rumi made from the example day. `children` go at the end (/about). The example is a file (example-day.json, made by
-// src/api/example_front_page.py), so this page never calls the API: it shows even when the API is
-// down, and a visitor can only ever see the example day.
+// to start, and a real front page Rumi made from the example day. The example is a file
+// (example-day.json, made by src/api/example_front_page.py), so this page never calls the API: it
+// shows even when the API is down, and a visitor can only ever see the example day.
 import { Button, Page } from "@/components/ui";
 import MathText from "@/components/MathText";
 import example from "./example-day.json";
-
-// "Friday 9 October 2026", in English whatever the server's language. Noon UTC: the same date in
-// every time zone.
-const day = new Date(`${example.day}T12:00:00Z`).toLocaleDateString("en-GB", {
-  weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
-});
+import PixelHeadline from "./PixelHeadline";
 
 // "arXiv cs.CL, Han Luo and 7 others"
 function meta(item) {
@@ -46,7 +41,7 @@ function Lead({ item }) {
           <Title item={item} />
         </h3>
         <p className="text-body text-ink"><MathText text={item.summary} /></p>
-        <p className="rounded bg-raised px-3 py-2.5 text-body text-ink">Why it’s here: they follow {item.topic}.</p>
+        <p className="rounded bg-raised px-3 py-2.5 text-body text-ink">You follow {item.topic}.</p>
       </div>
     </article>
   );
@@ -66,14 +61,13 @@ function Card({ item }) {
   );
 }
 
-export default function Landing({ children }) {
+export default function Landing() {
   const [lead, ...rest] = example.items;
   return (
     <Page>
       <section className="flex max-w-3xl flex-col items-start gap-5 py-10 sm:py-16">
-        <h1 className="font-serif text-headline font-normal leading-tight text-ink">
-          Today’s arXiv papers, picked for your research.
-        </h1>
+        {/* 48 px from a tablet up; 32 px on a phone. */}
+        <PixelHeadline text="Today’s hottest signals, without the clutter, picked for you." className="text-headline leading-tight text-ink sm:text-display" />
         <p className="max-w-prose text-title text-grey">
           Tell Rumi what you work on. Each morning it reads the new papers and gives you a front
           page: the few closest to your work, and why each one is there.
@@ -86,15 +80,11 @@ export default function Landing({ children }) {
 
       <section aria-labelledby="example-title" className="border-t border-line pt-10">
         <h2 id="example-title" className="text-body font-semibold text-ink">A real front page, from the example day</h2>
-        <p className="mt-1 max-w-prose text-body text-grey">
-          What Rumi picked from the {example.papers} new papers of {day}, for a researcher who
-          follows {example.topics.length} topics.
-        </p>
 
         <div className="mt-8 flex flex-wrap gap-8">
           <Lead item={lead} />
           <aside aria-labelledby="topics-title" className="flex min-w-0 flex-[1_1_260px] flex-col gap-4">
-            <h3 id="topics-title" className="text-body font-semibold">Their topics that day</h3>
+            <h3 id="topics-title" className="text-body font-semibold">Your topics that day</h3>
             <ul className="border-b border-line">
               {example.topics.map((topic) => (
                 <li key={topic.name} className="flex justify-between border-t border-line py-3">
@@ -121,7 +111,6 @@ export default function Landing({ children }) {
         </p>
         <Button href="/signin" variant="secondary">Build my digest</Button>
       </section>
-      {children}
     </Page>
   );
 }

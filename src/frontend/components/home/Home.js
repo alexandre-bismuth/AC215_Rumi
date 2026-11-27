@@ -60,9 +60,7 @@ async function FrontPage({ source, topic }) {
         <EmptyState
           title="Describe your research to get your picks"
           action={<Button href="/welcome" variant="primary">Describe your research</Button>}
-        >
-          Each morning Rumi reads the new papers and picks the ones closest to your work.
-        </EmptyState>
+        />
       </Titled>
     );
   }
@@ -189,7 +187,7 @@ function NoPicks({ filtered }) {
       title="No paper today is close to your research"
       action={<Button href="/topics" size="sm">Follow more topics</Button>}
     >
-      Rumi leaves out papers far from your work, so some days have none. New papers arrive each morning.
+      Some days have none. New papers arrive each morning.
     </EmptyState>
   );
 }

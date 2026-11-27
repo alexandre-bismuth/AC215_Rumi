@@ -1,7 +1,7 @@
 """What users share about their work, and what Rumi makes of it.
 
-- sources: one row per thing shared (a PDF, GitHub, Semantic Scholar, notes, a link) and the
-  user's description in their own words. Only the extracted text is kept, never the file.
+- sources: one row per thing shared (a file, an account such as GitHub or Notion, notes, a link)
+  and the user's description in their own words. Only the extracted text is kept, never the file.
 - source_summaries: one row per user, made from all of it by one Gemini call (the "suggest" use,
   llm.py): a short summary of their work, in their voice, and the catalog topics suggested for
   them. Made again only when the description or the sources change.
@@ -24,7 +24,10 @@ import topics
 
 log = logging.getLogger("sources")
 
-KINDS = ("description", "pdf", "linkedin", "github", "scholar", "obsidian", "link")
+# "pdf" and "linkedin" are no longer added (uploads are "file" now) but older rows still list.
+KINDS = ("description", "file", "pdf", "linkedin", "github", "scholar", "obsidian", "link",
+         "notion", "slack")  # fmt: skip
+KIND_CHECK = "kind IN ({})".format(", ".join(f"'{kind}'" for kind in KINDS))
 MAX_SOURCES = 30  # per user, the description not counted
 DESCRIPTION_MAX = 1_000  # characters; the description comes first in the profile text
 SUMMARY_MAX = 400
@@ -32,15 +35,14 @@ PROMPT_CHARS = 40_000  # of sources sent to Gemini (~10k tokens), shared between
 KEYWORD_CHARS = 20_000  # of each source searched by the fallback, so it stays fast
 PROMPT_VERSION = "v1"  # change with the prompt, so summaries are made again
 
-SCHEMA = """
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS sources (
     source_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id    text NOT NULL REFERENCES users ON DELETE CASCADE,
-    kind       text NOT NULL CHECK (kind IN ('description', 'pdf', 'linkedin', 'github', 'scholar',
-                                             'obsidian', 'link')),
+    kind       text NOT NULL CONSTRAINT sources_kind_check CHECK ({KIND_CHECK}),
     title      text NOT NULL,                -- what the list shows: "cv-2026.pdf", "github.com/ada"
     detail     text NOT NULL DEFAULT '',     -- "2 pages", "14 repositories"
-    url        text,                         -- where it was read from (github, scholar, link)
+    url        text,                         -- where it was read from; for an account, its id
     text       text NOT NULL CHECK (char_length(text) <= 100000),  -- the extracted text only
     created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -94,6 +96,15 @@ SELECT user_id, 'description', 'Description', left(interests, %s) FROM profiles
 """
 
 
+# The kinds allowed, as the CHECK constraint on the table says them. CREATE TABLE IF NOT EXISTS
+# leaves an existing table as it is, so a new kind needs the constraint made again (allow_kinds).
+KIND_CONSTRAINT = """
+SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+WHERE conrelid = to_regclass(format('%I.sources', current_schema()))
+  AND conname = 'sources_kind_check'
+"""
+
+
 def create_tables(conn) -> None:
     # In the schema CREATE TABLE writes to, not anywhere on the search path.
     new = conn.execute(
@@ -102,6 +113,19 @@ def create_tables(conn) -> None:
     conn.execute(SCHEMA)
     if new:
         conn.execute(ADOPT_OLD_PROFILES, (DESCRIPTION_MAX,))
+    allow_kinds(conn)
+
+
+def allow_kinds(conn) -> None:
+    """Make the kind constraint of a table from before allow every kind in KINDS. Only when one
+    is missing: the change locks the table and checks every row."""
+    row = conn.execute(KIND_CONSTRAINT).fetchone()
+    if row and all(f"'{kind}'" in row["definition"] for kind in KINDS):
+        return
+    conn.execute(
+        f"ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_kind_check, "
+        f"ADD CONSTRAINT sources_kind_check CHECK ({KIND_CHECK})"
+    )
 
 
 def delete_rows(conn, user_id: str) -> None:
@@ -181,6 +205,16 @@ def add(conn, user_id: str, kind: str, title: str, detail: str, text: str, url=N
     ).fetchone()
 
 
+def replace(conn, user_id: str, kind: str, title: str, detail: str, text: str, url: str) -> dict:
+    """Save a source read from an account (Semantic Scholar, GitHub, Notion, Slack): connecting
+    the same account again replaces what was read from it the last time. The account is known by
+    its url, which holds its id, not by its name: two workspaces can share one."""
+    conn.execute(
+        "DELETE FROM sources WHERE user_id = %s AND kind = %s AND url = %s", (user_id, kind, url)
+    )
+    return add(conn, user_id, kind, title, detail, text, url)
+
+
 def remove(conn, user_id: str, source_id: int) -> bool:
     """Delete one of the user's sources (not the description); False if they have no such one."""
     row = conn.execute(
@@ -218,13 +252,13 @@ def refresh(user_id: str) -> dict:
     if not shared:  # nothing to read: nothing stored (the user may have no row yet)
         return {"made_from": "", "summary": "", "suggested": [], "model": None}
     made_from = fingerprint(shared)
-    gemini = llm.available("suggest")
+    gemini = llm.available("suggest", user_id)  # invite-only: else the keywords' topics
     if stored and stored["made_from"] == made_from and (stored["model"] or not gemini):
         return stored
     summary_text, suggested, model = "", [], None
     if shared and gemini:
         try:
-            summary_text, suggested = ask_gemini(shared)
+            summary_text, suggested = ask_gemini(shared, user_id)
             model = os.environ.get("SUGGEST_MODEL")
         except Exception as error:  # noqa: BLE001 - Gemini down or an unusable answer: fall back
             log.warning("suggestions fell back to keywords: %s", type(error).__name__)
@@ -246,8 +280,9 @@ def refresh(user_id: str) -> dict:
     return row
 
 
-def ask_gemini(shared: list[dict]) -> tuple[str, list[str]]:
-    """One call: the summary of the user's work, and the catalog topics suggested, best first."""
+def ask_gemini(shared: list[dict], user_id: str) -> tuple[str, list[str]]:
+    """One call, charged to the user: the summary of their work, and the catalog topics
+    suggested, best first."""
     per_source = max(2_000, PROMPT_CHARS // len(shared))
     blocks = [
         f'<{source["kind"]} title="{source["title"]}">\n{source["text"][:per_source]}\n'
@@ -261,6 +296,7 @@ def ask_gemini(shared: list[dict]) -> tuple[str, list[str]]:
         system=SYSTEM,
         schema=SCHEMA_OUT,
         max_output_tokens=4_096,  # thinking counts toward it; the answer itself is ~150 tokens
+        user_id=user_id,
     )
     parsed = json.loads(answer)
     ids = {t["id"] for t in topics.CATALOG}

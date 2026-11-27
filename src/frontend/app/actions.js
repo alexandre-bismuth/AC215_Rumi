@@ -20,9 +20,16 @@ async function setSession(token) {
   (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: MONTH });
 }
 
-// "next" comes from the URL, so only a path on this site: "//other.example" would leave it.
+// "next" comes from the URL, so only a path on this site. Resolved as the browser would, since it
+// ignores tabs and newlines: "/\t/other.example" means "//other.example", which would leave the site.
 function sitePath(next) {
-  return typeof next === "string" && /^\/(?![/\\])/.test(next) ? next : null;
+  if (typeof next !== "string" || !next.startsWith("/")) return null;
+  try {
+    const url = new URL(next, "https://rumi.invalid");
+    return url.origin === "https://rumi.invalid" ? url.pathname + url.search + url.hash : null;
+  } catch {
+    return null;
+  }
 }
 
 const SIGN_IN_ERRORS = {
@@ -75,5 +82,17 @@ export async function sendFeedback(itemId, vote) {
     return { ok: true };
   } catch (error) {
     return { ok: false, signIn: error.status === 401 };
+  }
+}
+
+// --- Gemini, invite-only (components/gemini/GeminiAccess.js) ---
+
+// Ask for the Gemini features. Returns the user's access as the API now has it ({ state, left,
+// ... }), { signIn: true } when the sign-in has expired, or null when the request failed.
+export async function requestGemini() {
+  try {
+    return await apiPost("/gemini/request");
+  } catch (error) {
+    return error.status === 401 ? { signIn: true } : null;
   }
 }

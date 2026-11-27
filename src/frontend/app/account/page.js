@@ -1,10 +1,12 @@
 // URL: /account — the signed-in user's account: who they are, links to what Rumi knows of their
-// research (/account/sources and /account/topics edit it), the weekly email and time zone, sign
-// out, and deleting their data.
+// research (/account/sources and /account/topics edit it), the Gemini features (invite-only; for
+// an admin, the requests waiting at /admin), the weekly email and time zone, sign out, and
+// deleting their data.
 import Link from "next/link";
 import DeleteData from "@/components/account/DeleteData";
 import PreferencesForm from "@/components/account/PreferencesForm";
 import SignOutButton from "@/components/account/SignOutButton";
+import GeminiAccess from "@/components/gemini/GeminiAccess";
 import { Notice, Page, PageTitle } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
 
@@ -27,7 +29,7 @@ function Section({ id, title, children }) {
 }
 
 export default async function AccountPage() {
-  const [me, preferences] = await Promise.all([apiGet("/me"), apiGet("/me/preferences")]);
+  const [me, preferences, gemini] = await Promise.all([apiGet("/me"), apiGet("/me/preferences"), apiGet("/gemini")]);
   if ([me.status, preferences.status].includes(401)) {
     signInFirst("/account");
   }
@@ -53,12 +55,22 @@ export default async function AccountPage() {
 
       <div className="mt-8">
         <Section id="research" title="Your research">
-          <p className="text-body text-grey">What Rumi ranks each day’s papers against.</p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-body">
             <li><Link href="/account/sources" className="text-ink underline">Your description and sources</Link></li>
             <li><Link href="/account/topics" className="text-ink underline">Your topics</Link></li>
           </ul>
         </Section>
+
+        {gemini.data && (
+          <Section id="gemini" title="Gemini features">
+            <GeminiAccess initial={gemini.data} />
+            {gemini.data.admin && (
+              <Link href="/admin" className="self-start text-body text-ink underline">
+                Gemini requests: {gemini.data.pending} waiting
+              </Link>
+            )}
+          </Section>
+        )}
 
         <Section id="email" title="Weekly email">
           <PreferencesForm saved={preferences.data} zones={ZONES} />

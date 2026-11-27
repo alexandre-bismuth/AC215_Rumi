@@ -1,10 +1,13 @@
 // The frame every page shares: top bar, footer, keyboard access, phone width, the 404 page.
 import { expect, test } from "@playwright/test";
 
+// The footer says nothing of the API while it answers. page.goto waits for the whole page,
+// the footer's status included (it streams in last).
 test("the top bar and footer frame the page, and the API answers", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Rumi", exact: true })).toBeVisible();
-  await expect(page.getByRole("contentinfo").getByText("All systems working")).toBeVisible();
+  await expect(page.getByRole("contentinfo").getByText("Today’s hottest signals, without the clutter, picked for you.")).toBeVisible();
+  await expect(page.getByRole("contentinfo").getByText("Rumi's server isn't answering")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Privacy" })).toBeVisible();
 });
 

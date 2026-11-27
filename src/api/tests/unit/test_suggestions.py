@@ -46,11 +46,12 @@ def test_gemini_answer_keeps_only_catalog_ids_and_one_line(monkeypatch):
             "retrieval-and-embeddings", "made-up-topic", "anthropic", "retrieval-and-embeddings"]})  # fmt: skip
 
     monkeypatch.setattr(llm, "generate", generate)
-    summary, suggested = sources.ask_gemini(SHARED)
+    summary, suggested = sources.ask_gemini(SHARED, "ada")
     assert summary == "I work on retrieval."
     assert suggested == ["retrieval-and-embeddings", "anthropic"]
     use, prompt, kwargs = calls[0]
     assert use == "suggest" and kwargs["schema"] == sources.SCHEMA_OUT
+    assert kwargs["user_id"] == "ada"  # charged to the user whose sources they are
     assert '<pdf title="cv.pdf">\nDense retrieval at Anthropic.\n</pdf>' in prompt
     assert "cs.CL: Computation and language" in prompt  # the catalog it picks from
 
@@ -90,7 +91,7 @@ def shared(monkeypatch):
 
 
 def test_without_gemini_the_keywords_suggest_and_there_is_no_summary(monkeypatch, shared):
-    monkeypatch.setattr(llm, "available", lambda use: False)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: False)
     conn = FakeConn()
     row = refresh(monkeypatch, conn)
     assert row["summary"] == "" and row["model"] is None
@@ -100,7 +101,7 @@ def test_without_gemini_the_keywords_suggest_and_there_is_no_summary(monkeypatch
 
 
 def test_when_gemini_fails_the_keywords_suggest(monkeypatch, shared, caplog):
-    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
 
     def broken(*args, **kwargs):
         raise TimeoutError("Gemini took too long")
@@ -113,9 +114,11 @@ def test_when_gemini_fails_the_keywords_suggest(monkeypatch, shared, caplog):
 
 
 def test_gemini_is_asked_again_only_when_something_changed(monkeypatch, shared):
-    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     asked = []
-    monkeypatch.setattr(sources, "ask_gemini", lambda s: asked.append(1) or ("I study RAG.", []))
+    monkeypatch.setattr(
+        sources, "ask_gemini", lambda s, user_id: asked.append(1) or ("I study RAG.", [])
+    )
     made_from = sources.fingerprint(SHARED)
     current = {"made_from": made_from, "summary": "x", "suggested": [], "model": "gemini-test"}
     assert refresh(monkeypatch, FakeConn(current)) == current
@@ -132,7 +135,7 @@ def test_the_fingerprint_changes_with_any_text():
 
 
 def test_no_connection_is_held_while_gemini_answers(monkeypatch, shared):
-    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     held = []
 
     @contextlib.contextmanager
@@ -141,7 +144,7 @@ def test_no_connection_is_held_while_gemini_answers(monkeypatch, shared):
         yield FakeConn()
         held.pop()
 
-    def ask_gemini(shared):
+    def ask_gemini(shared, user_id):
         assert not held, "a database connection is held while Gemini answers"
         return "I study RAG.", []
 

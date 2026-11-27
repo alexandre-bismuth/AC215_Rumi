@@ -11,8 +11,9 @@ GET /profile answers 404, and the app keeps sending the user to /welcome, until 
 Later changes update it; removing everything removes it, and the app sends them back.
 """
 
+import asyncio
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import unquote
 
 import accounts
@@ -217,7 +218,19 @@ class Description(BaseModel):
 
 
 class Account(BaseModel):
-    value: str = Field(min_length=1, max_length=500)  # a username or a link
+    value: str = Field(min_length=1, max_length=500)  # a link
+
+
+class Author(BaseModel):
+    id: str = Field(min_length=1, max_length=20)  # a Semantic Scholar author id, from the search
+
+
+class AuthorMatch(BaseModel):
+    id: str
+    name: str
+    affiliations: list[str]
+    papers: int
+    h_index: int
 
 
 class Notes(BaseModel):
@@ -243,27 +256,38 @@ def set_description(body: Description, user: CurrentUser) -> Sources:
     return list_sources(user)
 
 
-def check_room(user: User) -> None:
-    """Refuse a new source past the limit, before fetching anything."""
+FULL = f"You have {sources.MAX_SOURCES} sources, the most Rumi keeps: remove one first."
+
+
+def check_room(user: User, replacing: str | None = None) -> None:
+    """Refuse a new source past the limit, before fetching anything. An account connected again
+    (`replacing` its kind) may replace what was read from it, so it isn't refused here: save()
+    counts again once it knows."""
     with search.connect() as conn:
+        same_kind = "SELECT 1 AS found FROM sources WHERE user_id = %s AND kind = %s"
+        if replacing and conn.execute(same_kind, (user.id, replacing)).fetchone():
+            return
         if sources.count(conn, user.id) >= sources.MAX_SOURCES:
-            limit = sources.MAX_SOURCES
-            raise HTTPException(
-                409, f"You have {limit} sources, the most Rumi keeps: remove one first."
-            )
+            raise HTTPException(409, FULL)
 
 
-def save(user: User, kind: str, read: connectors.Read) -> Source:
-    row = change(
-        user,
-        lambda conn: sources.add(conn, user.id, kind, read.title, read.detail, read.text, read.url),
-        refresh=True,
-    )
+def save(user: User, kind: str, read: connectors.Read, replace: bool = False) -> Source:
+    """Save what was read. `replace`: an account, whose earlier read of the same name goes. Past
+    the limit (another author, another workspace), nothing is saved."""
+    store = sources.replace if replace else sources.add
+
+    def write(conn):
+        row = store(conn, user.id, kind, read.title, read.detail, read.text, read.url)
+        if sources.count(conn, user.id) > sources.MAX_SOURCES:
+            raise HTTPException(409, FULL)  # rolls the transaction back
+        return row
+
+    row = change(user, write, refresh=True)
     log.info("source added: %s, %d characters", kind, len(read.text))  # never the text or link
     return Source(**row)
 
 
-def connect(user: User, kind: str, reader, value: str) -> Source:
+def read_and_save(user: User, kind: str, reader, value: str) -> Source:
     """Read a source with one of the connectors, then save it; its error message is a 422."""
     check_room(user)
     try:
@@ -273,22 +297,36 @@ def connect(user: User, kind: str, reader, value: str) -> Source:
     return save(user, kind, read)
 
 
-@router.post("/sources/github")
-def add_github(body: Account, user: CurrentUser) -> Source:
-    """A GitHub username or profile link: the user's public repositories."""
-    return connect(user, "github", connectors.github, body.value)
+class AuthorSearch(BaseModel):
+    q: str = Field(min_length=1, max_length=200)  # a name, or an author page's link
+
+
+@router.post("/sources/scholar/search")
+def search_scholar(body: AuthorSearch, user: CurrentUser) -> list[AuthorMatch]:
+    """Semantic Scholar's authors matching a name, or the one a pasted author link names. A POST:
+    the name stays out of the URL, which access logs keep."""
+    try:
+        return connectors.scholar_search(body.q)
+    except connectors.SourceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
 
 
 @router.post("/sources/scholar")
-def add_scholar(body: Account, user: CurrentUser) -> Source:
-    """A Semantic Scholar author page."""
-    return connect(user, "scholar", connectors.scholar, body.value)
+def add_scholar(body: Author, user: CurrentUser) -> Source:
+    """The author the user picked as themselves: their papers' titles and abstracts. Picking
+    the same author again reads them again."""
+    check_room(user, replacing="scholar")
+    try:
+        read = connectors.scholar(body.id)
+    except connectors.SourceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return save(user, "scholar", read, replace=True)
 
 
 @router.post("/sources/link")
 def add_link(body: Account, user: CurrentUser) -> Source:
     """Any public page or PDF: a website, a lab page, a blog."""
-    return connect(user, "link", connectors.link, body.value)
+    return read_and_save(user, "link", connectors.link, body.value)
 
 
 @router.post("/sources/notes")
@@ -299,30 +337,42 @@ def add_notes(body: Notes, user: CurrentUser) -> Source:
     return save(user, "obsidian", connectors.Read(body.title, detail, connectors.clean(body.text)))
 
 
+# Uploads read at once: each holds up to 20 MB, and more while it is parsed, on one instance.
+UPLOADS_AT_ONCE = asyncio.Semaphore(2)
+
+
 @router.post("/sources/file")
 async def add_file(
     request: Request,
     user: CurrentUser,
-    kind: Literal["pdf", "linkedin"] = "pdf",
     x_file_name: Annotated[str, Header()] = "document.pdf",
 ) -> Source:
-    """A PDF sent as the request body (a resume, a paper, LinkedIn's "Save to PDF"). Read in
-    memory, cut off past MAX_PDF_BYTES; only its text is kept. The name comes in a header, not
-    the URL, which access logs keep."""
-    if int(request.headers.get("content-length") or 0) > connectors.MAX_PDF_BYTES:
+    """A document sent as the request body: PDF, Word, PowerPoint, OpenDocument, text, Markdown,
+    LaTeX or HTML (connectors.read_file). Read in memory, cut off past MAX_FILE_BYTES; only its
+    text is kept. The name comes in a header, not the URL, which access logs keep."""
+    if int(request.headers.get("content-length") or 0) > connectors.MAX_FILE_BYTES:
         raise HTTPException(413, "This file is over 20 MB.")
     await run_in_threadpool(check_room, user)
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > connectors.MAX_PDF_BYTES:
-            raise HTTPException(413, "This file is over 20 MB.")
-    name = unquote(x_file_name).replace("\\", "/").rsplit("/", 1)[-1][:200] or "document.pdf"
     try:
-        read = await run_in_threadpool(connectors.read_pdf, bytes(body), name)
-    except connectors.SourceError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
-    return await run_in_threadpool(save, user, kind, read)
+        await asyncio.wait_for(UPLOADS_AT_ONCE.acquire(), timeout=30)
+    except TimeoutError:
+        raise HTTPException(
+            503, "Rumi is reading many files right now. Try again in a minute."
+        ) from None
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > connectors.MAX_FILE_BYTES:
+                raise HTTPException(413, "This file is over 20 MB.")
+        name = unquote(x_file_name).replace("\\", "/").rsplit("/", 1)[-1][:200] or "document.pdf"
+        try:
+            read = await run_in_threadpool(connectors.read_file, body, name)  # not copied
+        except connectors.SourceError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+    finally:
+        UPLOADS_AT_ONCE.release()
+    return await run_in_threadpool(save, user, "file", read)
 
 
 @router.delete("/sources/{source_id}")

@@ -12,9 +12,11 @@ import search
 def mock_mode(monkeypatch):
     """Mock mode by default, whatever the shell has (.env may set SEARCH_MODE=live);
     test_live_mode.py switches to live itself. Sign-in optional, as in make app, so requests
-    without a token act as the development user; the sign-in tests require it themselves."""
+    without a token act as the development user, who is the admin (invites.py); the sign-in tests
+    require it themselves."""
     monkeypatch.setenv("SEARCH_MODE", "mock")
     monkeypatch.setenv("SIGN_IN", "optional")
+    monkeypatch.setenv("ADMIN_UIDS", "dev-user")  # as docker-compose.yml: the admin locally
 
 
 @pytest.fixture

@@ -426,7 +426,9 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     counts = [TopicToday(**t.model_dump(), count=sum(t in c.topics for c in shown))
               for t in followed]  # fmt: skip
     # The picks still showing their title as headline, which Gemini can write.
-    pending = [c.id for c in shown if c.headline == c.title] if llm.available("suggest") else []
+    # Only for a user who may use Gemini (invites.py); the texts already written show to everyone.
+    gemini = llm.available("suggest", user.id)
+    pending = [c.id for c in shown if c.headline == c.title] if gemini else []
     if source:
         shown = [c for c in shown if c.source == source]
     if topic:
@@ -435,10 +437,10 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
                      topics=counts, texts_pending=pending)  # fmt: skip
 
 
-def write_texts(items: list[Item]) -> int:
-    """Have Gemini write the missing headlines and summaries of these papers, in one call, and
-    keep them. Returns how many were written; 0 without Gemini or when the call fails, so the
-    page keeps its fallbacks."""
+def write_texts(items: list[Item], user_id: str) -> int:
+    """Have Gemini write the missing headlines and summaries of these papers, in one call charged
+    to `user_id`, and keep them. Returns how many were written; 0 without Gemini, for a user who
+    may not use it, or when the call fails, so the page keeps its fallbacks."""
     written = texts([i.id for i in items])
     with _writing_lock:
         todo = [i for i in items if i.id not in _writing and i.id not in written]
@@ -447,15 +449,18 @@ def write_texts(items: list[Item]) -> int:
         return 0
     try:
         papers = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
+        # A cap, so the credit held before the call is its most: 13 headlines and summaries,
+        # thinking included, take far less.
         answer = llm.generate("suggest", json.dumps(papers, ensure_ascii=False),
-                              system=TEXTS_PROMPT, schema=TEXTS_SCHEMA)  # fmt: skip
+                              system=TEXTS_PROMPT, schema=TEXTS_SCHEMA,
+                              max_output_tokens=llm.RESERVE_OUTPUT, user_id=user_id)  # fmt: skip
         wanted = {i.id for i in todo}
         rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
                 for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
         rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
         store_texts(rows, os.environ.get("SUGGEST_MODEL", ""))
         return len(rows)
-    except llm.Unavailable:
+    except llm.Unavailable:  # no key, or a user who may not use Gemini (llm.NotAllowed)
         return 0
     # Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
     except (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
@@ -488,7 +493,7 @@ def digest(user: CurrentUser, source: str | None = None, topic: str | None = Non
 def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
     """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
     they are of the latest day."""
-    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)))}
+    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)), user.id)}
 
 
 @router.get("/saved")

@@ -16,10 +16,12 @@ from pathlib import Path
 import accounts
 import app_routes
 import chat
+import connect
 import context_search
 import google.auth.exceptions
 import home
 import httpx
+import invites
 import me
 import onboarding
 import paper
@@ -32,6 +34,9 @@ from google.genai import errors as genai_errors
 from users import sign_in_required
 
 log = logging.getLogger("api")
+# httpx logs every request's URL at INFO: links users add, their repositories' paths, their
+# Slack channels' names. Only its warnings.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TABLES_LOCK = 215_001  # the advisory lock held while tables are made: a number no other lock uses
 tables_ready = False  # whether create_tables() has worked since the API started
@@ -50,6 +55,7 @@ def create_tables() -> None:
             onboarding.create_tables()  # topics and sources (they reference users)
             home.create_tables()
             chat.create_tables()
+            invites.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
         log.warning("tables not created: %s", error)
         return
@@ -76,8 +82,10 @@ app.include_router(context_search.router)
 app.include_router(home.router)
 app.include_router(me.router)
 app.include_router(onboarding.router)
+app.include_router(connect.router)  # GitHub, Notion and Slack (OAuth)
 app.include_router(chat.router)
 app.include_router(paper.router)
+app.include_router(invites.router)
 
 
 def unavailable(request: Request, error: Exception) -> JSONResponse:

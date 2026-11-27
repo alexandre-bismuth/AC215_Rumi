@@ -1,5 +1,6 @@
 // The chat's question box. Enter sends, Shift+Enter starts a new line, Escape stops an answer.
-// While an answer is being written, Send becomes Stop.
+// While an answer is being written, Send becomes Stop. `blocked`: why no question can be asked
+// ("No questions left today"), or null.
 "use client";
 
 import { useId } from "react";
@@ -33,8 +34,8 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
           rows={2}
           maxLength={2000}
           value={value}
-          disabled={blocked}
-          placeholder={blocked ? "No questions left today" : "Ask a question"}
+          disabled={Boolean(blocked)}
+          placeholder={blocked ?? "Ask a question"}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
           className="field-sizing-content max-h-40 min-h-11 flex-1 resize-none rounded-md border border-edge bg-ground px-3 py-2.5 text-ink placeholder:text-grey disabled:opacity-60"
@@ -42,7 +43,7 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
         {busy ? (
           <Button onClick={onStop} className="shrink-0">Stop</Button>
         ) : (
-          <Button type="submit" variant="primary" disabled={blocked || !value.trim()} className="shrink-0">
+          <Button type="submit" variant="primary" disabled={Boolean(blocked) || !value.trim()} className="shrink-0">
             Send
           </Button>
         )}

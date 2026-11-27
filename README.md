@@ -8,19 +8,24 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
 **Live app:** https://frontend-924630456969.us-east4.run.app
 
+![Rumi's front page, served by the API from the example day](docs/wireframes/app/front-page-1280.png)
+
 | Deliverable | Where |
 |---|---|
-| The app on a laptop with one command and no setup | `make app` ([Setup](#setup), [Run](#run)) |
-| CI: lint, build and test on every pull request and push to `main` | [`ci.yml`](.github/workflows/ci.yml), [what each job runs](docs/testing.md#ci) |
-| Unit, integration and system tests, with at least 50% coverage for each service | [`docs/testing.md`](docs/testing.md) |
-| Profiles and 👍/👎 kept in Postgres | [`src/api/`](src/api/README.md#accounts-tables-accountspy) |
+| Application design: wireframes, user flows, architecture, data flow, sequences, API contract, code organization | [`docs/design/`](docs/design/README.md) |
+| Tests, how to run them, and coverage | [`docs/testing.md`](docs/testing.md) |
+| CI on every pull request and push to `main` | [`ci.yml`](.github/workflows/ci.yml) |
 
-**What changed since Milestone 3:**
-- **One command:** on a fresh clone, `make app` creates its settings and loads a real day of papers (the 112 of 2026-10-09). Without the key to our GPU, it embeds queries on the laptop's CPU and says so in a large banner.
-- **Accounts:** profiles and 👍/👎 are kept in Postgres (Cloud SQL once deployed), so a restart or a second copy of the API no longer loses them.
-- **Tests and CI:** each service's tests are split into unit and integration, and system tests call the running app. CI lints and builds the frontend, fails any service under 50% coverage, and runs the system tests against the app built with Docker Compose.
-- **Sign-in:** with Google or GitHub, through Firebase. Each person has their own profile and votes, and the API checks the sign-in on every request.
-- **App:** every page has a loading screen or indicator, says what to do when the API is down, and guides you when it has nothing to show. 👍/👎 stay pressed after a reload, and the weekly email writes math as plain text ("α-divergence").
+**What's new:**
+- **Onboarding with sources:** connect GitHub, Notion or Slack, find a Semantic Scholar profile, or add a PDF, links, notes or a few words. Then pick topics.
+- **Front page:** the day's papers that fit your work, each with a headline, a one-line summary and why it is there.
+- **Paper chat:** ask about any paper; the answer streams in, about the paper or about your own research.
+- **Account pages:** change sources, topics and email preferences, or delete everything.
+- **Gemini invites:** Gemini features are invite-only; an admin approves requests on `/admin`.
+
+**Run it locally:** `make app` ([Setup](#setup)), then open http://localhost:3000. The API runs on http://localhost:9000, with every route at http://localhost:9000/docs.
+
+**Testing:** pytest for unit, integration and system tests, Playwright for the browser, Ruff and ESLint for lint. CI runs them all; every service stays above 50% coverage (the API at 93%). How to run them by hand: [`docs/testing.md`](docs/testing.md).
 
 ## Milestone 3
 
@@ -75,7 +80,7 @@ curl -s -X POST $API/search -H "Authorization: Bearer $(gcloud auth print-identi
 
 | Deliverable | Where |
 |---|---|
-| App wireframes | [`docs/wireframes/`](docs/wireframes/) |
+| App wireframes | [`docs/wireframes/ms2/`](docs/wireframes/ms2/), in the [design document](docs/design/README.md#1-wireframes-and-user-flows) |
 | One container per step, each with a Dockerfile and a uv `pyproject.toml` | `src/<service>/` |
 | One-command pipeline | `make run` ([`docker-compose.yml`](docker-compose.yml)) |
 | Pipeline documentation and exact run instructions | [Pipeline](#pipeline), [Setup](#setup), [Run](#run) |
@@ -149,10 +154,11 @@ tests/
 templates/
   python-service/      starting point for a new Python service
 docs/
-  wireframes/          app screens
+  design/              the application design document
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
-  testing.md           the three kinds of tests, where each lives, how to run them, what CI runs
+  testing.md           the tests, how to run them, what CI runs, and coverage
+  wireframes/          the MS2 wireframes (ms2/) and screenshots of the app today (app/)
 data/                  pipeline data (created on the first run, never committed)
 ```
 

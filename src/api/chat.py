@@ -21,6 +21,7 @@ from typing import Annotated, Literal
 import accounts
 import google.auth.exceptions
 import httpx
+import invites
 import llm
 import psycopg
 import search
@@ -40,11 +41,14 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Mode = Literal["paper", "research"]
 Level = Literal["newcomer", "practitioner", "expert"]
 
-# Answers per user per day, from midnight in their time zone. Measured on 20 first questions (11/26)
+# Answers per user in any 24 hours. Not since midnight in their time zone: a user could change
+# their time zone to one that just passed midnight, again and again. Measured on 20 first questions (11/26)
 # about papers of ~11k tokens: $0.058 an answer with Neon, $0.026 with Hydrogen. The longest papers
 # (27k tokens) cost about 2.5 times more, so about $3 a day for a heavy user with Neon, more with
 # long sources or conversations.
 DAILY_LIMIT = 20
+# Three short questions, thinking included: a cap, so the credit held before the call is its most.
+SUGGEST_TOKENS = 2_048
 # What the model reads, at most. 120,000 characters (~27k tokens) is the whole text of 9 papers in
 # 10 on the example day; longer papers lose their end, where the appendices are.
 PAPER_CHARS = 120_000
@@ -151,10 +155,12 @@ QUESTIONS_SCHEMA = {
     "required": ["questions"],
 }
 
-# What a Gemini call can raise: its API's errors, the network's, the key's, no model set, and an
-# answer that isn't the JSON asked for (ValueError, KeyError, TypeError).
+# What a Gemini call can raise: its API's errors, the network's, the key's, no model set or no
+# access (llm.Unavailable), the database while the credit is checked or held, and an answer
+# that isn't the JSON asked for (ValueError, KeyError, TypeError).
 FAILURES = (errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
-            llm.Unavailable, ValueError, KeyError, TypeError)  # fmt: skip
+            llm.Unavailable, psycopg.Error, search.Unavailable, ValueError, KeyError,
+            TypeError)  # fmt: skip
 
 UNAVAILABLE = "The chat isn't available here: this copy of Rumi has no Gemini key."
 
@@ -182,6 +188,7 @@ class ChatState(BaseModel):
     """Everything the chat shows when the page opens."""
 
     available: bool  # False without a Gemini key: the chat says so
+    access: invites.Access  # whether this user may use Gemini (invite-only), and their credit
     level: Level
     used: int  # answers today
     limit: int
@@ -374,12 +381,12 @@ def get_level(conn: psycopg.Connection, user_id: str) -> Level:
     return row["level"] if row else "practitioner"
 
 
-def answers_today(conn: psycopg.Connection, user_id: str, timezone: str) -> int:
-    """The user's answers since midnight in their time zone."""
+def answers_today(conn: psycopg.Connection, user_id: str) -> int:
+    """The user's answers in the last 24 hours."""
     return conn.execute(
-        "SELECT count(*) AS n FROM chat_calls WHERE user_id = %(user)s AND kind = 'answer' "
-        "AND called_at >= date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s",
-        {"user": user_id, "tz": timezone},
+        "SELECT count(*) AS n FROM chat_calls WHERE user_id = %s AND kind = 'answer' "
+        "AND called_at >= now() - interval '24 hours'",
+        (user_id,),
     ).fetchone()["n"]
 
 
@@ -413,7 +420,7 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
     """The chat as the page opens: both conversations, what each uses, the limit."""
     item = find_paper(item_id, user)
     profile = accounts.get_profile(user.id)
-    interests, timezone = (profile.interests, profile.timezone) if profile else (None, "UTC")
+    interests = profile.interests if profile else None
     with search.connect() as conn:
         _, sections, full = paper_text(conn, item)
         paper_chip = "This paper, full text" if full else "This paper, abstract only"
@@ -426,8 +433,9 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
         }
         return ChatState(
             available=llm.available("chat"),
+            access=invites.access(user.id),
             level=get_level(conn, user.id),
-            used=answers_today(conn, user.id, timezone),
+            used=answers_today(conn, user.id),
             limit=DAILY_LIMIT,
             sections=sections,
             **modes,
@@ -461,9 +469,10 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
     )
     usage = {}
     try:
-        answer = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage)
+        answer = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage,
+                              max_output_tokens=SUGGEST_TOKENS, user_id=user.id)  # fmt: skip
         questions = [q.strip() for q in json.loads(answer)["questions"] if q.strip()][:3]
-    except FAILURES as error:  # no key, Gemini down, or a malformed answer
+    except FAILURES as error:  # no key, not invited, Gemini down, or a malformed answer
         log.warning("suggestions failed: %s", type(error).__name__)
         return FALLBACK[mode]
     finally:
@@ -483,17 +492,22 @@ def ask(item_id: str, question: Question, user: CurrentUser) -> StreamingRespons
     item = find_paper(item_id, user)
     if not llm.available("chat"):
         raise HTTPException(status_code=503, detail=UNAVAILABLE)
+    # Invite-only: refused before the question is saved or counted. "used_up" once the credit
+    # is spent; the page shows the request card for the other states.
+    state = invites.access(user.id).state
+    if state != "on":
+        raise HTTPException(status_code=403, detail={"state": state})
     text = question.text.strip()
     if not text and not question.retry:
         raise HTTPException(status_code=422, detail="Write a question first")
     profile = accounts.get_profile(user.id)
-    interests, timezone = (profile.interests, profile.timezone) if profile else (None, "UTC")
+    interests = profile.interests if profile else None
 
     with search.connect() as conn:
         with conn.transaction():
             # One request per user at a time past this point, so two can't both pass the limit.
             conn.execute("SELECT pg_advisory_xact_lock(hashtext('chat:' || %s))", (user.id,))
-            used = answers_today(conn, user.id, timezone)
+            used = answers_today(conn, user.id)
             if used >= DAILY_LIMIT:
                 raise HTTPException(status_code=429, detail="Daily limit reached")
             conversation = conversation_id(conn, user.id, item.id, question.mode)
@@ -538,10 +552,13 @@ def ask(item_id: str, question: Question, user: CurrentUser) -> StreamingRespons
 async def answer_events(user_id, item, conversation, call, system, turns, question, remaining):
     """The answer's events. Whatever happens (done, Stop, an error), what was written is saved."""
     started, first_word = time.monotonic(), None
-    answer, status, usage = "", "failed", {}
-    pieces = llm.stream("chat", turns, system=system, max_output_tokens=ANSWER_TOKENS, usage=usage)
+    answer, status, usage, pieces = "", "failed", {}, None
     yield line(type="start", remaining=remaining)
     try:
+        # In a worker thread: it reads the user's access from the database.
+        pieces = await run_in_threadpool(llm.stream, "chat", turns, system=system,
+                                         max_output_tokens=ANSWER_TOKENS, usage=usage,
+                                         user_id=user_id)  # fmt: skip
         # llm.stream blocks while it waits for Gemini: each piece is fetched in a worker thread.
         async for piece in iterate_in_threadpool(pieces):
             if first_word is None:
@@ -558,7 +575,8 @@ async def answer_events(user_id, item, conversation, call, system, turns, questi
         log.warning("answer failed after %d characters: %s", len(answer), type(error).__name__)
         yield line(type="error", detail="Rumi couldn't finish this answer.")
     finally:
-        pieces.close()  # llm.py then fills `usage`
+        if pieces is not None:
+            pieces.close()  # llm.py then fills `usage`
         message = save_answer(conversation, call, answer, status, usage, first_word)
         log.info("answer %s: %d characters, first word after %.1f s", status, len(answer),
                  first_word or 0)  # fmt: skip
@@ -600,7 +618,8 @@ def followups(user_id: str, item: Item, question: str, answer: str) -> list[str]
     )
     usage = {}
     try:
-        result = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage)
+        result = llm.generate("suggest", prompt, schema=QUESTIONS_SCHEMA, usage=usage,
+                              max_output_tokens=SUGGEST_TOKENS, user_id=user_id)  # fmt: skip
     finally:
         if usage:
             save_suggest_call(user_id, usage)

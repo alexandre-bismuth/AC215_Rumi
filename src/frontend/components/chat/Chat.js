@@ -1,10 +1,13 @@
 // "Ask Rumi", the paper's chat: beside the paper on wide screens, below it on phones. Two modes,
 // each with its own saved conversation. Chips say what Rumi reads to answer; answers stream in.
 // It loads in the browser (GET /items/<id>/chat), so the paper shows without waiting for it.
+// Gemini is invite-only: a user without it sees the request (components/gemini) in its place, or,
+// with saved conversations, those, read only, with the request below them.
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import GeminiAccess from "@/components/gemini/GeminiAccess";
 import { Button, Notice } from "@/components/ui";
 import Answer, { plainAnswer } from "./Answer";
 import { QuestionChip, TextButton } from "./Chip";
@@ -50,7 +53,9 @@ export default function ChatPanel({ itemId }) {
     };
   }, [itemId, attempt, router, pathname]);
 
-  if (state.status === "ready" && state.initial.available) {
+  const ready = state.status === "ready";
+  const saved = ready && state.initial.paper.messages.length + state.initial.research.messages.length > 0;
+  if (ready && state.initial.available && (state.initial.access.state === "on" || saved)) {
     return <Chat itemId={itemId} initial={state.initial} />;
   }
   return (
@@ -63,8 +68,11 @@ export default function ChatPanel({ itemId }) {
           <Placeholder className="h-24" />
         </>
       )}
-      {state.status === "ready" && (
+      {ready && !state.initial.available && (
         <p className="text-grey">The chat isn&apos;t available here: this copy of Rumi has no Gemini key.</p>
+      )}
+      {ready && state.initial.available && (
+        <GeminiAccess initial={state.initial.access} intro="The chat is one of Rumi’s Gemini features, invite only during the beta." />
       )}
       {state.status === "error" && (
         <Notice tone="error" title="The chat can't be loaded right now." action={
@@ -179,7 +187,7 @@ function Chat({ itemId, initial }) {
         }}
         className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5"
       >
-        {chat.thread.length === 0 && !chat.live && <Suggestions chat={chat} ask={ask} />}
+        {chat.thread.length === 0 && !chat.live && !chat.off && <Suggestions chat={chat} ask={ask} />}
 
         {chat.thread.length > 0 && (
           <ol aria-label="Conversation" className="flex flex-col gap-5">
@@ -192,7 +200,7 @@ function Chat({ itemId, initial }) {
                     message={message}
                     titles={titles}
                     arxivId={arxivId}
-                    retry={message === last && !chat.busy ? chat.retry : null}
+                    retry={message === last && !chat.busy && !chat.off ? chat.retry : null}
                   />
                 )}
               </li>
@@ -212,7 +220,7 @@ function Chat({ itemId, initial }) {
         {!chat.busy && chat.followups.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {chat.followups.map((q) => (
-              <QuestionChip key={q} onClick={() => ask(q)} disabled={left === 0}>{q}</QuestionChip>
+              <QuestionChip key={q} onClick={() => ask(q)} disabled={left === 0 || chat.off}>{q}</QuestionChip>
             ))}
           </div>
         )}
@@ -226,7 +234,7 @@ function Chat({ itemId, initial }) {
         onSend={ask}
         onStop={chat.stop}
         busy={chat.busy}
-        blocked={left === 0}
+        blocked={chat.off ? "Gemini features are off" : left === 0 ? "No questions left today" : null}
         left={left}
         inputRef={input}
       />
@@ -279,12 +287,21 @@ function ModelMessage({ message, titles, arxivId, retry }) {
   );
 }
 
-// What went wrong with the last question, in plain words, with Retry when it can help.
+// What went wrong with the last question, in plain words, with Retry when it can help. With
+// Gemini off for this user: why, and the request block (components/gemini).
 function Problem({ chat, last, limit }) {
+  if (chat.off) {
+    return (
+      <div className="rounded-md border border-line p-4">
+        <GeminiAccess key={chat.access.state} initial={chat.access} intro="Your conversations stay, but the chat can’t answer: it is one of Rumi’s Gemini features." />
+      </div>
+    );
+  }
   if (chat.notice === "limit") {
     return (
       <Notice title="That's today's questions.">
-        You&apos;ve asked {limit} questions today, Rumi&apos;s daily limit. You can ask more tomorrow.
+        You&apos;ve asked {limit} questions in the last 24 hours, Rumi&apos;s daily limit. You can ask
+        more once a day has passed since the first.
       </Notice>
     );
   }

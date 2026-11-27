@@ -2,11 +2,13 @@
 // docs). In Next.js, app/layout.js wraps all pages; each app/**/page.js is one URL.
 import { Source_Sans_3, Source_Serif_4 } from "next/font/google";
 import { cookies } from "next/headers";
+import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import AccountMenu from "@/components/AccountMenu";
 import NavLinks from "@/components/NavLinks";
 import SearchBox from "@/components/SearchBox";
+import logo from "@/components/logo.png";
 import { SESSION_COOKIE, isApiUp, tokenClaims } from "@/lib/api";
 import "katex/dist/katex.min.css"; // the look of the math MathText renders
 import "./globals.css";
@@ -41,15 +43,17 @@ export const viewport = { colorScheme: "dark", themeColor: "#0F1216" };
 // in the footer is always current.
 export const dynamic = "force-dynamic";
 
-// The footer's API status. It waits for GET /health (up to 10 s), so it sits in a <Suspense>:
-// the page is sent without waiting for it, and the status fills in when it is known. The class
-// names are what the system tests look for.
+// The footer's API status: nothing while the API answers, a red line when it doesn't. It waits
+// for GET /health (up to 10 s), so it sits in a <Suspense>: the page is sent without waiting for
+// it, and the line fills in if needed. The class name is what the tests look for.
 async function ApiStatus() {
-  const apiUp = await isApiUp();
+  if (await isApiUp()) {
+    return null;
+  }
   return (
-    <span className={`inline-flex items-center gap-2 ${apiUp ? "status-ok" : "status-down text-red"}`}>
-      <span aria-hidden="true" className={`size-2 rounded-full ${apiUp ? "bg-grey" : "bg-red"}`} />
-      {apiUp ? "All systems working" : "Rumi's server isn't answering"}
+    <span className="status-down inline-flex items-center gap-2 text-red">
+      <span aria-hidden="true" className="size-2 rounded-full bg-red" />
+      Rumi&apos;s server isn&apos;t answering
     </span>
   );
 }
@@ -68,7 +72,11 @@ export default async function RootLayout({ children }) {
         </a>
         <header className="border-b border-line">
           <div className="mx-auto flex h-16 w-full max-w-[1280px] items-center gap-4 px-4 sm:gap-8 sm:px-10">
-            <Link href="/" className="font-serif text-title font-semibold text-ink no-underline">Rumi</Link>
+            <Link href="/" className="flex shrink-0 items-center gap-2.5 font-serif text-title font-semibold text-ink no-underline">
+              <Image src={logo} alt="" width={32} height={32} priority unoptimized />
+              {/* Raised 1.5 px: on the same baseline as the page links, the search box and Account. */}
+              <span className="relative -top-[1.5px]">Rumi</span>
+            </Link>
             <NavLinks className="hidden sm:flex" />
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
               <SearchBox />
@@ -85,13 +93,13 @@ export default async function RootLayout({ children }) {
         <footer className="border-t border-line">
           <div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-6 text-meta text-grey sm:px-10">
             <span className="font-serif text-body font-semibold text-ink">Rumi</span>
-            <span>Today’s arXiv papers, picked for your research.</span>
+            <span>Today’s hottest signals, without the clutter, picked for you.</span>
             <nav aria-label="Footer" className="flex gap-5 sm:ml-auto">
               <Link href="/about" className="text-grey hover:text-ink">About</Link>
               <Link href="/privacy" className="text-grey hover:text-ink">Privacy</Link>
               <Link href="/terms" className="text-grey hover:text-ink">Terms</Link>
             </nav>
-            <Suspense fallback={<span>Checking the server…</span>}>
+            <Suspense fallback={null}>
               <ApiStatus />
             </Suspense>
           </div>
