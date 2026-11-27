@@ -41,7 +41,9 @@ class Provider:
             # GitHub
             "POST github.com/login/oauth/access_token": {"access_token": TOKENS["github"]},
             "GET api.github.com/user": {"login": "ada"},
-            "GET api.github.com/user/installations": {"installations": [{"id": 7}]},
+            "GET api.github.com/user/installations": {"installations": [
+                {"id": 7, "account": {"login": "ada"}},
+            ]},
             "GET api.github.com/user/installations/7/repositories": {"repositories": [
                 {"full_name": "ada/old", "pushed_at": "2025-01-01", "default_branch": "main"},
                 {"full_name": "ada/rumi", "pushed_at": "2026-11-01", "default_branch": "main",
@@ -222,6 +224,20 @@ def test_github_reads_the_picked_repositories_then_revokes_the_token(client, pro
     no_token_kept(db, caplog)
 
 
+def test_github_skips_an_organizations_installation(client, provider, db):
+    # The organization's admin installed the app on all its repositories: a member's token lists
+    # them too, but the member didn't pick them for Rumi.
+    provider.answers["GET api.github.com/user/installations"]["installations"].append(
+        {"id": 8, "account": {"login": "big-lab"}}
+    )
+    provider.answers["GET api.github.com/user/installations/8/repositories"] = {
+        "repositories": [{"full_name": "big-lab/secret", "pushed_at": "2026-11-20"}]
+    }
+    finish(client, "github")
+    assert "big-lab" not in stored(db)[0]["text"]
+    assert not [r for r in provider.sent if "/installations/8/" in r.url.path]
+
+
 def test_github_without_picked_repositories_sends_the_user_to_install_the_app(client, provider, db):
     provider.answers["GET api.github.com/user/installations"] = {"installations": []}
     answer = finish(client, "github").json()
@@ -364,3 +380,14 @@ def test_closing_slacks_picker_revokes_the_token(client, provider):
     pending = finish(client, "slack").json()["pending"]
     assert client.post("/connect/slack/cancel", json={"pending": pending}).status_code == 204
     assert provider.revoked == [f"Bearer {TOKENS['slack']}"]
+
+
+def test_a_sign_in_state_isnt_taken_for_slacks_token(client, provider):
+    # Both are sealed with Slack's key, but a state holds no token.
+    state = start(client, "slack")["state"]
+    for route in ("channels", "import"):
+        body = {"pending": state} | ({"channels": ["C1"]} if route == "import" else {})
+        response = client.post(f"/connect/slack/{route}", json=body)
+        assert response.status_code == 422, (route, response.text)
+    assert client.post("/connect/slack/cancel", json={"pending": state}).status_code == 204
+    assert provider.revoked == []  # nothing to revoke, and no error

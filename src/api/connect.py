@@ -219,9 +219,12 @@ def slack_token(body: Pending, user: User) -> tuple[dict, dict]:
     """Slack's settings, and the token the user's cookie holds, if still theirs and recent."""
     _, settings = provider_or_404("slack")
     try:
-        return settings, unseal(settings, body.pending, PENDING_TTL, user, "slack")
+        token = unseal(settings, body.pending, PENDING_TTL, user, "slack")
     except HTTPException:
-        raise HTTPException(422, "That took too long. Connect Slack again.") from None
+        token = {}
+    if "token" not in token:  # also a sign-in's state, sealed with the same key but no token
+        raise HTTPException(422, "That took too long. Connect Slack again.")
+    return settings, token
 
 
 @router.post("/connect/slack/channels")

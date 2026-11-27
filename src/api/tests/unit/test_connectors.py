@@ -16,19 +16,22 @@ import httpx
 import pytest
 
 
-def make_pdf(text: str) -> bytes:
-    """A one-page PDF showing `text`, written by hand (pypdf reads PDFs, it doesn't lay out text)."""
+def make_pdf(text: str, pages: int = 1) -> bytes:
+    """A PDF whose pages all show `text`, drawn by one shared content stream, written by hand
+    (pypdf reads PDFs, it doesn't lay out text)."""
     stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    kids = b" ".join(b"%d 0 R" % (5 + n) for n in range(pages))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-            b"/Resources << /Font << /F1 5 0 R >> >> >>"
-        ),
+        b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, pages),
         b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ]
+    ] + [
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R "
+            b"/Resources << /Font << /F1 4 0 R >> >> >>"
+        )
+    ] * pages
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for number, body in enumerate(objects, start=1):
@@ -77,7 +80,8 @@ def web(monkeypatch):
     [
         "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
         "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fc00::1", "::ffff:169.254.169.254",
-        "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::ffff:127.0.0.1",
+        "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::ffff:127.0.0.1", "::7f00:1",
+        "::a9fe:a9fe",
     ],
 )  # fmt: skip
 def test_private_link_local_and_disguised_addresses_are_refused(address):
@@ -199,6 +203,18 @@ def test_a_pdf_is_read_to_text():
     read = connectors.read_pdf(make_pdf("Contrastive learning for retrieval"), "cv.pdf")
     assert (read.title, read.detail) == ("cv.pdf", "1 page")
     assert read.text == "Contrastive learning for retrieval"
+
+
+def test_pages_drawn_by_the_same_content_are_read_once():
+    # A crafted PDF can point every page at one huge stream, which pypdf would read again for
+    # each page.
+    read = connectors.read_pdf(make_pdf("Shared", pages=300), "many.pdf")
+    assert read.detail == "300 pages" and read.text == "Shared"
+
+
+def test_reading_a_pdf_stops_at_its_deadline(monkeypatch):
+    monkeypatch.setattr(connectors, "PDF_SECONDS", -1)  # already past: only the first page
+    assert connectors.read_pdf(make_pdf("Once"), "x.pdf").text == "Once"
 
 
 @pytest.mark.parametrize(

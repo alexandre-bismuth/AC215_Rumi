@@ -11,6 +11,7 @@ GET /profile answers 404, and the app keeps sending the user to /welcome, until 
 Later changes update it; removing everything removes it, and the app sends them back.
 """
 
+import asyncio
 import logging
 from typing import Annotated
 from urllib.parse import unquote
@@ -336,6 +337,10 @@ def add_notes(body: Notes, user: CurrentUser) -> Source:
     return save(user, "obsidian", connectors.Read(body.title, detail, connectors.clean(body.text)))
 
 
+# Uploads read at once: each holds up to 20 MB, and more while it is parsed, on one instance.
+UPLOADS_AT_ONCE = asyncio.Semaphore(2)
+
+
 @router.post("/sources/file")
 async def add_file(
     request: Request,
@@ -348,16 +353,25 @@ async def add_file(
     if int(request.headers.get("content-length") or 0) > connectors.MAX_FILE_BYTES:
         raise HTTPException(413, "This file is over 20 MB.")
     await run_in_threadpool(check_room, user)
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > connectors.MAX_FILE_BYTES:
-            raise HTTPException(413, "This file is over 20 MB.")
-    name = unquote(x_file_name).replace("\\", "/").rsplit("/", 1)[-1][:200] or "document.pdf"
     try:
-        read = await run_in_threadpool(connectors.read_file, bytes(body), name)
-    except connectors.SourceError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        await asyncio.wait_for(UPLOADS_AT_ONCE.acquire(), timeout=30)
+    except TimeoutError:
+        raise HTTPException(
+            503, "Rumi is reading many files right now. Try again in a minute."
+        ) from None
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > connectors.MAX_FILE_BYTES:
+                raise HTTPException(413, "This file is over 20 MB.")
+        name = unquote(x_file_name).replace("\\", "/").rsplit("/", 1)[-1][:200] or "document.pdf"
+        try:
+            read = await run_in_threadpool(connectors.read_file, body, name)  # not copied
+        except connectors.SourceError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+    finally:
+        UPLOADS_AT_ONCE.release()
     return await run_in_threadpool(save, user, "file", read)
 
 

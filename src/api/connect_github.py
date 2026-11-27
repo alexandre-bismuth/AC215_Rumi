@@ -82,7 +82,10 @@ def read(http: httpx.Client, settings: dict, token: dict) -> Read | None:
     login = get(http, token, "/user").raise_for_status().json()["login"]
     installations = get(http, token, "/user/installations", per_page=100).raise_for_status()
     repos = {}
-    for installation in installations.json()["installations"]:
+    # Only the app installed on the user's own account: an organization's installation would
+    # also list its private repositories, which the user didn't pick for Rumi.
+    own = [i for i in installations.json()["installations"] if i["account"]["login"] == login]
+    for installation in own:
         listed = get(
             http, token, f"/user/installations/{installation['id']}/repositories", per_page=100
         ).raise_for_status()

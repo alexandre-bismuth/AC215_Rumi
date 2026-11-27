@@ -17,6 +17,7 @@ import io
 import ipaddress
 import re
 import socket
+import threading
 import time
 import zipfile
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from xml.parsers import expat
 
 import httpx
 import pypdf
+import pypdf.generic
 
 MAX_TEXT = 100_000  # characters kept per source (~25k tokens)
 MAX_FILE_BYTES = 20 * 1024 * 1024  # 20 MB: Cloud Run accepts requests up to 32 MiB
@@ -31,6 +33,9 @@ MAX_XML_BYTES = 10 * 1024 * 1024  # unzipped, of the parts read from a Word or P
 MAX_PARAGRAPHS = 100_000  # read from one; empty ones count too, so a flood of them stops early
 MAX_PAGE_BYTES = 5 * 1024 * 1024  # of a web page; the rest isn't read
 MAX_PDF_PAGES = 300
+PDF_SECONDS = 10  # of reading one PDF: a crafted one can make every page slow to read
+# pypdf unpacks a compressed stream up to 75 MB; a page's text never needs that much.
+PDF_STREAM_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 5
 DEADLINE = 20  # seconds for one link, redirects included
 HEADERS = {"User-Agent": "Rumi/1.0 (research paper recommender; reads pages its users add)"}
@@ -38,6 +43,11 @@ SCHOLAR_PAPERS = 40  # most recent papers read from an author page
 SCHOLAR_MATCHES = 8  # authors shown for a name
 # NAT64 addresses embed an IPv4 address in their last 32 bits (RFC 6052).
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# So do the old IPv4-compatible addresses ("::7f00:1" is 127.0.0.1).
+IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+# Links read at once, across all users: a slow site holds a worker thread for its whole read,
+# and the API has one instance, so links mustn't take every thread.
+LINKS_AT_ONCE = threading.BoundedSemaphore(4)
 
 
 class SourceError(Exception):
@@ -107,18 +117,29 @@ def read_file(data: bytes, name: str) -> Read:
 
 
 def read_pdf(data: bytes, name: str) -> Read:
-    """The text of a PDF's pages (up to MAX_PDF_PAGES or MAX_TEXT characters)."""
+    """The text of a PDF's pages (up to MAX_PDF_PAGES, MAX_TEXT characters or PDF_SECONDS). A page
+    drawn by the same content as one already read is skipped: a crafted PDF could point every page
+    at one huge stream, read again for each."""
     if not data.startswith(b"%PDF-"):
         raise SourceError("This file isn't a PDF.")
+    with pypdf.apply_configuration(zlib_maximum_output_length=PDF_STREAM_BYTES):
+        return read_pdf_pages(data, name, time.monotonic() + PDF_SECONDS)
+
+
+def read_pdf_pages(data: bytes, name: str, deadline: float) -> Read:
     try:
         reader = pypdf.PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise SourceError("This PDF is protected by a password.")
-        pages, length = [], 0
+        pages, length, seen = [], 0, set()
         for page in reader.pages[:MAX_PDF_PAGES]:
+            contents = content_ids(page)
+            if contents and contents in seen:
+                continue
+            seen.add(contents)
             pages.append(page.extract_text() or "")
             length += len(pages[-1])
-            if length > MAX_TEXT:
+            if length > MAX_TEXT or time.monotonic() > deadline:
                 break
         count = len(reader.pages)
     except SourceError:
@@ -129,6 +150,17 @@ def read_pdf(data: bytes, name: str) -> Read:
     if not text:
         raise SourceError("This PDF has no text Rumi can read. Is it a scan?")
     return Read(title=name, detail=plural(count, "page"), text=text)
+
+
+def content_ids(page) -> tuple:
+    """Which objects draw a page (its /Contents), or () if they have no ids."""
+    contents = page.raw_get("/Contents") if "/Contents" in page else None
+    parts = contents if isinstance(contents, list) else [contents]
+    return tuple(
+        (part.idnum, part.generation)
+        for part in parts
+        if isinstance(part, pypdf.generic.IndirectObject)
+    )
 
 
 # Word, PowerPoint and OpenDocument files are zips of XML. Only the parts with the text are read:
@@ -315,7 +347,7 @@ def is_public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     metadata server), shared, reserved or multicast, nor an IPv6 form of such an address."""
     if address.version == 6:
         embedded = [address.ipv4_mapped, address.sixtofour, address.teredo and address.teredo[1]]
-        if address in NAT64:
+        if address in NAT64 or address in IPV4_COMPATIBLE:
             embedded.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
         if any(ip is not None and not is_public(ip) for ip in embedded):
             return False
@@ -336,10 +368,22 @@ def public_address(host: str, port: int) -> str:
 
 def fetch(url: str, limit: int) -> tuple[httpx.URL, str, bytes, str]:
     """GET a public URL: the final URL, its content type, up to `limit` bytes of it, and their
-    encoding. Redirects are followed by hand, each checked like the first link."""
+    encoding. Redirects are followed by hand, each checked like the first link. At most
+    LINKS_AT_ONCE links are read at a time."""
+    if not LINKS_AT_ONCE.acquire(timeout=5):
+        raise SourceError("Rumi is reading many links right now. Try again in a minute.")
+    try:
+        return fetch_now(url, limit)
+    finally:
+        LINKS_AT_ONCE.release()
+
+
+def fetch_now(url: str, limit: int) -> tuple[httpx.URL, str, bytes, str]:
     deadline = time.monotonic() + DEADLINE
     with httpx.Client(headers=HEADERS, timeout=10, trust_env=False) as http:
         for _ in range(MAX_REDIRECTS + 1):
+            if time.monotonic() > deadline:
+                raise SourceError("This site is too slow to answer. Try again later.")
             try:
                 target = httpx.URL(url)
             except httpx.InvalidURL:
