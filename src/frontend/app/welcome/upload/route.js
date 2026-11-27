@@ -1,6 +1,6 @@
-// POST /welcome/upload?kind=pdf|linkedin — one PDF, passed on to the API as it arrives.
-// A route handler rather than a server action: server actions take 1 MB at most, and PDFs are up
-// to 20 MB (Cloud Run takes 32 MiB per request). The file is never written here; the API keeps
+// POST /welcome/upload — one document (PDF, Word, text…), passed on to the API as it arrives.
+// A route handler rather than a server action: server actions take 1 MB at most, and documents
+// are up to 20 MB (Cloud Run takes 32 MiB per request). The file is never written here; the API keeps
 // only its text. The file's name comes in the X-File-Name header (URL-encoded), not the URL,
 // which access logs keep.
 import { apiFetch } from "@/lib/api";
@@ -15,17 +15,16 @@ export async function POST(request) {
   if (origin && new URL(origin).host !== host) {
     return Response.json({ detail: "Uploads only come from Rumi's own pages." }, { status: 403 });
   }
-  const kind = new URL(request.url).searchParams.get("kind") === "linkedin" ? "linkedin" : "pdf";
   let res;
   try {
-    res = await apiFetch(`/sources/file?kind=${kind}`, {
+    res = await apiFetch("/sources/file", {
       method: "POST",
       body: request.body,
       duplex: "half", // a streamed body: Node's fetch needs this
       signal: request.signal, // stops if the browser leaves; no time limit for a slow connection
       headers: {
-        "Content-Type": "application/pdf",
-        "X-File-Name": request.headers.get("x-file-name") ?? "document.pdf",
+        "Content-Type": "application/octet-stream", // the API tells the type from the bytes and the name
+        "X-File-Name": request.headers.get("x-file-name") ?? "document",
       },
     });
   } catch {

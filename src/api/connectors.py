@@ -1,4 +1,5 @@
-"""Reading what a user shares in onboarding: a PDF, GitHub, Semantic Scholar or any link.
+"""Reading what a user shares in onboarding: a file, Semantic Scholar or any link. The accounts
+read through OAuth (GitHub, Notion, Slack) are in connect.py and its connect_*.py modules.
 
 Each reader returns a Read: what the sources list shows, where it came from, and the text. Only
 the text is kept (sources.py); an uploaded file is read in memory and never stored.
@@ -7,7 +8,7 @@ A link the user types makes our server open it, which could reach inside our net
 Cloud Run, the metadata server at 169.254.169.254 hands out the service's credentials. So fetch()
 looks up the name itself, refuses any address that isn't public, connects to the address it
 checked (looking it up again could give another), and checks every redirect the same way.
-GitHub and Semantic Scholar are only ever called on their own API hosts, with an id we parsed.
+Semantic Scholar is only ever called on its own API host, with an id we parsed.
 """
 
 import codecs
@@ -17,27 +18,34 @@ import ipaddress
 import re
 import socket
 import time
+import zipfile
 from dataclasses import dataclass
+from xml.parsers import expat
 
 import httpx
 import pypdf
 
 MAX_TEXT = 100_000  # characters kept per source (~25k tokens)
-MAX_PDF_BYTES = 20 * 1024 * 1024  # 20 MB: Cloud Run accepts requests up to 32 MiB
+MAX_FILE_BYTES = 20 * 1024 * 1024  # 20 MB: Cloud Run accepts requests up to 32 MiB
+MAX_XML_BYTES = 10 * 1024 * 1024  # unzipped, of the parts read from a Word or PowerPoint file
+MAX_PARAGRAPHS = 100_000  # read from one; empty ones count too, so a flood of them stops early
 MAX_PAGE_BYTES = 5 * 1024 * 1024  # of a web page; the rest isn't read
 MAX_PDF_PAGES = 300
 MAX_REDIRECTS = 5
 DEADLINE = 20  # seconds for one link, redirects included
 HEADERS = {"User-Agent": "Rumi/1.0 (research paper recommender; reads pages its users add)"}
-README_REPOS = 10  # repositories whose README is read (the most recently pushed)
-README_CHARS = 6_000
 SCHOLAR_PAPERS = 40  # most recent papers read from an author page
+SCHOLAR_MATCHES = 8  # authors shown for a name
 # NAT64 addresses embed an IPv4 address in their last 32 bits (RFC 6052).
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 class SourceError(Exception):
     """What went wrong, in words for the user: the API answers 422 with it."""
+
+
+class NothingPicked(SourceError):
+    """A connected account shared nothing Rumi can read (no page, no message)."""
 
 
 @dataclass
@@ -49,14 +57,50 @@ class Read:
 
 
 def clean(text: str) -> str:
-    """One line per paragraph, without repeated spaces or empty lines, cut at MAX_TEXT."""
-    lines = (" ".join(line.split()) for line in text.splitlines())
+    """One line per paragraph, without repeated spaces or empty lines, cut at MAX_TEXT. Only the
+    start is split into lines: four times MAX_TEXT leaves room for the spaces taken out."""
+    lines = (" ".join(line.split()) for line in text[: 4 * MAX_TEXT].splitlines())
     return "\n".join(line for line in lines if line)[:MAX_TEXT]
 
 
 def plural(n: int, word: str, words: str = "") -> str:
-    """ "1 page", "2 pages"; `words` for an irregular plural."""
-    return f"{n} {word if n == 1 else words or word + 's'}"
+    """ "1 page", "2,000 pages"; `words` for an irregular plural."""
+    return f"{n:,} {word if n == 1 else words or word + 's'}"
+
+
+# --- Files ---
+
+# What a file can be, by its name's extension. Its bytes say what it really is (read_file).
+TEXT_TYPES = (".txt", ".md", ".markdown", ".tex", ".rst", ".html", ".htm")
+OFFICE_TYPES = (".docx", ".pptx", ".odt", ".odp")
+FILE_TYPES = (".pdf", *OFFICE_TYPES, *TEXT_TYPES)
+UNREADABLE = ("Rumi reads PDF, Word (.docx), PowerPoint (.pptx), OpenDocument, text, Markdown, "
+              "LaTeX and HTML files.")  # fmt: skip
+
+
+def read_file(data: bytes, name: str) -> Read:
+    """The text of an uploaded file. A PDF or a zipped Office file is known by its bytes, whatever
+    its name; anything else must be named as text and look like it."""
+    extension = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if data.startswith(b"%PDF-"):
+        return read_pdf(data, name)
+    if data.startswith(b"PK\x03\x04"):
+        return read_office(data, name)
+    if extension in (".doc", ".ppt", ".rtf"):
+        raise SourceError(f"Rumi can't read {extension} files. Save it as a PDF or .docx first.")
+    utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")  # a byte-order mark: UTF-16 (Windows)
+    if extension not in TEXT_TYPES or (not utf16 and b"\x00" in data[:8192]):  # binary
+        raise SourceError(UNREADABLE)
+    head = data[:MAX_PAGE_BYTES]  # 5 MB: far more than MAX_TEXT, whatever the encoding
+    raw = head.decode("utf-16" if utf16 else "utf-8-sig", errors="replace")
+    if extension in (".html", ".htm"):
+        page = PageText()
+        page.feed(raw)
+        raw = "\n".join([page.title, page.description, "".join(page.parts)])
+    text = clean(raw)
+    if not text:
+        raise SourceError("This file is empty.")
+    return Read(title=name, detail=plural(len(text.split()), "word"), text=text)
 
 
 # --- PDF ---
@@ -87,106 +131,174 @@ def read_pdf(data: bytes, name: str) -> Read:
     return Read(title=name, detail=plural(count, "page"), text=text)
 
 
-# --- GitHub (public repositories) ---
-
-GITHUB_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
-
-
-def github_user(value: str) -> str:
-    """The username in "ada", "@ada" or a github.com link."""
-    value = value.strip()
-    match = re.search(r"github\.com/([^/?#\s]+)", value)
-    name = match.group(1) if match else value.removeprefix("@")
-    if not GITHUB_NAME.fullmatch(name):
-        raise SourceError("Type a GitHub username, like octocat.")
-    return name
+# Word, PowerPoint and OpenDocument files are zips of XML. Only the parts with the text are read:
+# a Word document's body, each slide in order, an OpenDocument's content.
+OFFICE_PARTS = {
+    "word/document.xml": re.compile(r"word/document\.xml"),
+    "ppt/presentation.xml": re.compile(r"ppt/slides/slide(\d+)\.xml"),
+    "content.xml": re.compile(r"content\.xml"),
+}
 
 
-def github(value: str) -> Read:
-    """A user's own public repositories: names, descriptions, topics, and the newest READMEs."""
-    user = github_user(value)
+def read_office(data: bytes, name: str) -> Read:
+    """The paragraphs of a .docx, .pptx, .odt or .odp file, read as they are unzipped. The
+    unzipped size is counted as it is read (a zip can claim any size), and reading stops once
+    there is MAX_TEXT of text or MAX_PARAGRAPHS paragraphs."""
     try:
-        with httpx.Client(headers=HEADERS, timeout=10, trust_env=False) as http:
-            response = http.get(
-                f"https://api.github.com/users/{user}/repos",
-                params={"type": "owner", "sort": "pushed", "per_page": 100},
-                headers={"Accept": "application/vnd.github+json"},
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = archive.namelist()
+            kind = next((key for key in OFFICE_PARTS if key in names), None)
+            if kind is None:
+                raise SourceError(UNREADABLE)
+            pattern = OFFICE_PARTS[kind]
+            parts = sorted(
+                (n for n in names if pattern.fullmatch(n)),
+                key=lambda n: int(pattern.fullmatch(n).groups()[0]) if pattern.groups else 0,
             )
-            if response.status_code == 404:
-                raise SourceError(f"GitHub has no user named {user}.")
-            if response.status_code in (403, 429):  # 60 requests an hour without a token
-                raise SourceError("GitHub is limiting Rumi's requests. Try again in an hour.")
-            response.raise_for_status()
-            repos = [repo for repo in response.json() if not repo["fork"]]
-            if not repos:
-                raise SourceError(f"{user} has no public repositories of their own.")
-            parts = []
-            for i, repo in enumerate(repos):
-                about = [repo["name"], repo.get("description") or ""]
-                if repo.get("topics"):
-                    about.append("Topics: " + ", ".join(repo["topics"]))
-                parts.append(". ".join(part for part in about if part))
-                if i < README_REPOS:  # raw files don't count against the API's hourly limit
-                    readme = http.get(
-                        f"https://raw.githubusercontent.com/{repo['full_name']}/HEAD/README.md"
-                    )
-                    if readme.status_code == 200:
-                        parts.append(readme.text[:README_CHARS])
-    except httpx.HTTPError:
-        raise SourceError("Rumi couldn't reach GitHub. Try again in a minute.") from None
-    return Read(
-        title=f"github.com/{user}",
-        detail=plural(len(repos), "repository", "repositories"),
-        text=clean("\n".join(parts)),
-        url=f"https://github.com/{user}",
-    )
+            reader, budget = Paragraphs(), MAX_XML_BYTES
+            try:
+                for part in parts:
+                    parser = reader.parser()
+                    with archive.open(part) as file:
+                        while chunk := file.read(65_536):
+                            budget -= len(chunk)
+                            if budget < 0:
+                                raise SourceError("This file is too big to read.")
+                            parser.Parse(chunk, False)
+                    parser.Parse(b"", True)
+            except Paragraphs.Enough:
+                pass
+    except (zipfile.BadZipFile, expat.ExpatError, KeyError, ValueError):
+        raise SourceError("Rumi couldn't read this file. Is it damaged?") from None
+    text = clean("\n".join(reader.lines))
+    if not text:
+        raise SourceError("This file has no text Rumi can read.")
+    slides = kind == "ppt/presentation.xml"
+    detail = plural(len(parts), "slide") if slides else plural(len(text.split()), "word")
+    return Read(title=name, detail=detail, text=text)
 
 
-# --- Semantic Scholar (an author page) ---
+class Paragraphs:
+    """The text of each paragraph (<w:p>, <a:p>, <text:p>, <text:h>), in order, from XML parsed
+    as it streams in (expat, no tree: memory stays at the text kept). A paragraph inside another,
+    such as an OpenDocument note, goes with the outer one.
+
+    A DOCTYPE or an entity declaration is refused by the parser itself, whatever the part's
+    encoding, so no entity is ever defined, let alone expanded (billion laughs)."""
+
+    class Enough(Exception):
+        """MAX_TEXT of text, or MAX_PARAGRAPHS paragraphs: the rest isn't read."""
+
+    def __init__(self):
+        self.lines, self.current, self.depth, self.length, self.count = [], [], 0, 0, 0
+
+    def parser(self) -> expat.XMLParserType:
+        """A parser for one part (each is a document of its own)."""
+        parser = expat.ParserCreate()
+        parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+        parser.StartDoctypeDeclHandler = self.refuse
+        parser.EntityDeclHandler = self.refuse
+        parser.StartElementHandler = self.start
+        parser.EndElementHandler = self.end
+        parser.CharacterDataHandler = self.text
+        return parser
+
+    @staticmethod
+    def refuse(*args):
+        raise SourceError(UNREADABLE)
+
+    @staticmethod
+    def paragraph(tag: str) -> bool:
+        return tag.rsplit(":", 1)[-1] in ("p", "h")
+
+    def start(self, tag, attributes):
+        if self.paragraph(tag):
+            self.depth += 1
+
+    def text(self, data):
+        if self.depth:
+            self.current.append(data)
+
+    def end(self, tag):
+        if not self.paragraph(tag) or not self.depth:
+            return
+        self.depth -= 1
+        if self.depth:
+            return
+        line, self.current = "".join(self.current), []
+        if line.strip():
+            self.lines.append(line)
+            self.length += len(line)
+        self.count += 1
+        if self.length > MAX_TEXT or self.count >= MAX_PARAGRAPHS:
+            raise self.Enough
+
+
+# --- Semantic Scholar (an author, found by name) ---
 
 SCHOLAR_API = "https://api.semanticscholar.org/graph/v1/author/"
+AUTHOR_FIELDS = "name,affiliations,paperCount,hIndex"
 
 
-def scholar_author(value: str) -> str:
-    """The author id in a semanticscholar.org/author/... link, or a bare id."""
+def scholar_link(value: str) -> str | None:
+    """The author id in a semanticscholar.org/author/... link, or a bare id; None for a name."""
     match = re.search(r"semanticscholar\.org/author/(?:[^/?#\s]+/)?(\d+)", value)
     match = match or re.fullmatch(r"\s*(\d+)\s*", value)
-    if not match:
-        raise SourceError(
-            "Paste the link of your author page, like "
-            "https://www.semanticscholar.org/author/Ada-Lovelace/1234567."
-        )
-    return match.group(1)
+    return match.group(1) if match else None
 
 
-def scholar(value: str) -> Read:
-    """An author's papers, newest first: titles, venues and abstracts."""
-    author_id = scholar_author(value)
+def scholar_get(http: httpx.Client, path: str, **params) -> dict:
+    """One call to the author API; its errors in words for the user."""
+    response = http.get(SCHOLAR_API + path, params=params)
+    if response.status_code == 404:
+        raise SourceError("Semantic Scholar has no author with this link.")
+    if response.status_code == 429:  # the keyless pool is shared by everyone
+        raise SourceError("Semantic Scholar is busy. Try again in a minute.")
+    response.raise_for_status()
+    return response.json()
+
+
+def scholar_search(value: str) -> list[dict]:
+    """The authors matching a name (or the one a pasted link names), for the user to pick
+    themselves: name, affiliations, how many papers, h-index. The most papers first: a name's
+    main profile has most of them, and Semantic Scholar's own order often puts it lower."""
+    author_id = scholar_link(value)
+    query = " ".join(value.replace("-", " ").split())  # the search finds nothing with hyphens
     try:
         with httpx.Client(headers=HEADERS, timeout=15, trust_env=False) as http:
-            author = http.get(SCHOLAR_API + author_id, params={"fields": "name,paperCount"})
-            if author.status_code == 404:
-                raise SourceError("Semantic Scholar has no author with this link.")
-            if author.status_code == 429:  # the keyless pool is shared by everyone
-                raise SourceError("Semantic Scholar is busy. Try again in a minute.")
-            author.raise_for_status()
-            papers = http.get(
-                f"{SCHOLAR_API}{author_id}/papers",
-                params={"fields": "title,abstract,year,venue", "limit": 100},
-            )
-            if papers.status_code == 429:
-                raise SourceError("Semantic Scholar is busy. Try again in a minute.")
-            papers.raise_for_status()
+            if author_id:
+                found = [scholar_get(http, author_id, fields=AUTHOR_FIELDS)]
+            else:
+                found = scholar_get(http, "search", query=query, fields=AUTHOR_FIELDS,
+                                    limit=SCHOLAR_MATCHES).get("data", [])  # fmt: skip
     except httpx.HTTPError:
         raise SourceError("Rumi couldn't reach Semantic Scholar. Try again in a minute.") from None
-    found = sorted(papers.json().get("data", []), key=lambda p: p.get("year") or 0, reverse=True)
+    found.sort(key=lambda a: a.get("paperCount") or 0, reverse=True)
+    return [
+        {"id": a["authorId"], "name": a.get("name") or "", "affiliations": a.get("affiliations")
+         or [], "papers": a.get("paperCount") or 0, "h_index": a.get("hIndex") or 0}
+        for a in found
+    ]  # fmt: skip
+
+
+def scholar(author_id: str) -> Read:
+    """The papers of the author the user picked, newest first: titles, venues and abstracts."""
+    if not re.fullmatch(r"\d{1,20}", author_id):
+        raise SourceError("Pick yourself in the list.")
+    try:
+        with httpx.Client(headers=HEADERS, timeout=15, trust_env=False) as http:
+            info = scholar_get(http, author_id, fields="name,paperCount")
+            papers = scholar_get(http, f"{author_id}/papers", fields="title,abstract,year,venue",
+                                 limit=100)  # fmt: skip
+    except httpx.HTTPError:
+        raise SourceError("Rumi couldn't reach Semantic Scholar. Try again in a minute.") from None
+    found = sorted(papers.get("data", []), key=lambda p: p.get("year") or 0, reverse=True)
     if not found:
         raise SourceError("This author has no papers on Semantic Scholar yet.")
     lines = []
     for paper in found[:SCHOLAR_PAPERS]:
         where = ", ".join(str(part) for part in (paper.get("venue"), paper.get("year")) if part)
         lines.append(f"{paper['title']} ({where}). {paper.get('abstract') or ''}")
-    info = author.json()
     return Read(
         title=info.get("name") or "Semantic Scholar author",
         detail=plural(info.get("paperCount") or len(found), "paper"),
@@ -333,7 +445,7 @@ def link(url: str) -> Read:
     url = url.strip()
     if "://" not in url:
         url = "https://" + url
-    target, content_type, body, encoding = fetch(url, MAX_PDF_BYTES)
+    target, content_type, body, encoding = fetch(url, MAX_FILE_BYTES)
     site = target.host.removeprefix("www.")
     if "pdf" in content_type or body.startswith(b"%PDF-"):
         name = target.path.rsplit("/", 1)[-1] or site

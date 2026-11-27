@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from main import app
 from models import User
 from psycopg.rows import dict_row
-from tests.unit.test_connectors import make_pdf
+from tests.unit.test_connectors import make_docx, make_pdf
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set")
@@ -73,14 +73,50 @@ def interests(db, user_id=users.DEV_USER.id):
 
 
 @pytest.fixture
-def github(monkeypatch):
-    """GitHub answers with one repository about retrieval."""
-    read = connectors.Read("github.com/ada", "1 repository", "rumi. Dense retrieval and RAG.",
-                           "https://github.com/ada")  # fmt: skip
-    monkeypatch.setattr(connectors, "github", lambda value: read)
+def scholar(monkeypatch):
+    """Semantic Scholar answers with one author, whose paper is about retrieval."""
+    read = connectors.Read("Ada Lovelace", "1 paper", "Rumi (2026). Dense retrieval and RAG.",
+                           "https://www.semanticscholar.org/author/1741101")  # fmt: skip
+    monkeypatch.setattr(connectors, "scholar", lambda author_id: read)
+
+
+def add_scholar(client):
+    return client.post("/sources/scholar", json={"id": "1741101"})
 
 
 # --- Tables and catalog ---
+
+
+def test_a_sources_table_from_before_takes_the_new_kinds(db, client):
+    """Cloud SQL's table was made before the new kinds: CREATE TABLE IF NOT EXISTS keeps its old
+    constraint, so the startup makes it again."""
+    db.execute("DROP TABLE sources CASCADE")
+    db.execute("""
+        CREATE TABLE sources (
+            source_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            user_id    text NOT NULL REFERENCES users ON DELETE CASCADE,
+            kind       text NOT NULL CHECK (kind IN ('description', 'pdf', 'linkedin', 'github',
+                                                     'scholar', 'obsidian', 'link')),
+            title      text NOT NULL, detail text NOT NULL DEFAULT '', url text,
+            text       text NOT NULL CHECK (char_length(text) <= 100000),
+            created_at timestamptz NOT NULL DEFAULT now())
+    """)  # fmt: skip
+    db.execute("INSERT INTO users (user_id, email) VALUES ('dev-user', 'dev@example.com') "
+               "ON CONFLICT DO NOTHING")  # fmt: skip
+    db.execute("INSERT INTO sources (user_id, kind, title, text) VALUES "
+               "('dev-user', 'linkedin', 'Profile.pdf', 'x')")  # fmt: skip
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("INSERT INTO sources (user_id, kind, title, text) VALUES "
+                   "('dev-user', 'notion', 'Lab', 'x')")  # fmt: skip
+    onboarding.create_tables()  # as on the next start
+    onboarding.create_tables()  # and the one after: nothing left to change
+    for kind in ("file", "notion", "slack"):
+        db.execute("INSERT INTO sources (user_id, kind, title, text) VALUES ('dev-user', %s, 't', 'x')",
+                   (kind,))  # fmt: skip
+    assert len(client.get("/sources").json()["sources"]) == 4  # the linkedin row is kept
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("INSERT INTO sources (user_id, kind, title, text) VALUES "
+                   "('dev-user', 'myspace', 't', 'x')")  # fmt: skip
 
 
 def test_the_catalog_is_loaded_and_loading_it_again_keeps_follows(db, client):
@@ -115,7 +151,7 @@ def test_search_finds_topics_by_name_alias_and_code(client):
 # --- The profile text ---
 
 
-def test_description_topics_and_sources_make_the_profile_text(db, client, github, monkeypatch):
+def test_description_topics_and_sources_make_the_profile_text(db, client, scholar, monkeypatch):
     assert client.put("/sources/description", json={"text": "  I recommend papers.  "}).json()[
         "description"] == "I recommend papers."  # fmt: skip
     assert interests(db) is None  # no profile before step 2's "Build my front page"
@@ -130,8 +166,8 @@ def test_description_topics_and_sources_make_the_profile_text(db, client, github
     monkeypatch.setattr(
         sources, "ask_gemini", lambda shared, user_id: ("I work on retrieval.", ["cs.IR"])
     )
-    source = client.post("/sources/github", json={"value": "ada"}).json()
-    assert source["title"] == "github.com/ada" and source["kind"] == "github"
+    source = add_scholar(client).json()
+    assert source["title"] == "Ada Lovelace" and source["kind"] == "scholar"
     assert interests(db).endswith("Anthropic.\n\nI work on retrieval.")
     assert len(interests(db)) < 2000
 
@@ -143,9 +179,9 @@ def test_description_topics_and_sources_make_the_profile_text(db, client, github
     )
 
 
-def test_the_profile_exists_only_once_onboarding_is_done(db, client, github):
+def test_the_profile_exists_only_once_onboarding_is_done(db, client, scholar):
     # GET /profile's 404 is what sends a user to /welcome (app/page.js).
-    client.post("/sources/github", json={"value": "ada"})
+    add_scholar(client)
     client.put("/sources/description", json={"text": "Retrieval."})
     client.put("/topics/followed/cs.IR")  # from /topics, before finishing onboarding
     assert client.get("/profile").status_code == 404
@@ -190,24 +226,66 @@ def test_the_description_has_a_length_limit(client):
 # --- Sources ---
 
 
-def test_a_pdf_upload_keeps_its_text_not_the_file(db, client):
-    response = client.post(
-        "/sources/file?kind=linkedin",
-        content=make_pdf("Machine translation"),
-        headers={"x-file-name": "Profile%20(1).pdf"},
-    )
+@pytest.mark.parametrize(
+    ("name", "data", "detail"),
+    [("Profile%20(1).pdf", make_pdf("Machine translation"), "1 page"),
+     ("cv.docx", make_docx("Machine translation"), "2 words"),
+     ("notes.md", b"Machine translation", "2 words")],
+)  # fmt: skip
+def test_an_upload_keeps_its_text_not_the_file(db, client, name, data, detail):
+    response = client.post("/sources/file", content=data, headers={"x-file-name": name})
     assert response.status_code == 200
-    assert response.json()["title"] == "Profile (1).pdf"
+    assert response.json()["title"] == name.replace("%20", " ")
     row = db.execute("SELECT kind, detail, text FROM sources").fetchone()
-    assert row == {"kind": "linkedin", "detail": "1 page", "text": "Machine translation"}
+    assert row == {"kind": "file", "detail": detail, "text": "Machine translation"}
 
 
 def test_bad_uploads_say_why(client, monkeypatch):
-    assert client.post("/sources/file", content=b"not a pdf").status_code == 422
-    monkeypatch.setattr(connectors, "MAX_PDF_BYTES", 100)
+    response = client.post("/sources/file", content=b"x", headers={"x-file-name": "cv.doc"})
+    assert response.status_code == 422 and "Save it as a PDF" in response.json()["detail"]
+    monkeypatch.setattr(connectors, "MAX_FILE_BYTES", 100)
     response = client.post("/sources/file", content=make_pdf("too long"))
     assert response.status_code == 413
-    assert client.post("/sources/file?kind=exe", content=make_pdf("x")).status_code == 422
+
+
+def test_sources_of_kinds_no_longer_added_still_list_and_delete(db, client):
+    db.execute("INSERT INTO users (user_id, email) VALUES ('dev-user', 'dev@example.com')")
+    db.execute("INSERT INTO sources (user_id, kind, title, detail, text) VALUES "
+               "('dev-user', 'linkedin', 'Profile.pdf', '3 pages', 'Researcher'), "
+               "('dev-user', 'pdf', 'cv.pdf', '1 page', 'Parsing')")  # fmt: skip
+    listed = client.get("/sources").json()["sources"]
+    assert [(s["kind"], s["title"]) for s in listed] == [
+        ("linkedin", "Profile.pdf"),
+        ("pdf", "cv.pdf"),
+    ]
+    assert client.delete(f"/sources/{listed[0]['id']}").json()["sources"][0]["kind"] == "pdf"
+
+
+def test_semantic_scholar_search_lists_authors_to_pick_from(client, monkeypatch):
+    match = {"id": "1741101", "name": "Ada Lovelace", "affiliations": ["Analytical Engine"],
+             "papers": 2, "h_index": 1}  # fmt: skip
+    monkeypatch.setattr(connectors, "scholar_search", lambda q: [match] if q == "Ada" else [])
+    assert client.post("/sources/scholar/search", json={"q": "Ada"}).json() == [match]
+    assert client.post("/sources/scholar/search", json={"q": ""}).status_code == 422
+
+
+def test_two_authors_of_the_same_name_are_two_sources(client, monkeypatch):
+    def read(author_id):
+        url = f"https://www.semanticscholar.org/author/{author_id}"
+        return connectors.Read("Ada Lovelace", "1 paper", f"Paper {author_id}.", url)
+
+    monkeypatch.setattr(connectors, "scholar", read)
+    for author_id in ["1", "2", "2"]:
+        client.post("/sources/scholar", json={"id": author_id})
+    listed = client.get("/sources").json()["sources"]
+    assert [s["url"].rsplit("/", 1)[-1] for s in listed] == ["1", "2"]
+
+
+def test_picking_the_same_author_again_replaces_their_papers(db, client, scholar):
+    first = add_scholar(client).json()
+    second = add_scholar(client).json()
+    assert second["id"] != first["id"]
+    assert [s["id"] for s in client.get("/sources").json()["sources"]] == [second["id"]]
 
 
 def test_connector_errors_come_back_as_422_with_their_message(client, monkeypatch):
@@ -227,15 +305,20 @@ def test_notes_are_one_source(client):
     assert response.json()["detail"] == "2 notes"
 
 
-def test_a_user_has_at_most_max_sources(client, github, monkeypatch):
+def test_a_user_has_at_most_max_sources(client, scholar, monkeypatch):
     monkeypatch.setattr(sources, "MAX_SOURCES", 1)
-    assert client.post("/sources/github", json={"value": "ada"}).status_code == 200
-    response = client.post("/sources/github", json={"value": "ada"})
+    assert add_scholar(client).status_code == 200
+    response = client.post("/sources/notes", json={"title": "Vault", "text": "RAG", "notes": 1})
     assert response.status_code == 409 and "remove one first" in response.json()["detail"]
+    assert add_scholar(client).status_code == 200  # the same account again: replaced
+    other = connectors.Read("Ada King", "1 paper", "Analytical engines.")
+    monkeypatch.setattr(connectors, "scholar", lambda author_id: other)
+    assert add_scholar(client).status_code == 409  # another author is another source
+    assert [s["title"] for s in client.get("/sources").json()["sources"]] == ["Ada Lovelace"]
 
 
-def test_users_only_see_and_remove_their_own_sources(client, github):
-    source = client.post("/sources/github", json={"value": "ada"}).json()
+def test_users_only_see_and_remove_their_own_sources(client, scholar):
+    source = add_scholar(client).json()
     as_user("someone-else")
     assert client.get("/sources").json()["sources"] == []
     assert client.delete(f"/sources/{source['id']}").status_code == 404
@@ -244,7 +327,7 @@ def test_users_only_see_and_remove_their_own_sources(client, github):
 # --- Step 2's sections ---
 
 
-def test_picks_show_suggestions_first_and_no_topic_twice(client, github):
+def test_picks_show_suggestions_first_and_no_topic_twice(client, scholar):
     client.put("/sources/description", json={"text": "I build RAG with dense retrieval at NVIDIA."})
     picks = client.get("/topics/picks").json()
     assert picks["from_work"][:2] == [
@@ -309,9 +392,9 @@ def test_unknown_topics_are_refused(client):
 # --- Deleting a user ---
 
 
-def test_delete_user_removes_everything_in_the_callers_transaction(db, client, github):
+def test_delete_user_removes_everything_in_the_callers_transaction(db, client, scholar):
     client.put("/sources/description", json={"text": "Retrieval."})
-    client.post("/sources/github", json={"value": "ada"})
+    add_scholar(client)
     client.put("/topics/followed/cs.CL")
     tables = ["sources", "source_summaries", "user_topics"]
 

@@ -14,12 +14,30 @@ export default function PrivacyPage() {
       <Part title="What Rumi keeps">
         <ul>
           <li><strong>Your account:</strong> your email address, and the account number Firebase gives your sign-in. Never a password: Google or GitHub checks it.</li>
-          <li><strong>Your research:</strong> the description you write, the topics you follow, and the sources you add. From an uploaded PDF, Rumi keeps the text, not the file.</li>
+          <li><strong>Your research:</strong> the description you write, the topics you follow, and the text of the sources you add (below), never the files themselves.</li>
           <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
           <li><strong>Gemini features:</strong> whether you asked for them and our answer, and what each Gemini call cost (its token counts and price, never its text).</li>
           <li><strong>Your settings:</strong> the weekly email (on or off, the day, the time) and your time zone.</li>
         </ul>
         <p>Rumi has no ads, no analytics and no trackers, and sells nothing.</p>
+      </Part>
+
+      <Part title="What Rumi reads from your sources">
+        <ul>
+          <li><strong>Documents</strong> you upload: their text.</li>
+          <li><strong>GitHub:</strong> the repositories you pick when you install Rumi’s GitHub app, private ones included: their names, descriptions, READMEs and a few files from their docs. The app can only read them.</li>
+          <li><strong>Semantic Scholar:</strong> the author you pick as yourself: the titles and abstracts of your newest papers.</li>
+          <li><strong>Notion:</strong> the text of the pages you pick on Notion’s own screen.</li>
+          <li><strong>Slack:</strong> your own messages in the channels you pick. Never other people’s messages, nor your direct messages.</li>
+          <li><strong>Obsidian:</strong> the text of the Markdown notes in the folder you choose. Your browser reads them; other files never leave it.</li>
+          <li><strong>Links:</strong> the text of the public page.</li>
+        </ul>
+        <p>
+          Rumi reads GitHub, Notion and Slack once, while you connect them, then gives back its
+          access: it keeps no password or access token. To update one, connect it again. The
+          GitHub app stays installed until you remove it in GitHub’s settings, but Rumi can’t use
+          it without you.
+        </p>
       </Part>
 
       <Part title="How it is used">
@@ -63,7 +81,9 @@ export default function PrivacyPage() {
       <Part title="Cookies">
         <p>
           One cookie keeps you signed in. Firebase also keeps your sign-in in this browser’s
-          storage. Nothing else is stored, and nothing tracks you across sites.
+          storage. While you connect GitHub, Notion or Slack, two more last a few minutes: the page
+          to come back to and, for Slack, its access sealed until you pick channels. Nothing else
+          is stored, and nothing tracks you across sites.
         </p>
       </Part>
 
