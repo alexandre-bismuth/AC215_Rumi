@@ -4,7 +4,15 @@ Rumi connects these accounts through OAuth, as one-shot imports (`src/api/connec
 
 Each app sends users back to `/connect/<provider>/callback` on two sites: the live frontend and `http://localhost:3000`.
 
-The scripts need `gcloud`, signed in as a project owner of `rumi-ac215`. Run them from this folder. Each one does three things:
+## All three at once
+
+```bash
+bash src/api/oauth-apps/setup.sh
+```
+
+It runs the steps below in order: for each app, it opens the page to click through, says what to fill in, then stores the keys. An app already set up is skipped, so it is safe to run again. Each step can also be run alone, as below.
+
+The scripts need `gcloud`, signed in as a project owner of `rumi-ac215`. Each one does three things:
 - **Creates the secret**, if it doesn't exist yet, in us-east4.
 - **Grants access:**
   - `rumi-api` can read the secret's value.
