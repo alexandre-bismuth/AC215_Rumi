@@ -44,5 +44,8 @@ export async function GET(request, { params }) {
   if (res.ok) {
     return backWith(back, provider, "added");
   }
+  if (res.status === 409) {
+    return backWith(back, provider, "full"); // another account of this kind, past the limit
+  }
   return backWith(back, provider, RESULTS.includes(data?.detail) ? data.detail : "failed");
 }

@@ -250,6 +250,15 @@ def test_connecting_again_replaces_what_was_read(client, provider, db, monkeypat
     assert client.post("/connect/notion").status_code == 409  # a new one needs room
 
 
+def test_another_account_of_the_same_kind_needs_room(client, provider, db, monkeypatch):
+    finish(client, "notion")
+    monkeypatch.setattr(sources, "MAX_SOURCES", 1)
+    provider.answers["POST api.notion.com/v1/oauth/token"]["workspace_name"] = "Other lab"
+    response = finish(client, "notion")  # allowed to start: it might have been the same one
+    assert response.status_code == 409 and provider.revoked
+    assert [row["title"] for row in stored(db)] == ["Lab"]
+
+
 # --- Notion ---
 
 

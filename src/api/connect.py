@@ -244,9 +244,9 @@ def slack_channels(body: Pending, user: CurrentUser) -> list[Channel]:
 def slack_import(body: SlackPick, user: CurrentUser) -> onboarding.Source:
     """The channels the user picked: their own messages in them. The token is revoked after."""
     settings, token = slack_token(body, user)
-    onboarding.check_room(user, replacing="slack")
     with client() as http:
         try:
+            onboarding.check_room(user, replacing="slack")  # inside: the token is revoked anyway
             channels = {c["id"]: c for c in connect_slack.channels(http, token)}
             picked = [channels[i] for i in dict.fromkeys(body.channels) if i in channels]
             if not picked:

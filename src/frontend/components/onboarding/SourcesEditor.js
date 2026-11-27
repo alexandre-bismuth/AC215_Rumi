@@ -23,6 +23,8 @@ const FILE_TYPES = [".pdf", ".docx", ".pptx", ".odt", ".odp", ".txt", ".md", ".m
 const UNREADABLE = "Rumi reads PDF, Word (.docx), PowerPoint (.pptx), OpenDocument, text, Markdown, LaTeX and HTML files.";
 // Uploads are "file"; "pdf" and "linkedin" (a LinkedIn PDF) are from before, and still listed.
 const FILE_KINDS = ["file", "pdf", "linkedin"];
+// The kinds the API replaces when the same account is added again (sources.replace).
+const REPLACED = ["scholar", "github", "notion", "slack"];
 
 // The accounts and notes. "connect": through the provider's sign-in, if the API has its app.
 const ACCOUNTS = [
@@ -42,6 +44,7 @@ function outcomeNotice({ provider, result }) {
     expired: { error: true, title: `That took too long. Connect ${name} again.` },
     empty: { error: true, title: `Nothing was shared. Connect ${name} again and pick at least one page.` },
     failed: { error: true, title: `Rumi couldn’t read your ${name}. Try again in a minute.` },
+    full: { error: true, title: `Remove a source, then connect ${name} again.` },
   };
   return messages[result] ?? null;
 }
@@ -94,9 +97,12 @@ export default function SourcesEditor({ initial, connect, mode }) {
   }
 
   function added(result) {
-    if (result.data) {
-      // Connecting an account again replaces what was read from it (same kind and name).
-      setSources((rows) => [...rows.filter((s) => s.kind !== result.data.kind || s.title !== result.data.title), result.data]);
+    const { data } = result;
+    if (data) {
+      // An account added again replaces what was read from it (same kind and name); a link or
+      // notes are added as well.
+      const replaces = (s) => REPLACED.includes(data.kind) && s.kind === data.kind && s.title === data.title;
+      setSources((rows) => [...rows.filter((s) => !replaces(s)), data]);
     }
     return result;
   }

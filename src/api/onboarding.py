@@ -255,28 +255,33 @@ def set_description(body: Description, user: CurrentUser) -> Sources:
     return list_sources(user)
 
 
+FULL = f"You have {sources.MAX_SOURCES} sources, the most Rumi keeps: remove one first."
+
+
 def check_room(user: User, replacing: str | None = None) -> None:
     """Refuse a new source past the limit, before fetching anything. An account connected again
-    (`replacing` its kind) replaces what was read from it, so it needs no room if there is one."""
+    (`replacing` its kind) may replace what was read from it, so it isn't refused here: save()
+    counts again once it knows."""
     with search.connect() as conn:
         same_kind = "SELECT 1 AS found FROM sources WHERE user_id = %s AND kind = %s"
         if replacing and conn.execute(same_kind, (user.id, replacing)).fetchone():
             return
         if sources.count(conn, user.id) >= sources.MAX_SOURCES:
-            limit = sources.MAX_SOURCES
-            raise HTTPException(
-                409, f"You have {limit} sources, the most Rumi keeps: remove one first."
-            )
+            raise HTTPException(409, FULL)
 
 
 def save(user: User, kind: str, read: connectors.Read, replace: bool = False) -> Source:
-    """Save what was read. `replace`: an account, whose earlier read of the same name goes."""
+    """Save what was read. `replace`: an account, whose earlier read of the same name goes. Past
+    the limit (another author, another workspace), nothing is saved."""
     store = sources.replace if replace else sources.add
-    row = change(
-        user,
-        lambda conn: store(conn, user.id, kind, read.title, read.detail, read.text, read.url),
-        refresh=True,
-    )
+
+    def write(conn):
+        row = store(conn, user.id, kind, read.title, read.detail, read.text, read.url)
+        if sources.count(conn, user.id) > sources.MAX_SOURCES:
+            raise HTTPException(409, FULL)  # rolls the transaction back
+        return row
+
+    row = change(user, write, refresh=True)
     log.info("source added: %s, %d characters", kind, len(read.text))  # never the text or link
     return Source(**row)
 

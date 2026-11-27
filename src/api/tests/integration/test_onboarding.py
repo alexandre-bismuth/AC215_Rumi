@@ -299,6 +299,10 @@ def test_a_user_has_at_most_max_sources(client, scholar, monkeypatch):
     response = client.post("/sources/notes", json={"title": "Vault", "text": "RAG", "notes": 1})
     assert response.status_code == 409 and "remove one first" in response.json()["detail"]
     assert add_scholar(client).status_code == 200  # the same account again: replaced
+    other = connectors.Read("Ada King", "1 paper", "Analytical engines.")
+    monkeypatch.setattr(connectors, "scholar", lambda author_id: other)
+    assert add_scholar(client).status_code == 409  # another author is another source
+    assert [s["title"] for s in client.get("/sources").json()["sources"]] == ["Ada Lovelace"]
 
 
 def test_users_only_see_and_remove_their_own_sources(client, scholar):
