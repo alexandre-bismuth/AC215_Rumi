@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 // (sign-in optional): /about shows the same page to everyone.
 test("the landing page says what Rumi is and shows a real example front page", async ({ page }) => {
   await page.goto("/about");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today’s hottest signals, picked for your research.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today’s hottest signals, without the clutter, picked for you.");
   await expect(page.getByRole("heading", { name: "A real front page, from the example day" })).toBeVisible();
   await expect(page.getByText("Top pick.")).toBeVisible();
   await expect(page.getByRole("article").first().getByText(/^You follow /)).toBeVisible();
