@@ -212,7 +212,8 @@ def scholar_get(http: httpx.Client, path: str, **params) -> dict:
 
 def scholar_search(value: str) -> list[dict]:
     """The authors matching a name (or the one a pasted link names), for the user to pick
-    themselves: name, affiliations, how many papers, h-index."""
+    themselves: name, affiliations, how many papers, h-index. The most papers first: a name's
+    main profile has most of them, and Semantic Scholar's own order often puts it lower."""
     author_id = scholar_link(value)
     query = " ".join(value.replace("-", " ").split())  # the search finds nothing with hyphens
     try:
@@ -224,6 +225,7 @@ def scholar_search(value: str) -> list[dict]:
                                     limit=SCHOLAR_MATCHES).get("data", [])  # fmt: skip
     except httpx.HTTPError:
         raise SourceError("Rumi couldn't reach Semantic Scholar. Try again in a minute.") from None
+    found.sort(key=lambda a: a.get("paperCount") or 0, reverse=True)
     return [
         {"id": a["authorId"], "name": a.get("name") or "", "affiliations": a.get("affiliations")
          or [], "papers": a.get("paperCount") or 0, "h_index": a.get("hIndex") or 0}

@@ -305,14 +305,18 @@ AUTHOR = "https://api.semanticscholar.org/graph/v1/author/"
 FIELDS = "fields=name%2Caffiliations%2CpaperCount%2ChIndex"
 
 
-def test_semantic_scholar_finds_authors_by_name(web):
+def test_semantic_scholar_finds_authors_by_name_the_most_papers_first(web):
     web.pages[f"{AUTHOR}search?query=Ada+Lovelace+Byron&{FIELDS}&limit=8"] = httpx.Response(
-        200, json={"total": 1, "data": [{"authorId": "1741101", "name": "Ada Lovelace",
-                   "affiliations": ["Analytical Engine"], "paperCount": 2, "hIndex": 1}]},
+        200, json={"total": 2, "data": [
+            {"authorId": "9", "name": "A. Lovelace", "paperCount": 1},
+            {"authorId": "1741101", "name": "Ada Lovelace", "affiliations": ["Analytical Engine"],
+             "paperCount": 2, "hIndex": 1},
+        ]},
     )  # fmt: skip
     assert connectors.scholar_search("  Ada Lovelace-Byron ") == [
         {"id": "1741101", "name": "Ada Lovelace", "affiliations": ["Analytical Engine"],
          "papers": 2, "h_index": 1},
+        {"id": "9", "name": "A. Lovelace", "affiliations": [], "papers": 1, "h_index": 0},
     ]  # fmt: skip
 
 
