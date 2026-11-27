@@ -11,13 +11,9 @@
 - Locally (SIGN_IN=optional: make app, CI, the tests) every user counts as approved, with the same
   credit, so the app works with no setup. GEMINI_INVITES=required turns that off, to try the
   invite flow on a laptop.
-- Deleting an account (DELETE /me) keeps only what an admin decided and what was spent, under a
-  one-way hash of the uid: signing in again with the same account brings that back, rather than
-  a fresh request and a second credit. No email, no text.
 Spend rows hold token counts and dollars, never text.
 """
 
-import hashlib
 import logging
 import os
 from datetime import datetime
@@ -68,15 +64,6 @@ CREATE TABLE IF NOT EXISTS gemini_spend (
     spent_at        timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS gemini_spend_user ON gemini_spend (user_id);
-
--- A deleted account's decision and spend, under a SHA-256 of its uid: Firebase uids are random,
--- so the hash can't be turned back into one. No email, no dates, no text.
-CREATE TABLE IF NOT EXISTS gemini_deleted (
-    uid_hash text PRIMARY KEY,
-    status   text NOT NULL CHECK (status IN ('approved', 'declined')),
-    credit   numeric(12, 6),
-    spent    numeric(12, 6) NOT NULL
-);
 """
 
 ACCESS = """
@@ -129,23 +116,9 @@ def create_tables() -> None:
         conn.execute(SCHEMA)
 
 
-def uid_hash(user_id: str) -> str:
-    return hashlib.sha256(user_id.encode()).hexdigest()
-
-
 def delete_user(conn: psycopg.Connection, user_id: str) -> None:
-    """Remove the user's request and spend, keeping only a decision and what was spent
-    (gemini_deleted). DELETE /me calls it in its transaction. A call still running counts at what
-    it holds."""
-    conn.execute(
-        "INSERT INTO gemini_deleted (uid_hash, status, credit, spent) "
-        "SELECT %(hash)s, a.status, a.credit, "
-        "(SELECT coalesce(sum(dollars), 0) FROM gemini_spend WHERE user_id = %(user)s) "
-        "FROM gemini_access a WHERE a.user_id = %(user)s AND a.status <> 'requested' "
-        "ON CONFLICT (uid_hash) DO UPDATE SET status = excluded.status, "
-        "credit = excluded.credit, spent = excluded.spent",
-        {"hash": uid_hash(user_id), "user": user_id},
-    )
+    """Remove the user's request and spend. DELETE /me calls it in its transaction. Signing in
+    again later makes a new request, which an admin decides again."""
     conn.execute("DELETE FROM gemini_access WHERE user_id = %s", (user_id,))
     conn.execute("DELETE FROM gemini_spend WHERE user_id = %s", (user_id,))
 
@@ -242,31 +215,15 @@ def get_access(user: CurrentUser) -> Access:
 
 @router.post("/gemini/request")
 def request_access(user: CurrentUser) -> Access:
-    """Ask for Gemini. Asking again changes nothing, whatever the answer was. An account deleted
-    and signed into again gets back its earlier answer and what it had spent."""
+    """Ask for Gemini. Asking again changes nothing, whatever the answer was."""
     if access(user.id).state == "none":
-        with search.connect() as conn, conn.transaction():
-            earlier = conn.execute(
-                "DELETE FROM gemini_deleted WHERE uid_hash = %s RETURNING status, credit, spent",
-                (uid_hash(user.id),),
-            ).fetchone()
+        with search.connect() as conn:
             conn.execute(
-                "INSERT INTO gemini_access (user_id, email, provider, status, credit, decided_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
-                (user.id, user.email.lower(), user.provider,
-                 earlier["status"] if earlier else "requested",
-                 earlier["credit"] if earlier else None,
-                 datetime.now().astimezone() if earlier else None),
-            )  # fmt: skip
-            if earlier and earlier["spent"] > 0:
-                conn.execute(
-                    "INSERT INTO gemini_spend (user_id, kind, model, input_tokens, output_tokens, "
-                    "thinking_tokens, estimated, dollars) "
-                    "VALUES (%s, 'earlier', 'before deletion', 0, 0, 0, false, %s)",
-                    (user.id, earlier["spent"]),
-                )
-        if not earlier:
-            log.info("Gemini access requested")  # no id; a log-based alert emails the team
+                "INSERT INTO gemini_access (user_id, email, provider) VALUES (%s, %s, %s) "
+                "ON CONFLICT (user_id) DO NOTHING",
+                (user.id, user.email.lower(), user.provider),
+            )
+        log.info("Gemini access requested")  # no id; a log-based alert emails the team
     return get_access(user)
 
 

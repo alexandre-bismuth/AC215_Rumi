@@ -92,9 +92,7 @@ export default function PrivacyPage() {
           In your <Link href="/account">account</Link>, “Delete my data” deletes all of the above at
           once. It can’t be undone. Once Google or GitHub confirms it’s you, it also deletes your
           sign-in at Firebase; if that step fails, sign in again and delete once more. Until then,
-          Rumi keeps your data for as long as you have an account. One thing stays: if you had asked
-          for the Gemini features, our answer and the dollars you had used, under a one-way code made
-          from your account number, with no email. So the same sign-in can’t get a second $10.
+          Rumi keeps your data for as long as you have an account.
         </p>
       </Part>
 

@@ -238,33 +238,8 @@ def test_deleting_the_account_removes_the_request_and_spend(gemini):
     client.post("/gemini/request", headers=as_("grace"))
     approve("grace")
     client.get(f"/chat/{PAPER}/suggestions?mode=paper", headers=as_("grace"))
-    spent = sum(row["dollars"] for row in spend("grace"))
     assert client.delete("/me", headers=as_("grace")).status_code == 204
     assert spend("grace") == [] and state("grace")["state"] == "none"
-    # Only the decision and the spend stay, under a hash of the uid: no email, no uid.
-    with connect() as conn:
-        [kept] = conn.execute("SELECT * FROM gemini_deleted").fetchall()
-    assert PEOPLE["grace"] not in str(kept) and "grace" not in str(kept)
-    assert kept["status"] == "approved" and float(kept["spent"]) == pytest.approx(spent)
-
-
-def test_a_deleted_account_signing_in_again_gets_no_second_credit(gemini):
-    client.post("/gemini/request", headers=as_("grace"))
-    approve("grace")
-    client.get(f"/chat/{PAPER}/suggestions?mode=paper", headers=as_("grace"))
-    left = state("grace")["left"]
-    client.delete("/me", headers=as_("grace"))
-    # The same account asks again: its approval and what it spent come back, not a new request.
-    assert client.post("/gemini/request", headers=as_("grace")).json()["state"] == "on"
-    assert state("grace")["left"] == pytest.approx(left)
-    assert state("ada")["pending"] == 0
-
-
-def test_a_deleted_declined_account_stays_declined(gemini):
-    client.post("/gemini/request", headers=as_("grace"))
-    approve("grace", "decline")
-    client.delete("/me", headers=as_("grace"))
-    assert client.post("/gemini/request", headers=as_("grace")).json()["state"] == "declined"
 
 
 def test_a_copy_without_a_gemini_key_says_so(gemini, monkeypatch):
