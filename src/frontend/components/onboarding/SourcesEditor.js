@@ -11,6 +11,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { addLink, addNotes, addScholar, cancelSlack, importSlack, removeSource, saveDescription, searchScholar } from "@/app/welcome/actions";
 import { Button, Field, Icon, Notice, buttonClasses } from "@/components/ui";
+import ProviderLogo from "./ProviderLogo";
 import SourceRow, { Spinner } from "./SourceRow";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // as the API (connectors.MAX_FILE_BYTES)
@@ -28,11 +29,11 @@ const REPLACED = ["scholar", "github", "notion", "slack"];
 
 // The accounts and notes. "connect": through the provider's sign-in, if the API has its app.
 const ACCOUNTS = [
-  { kind: "github", name: "GitHub", badge: "G", connect: true, about: "Pick repositories, private ones too. Rumi reads their READMEs and docs." },
-  { kind: "scholar", name: "Semantic Scholar", badge: "S", about: "Find yourself by name. Rumi reads your papers’ titles and abstracts." },
-  { kind: "notion", name: "Notion", badge: "N", connect: true, about: "Pick pages on Notion. Rumi reads their text." },
-  { kind: "slack", name: "Slack", badge: "#", connect: true, about: "Pick channels. Rumi reads only your own messages in them." },
-  { kind: "obsidian", name: "Obsidian", badge: "O", about: "Choose your vault’s folder. Rumi reads its Markdown notes." },
+  { kind: "github", name: "GitHub", connect: true, about: "Pick repositories, private ones too. Rumi reads their READMEs and docs." },
+  { kind: "scholar", name: "Semantic Scholar", about: "Find yourself by name. Rumi reads your papers’ titles and abstracts." },
+  { kind: "notion", name: "Notion", connect: true, about: "Pick pages on Notion. Rumi reads their text." },
+  { kind: "slack", name: "Slack", connect: true, about: "Pick channels. Rumi reads only your own messages in them." },
+  { kind: "obsidian", name: "Obsidian", about: "Choose your vault’s folder. Rumi reads its Markdown notes." },
 ];
 
 // What a connection that just came back says (lib/connect.js, ?connect=…&result=…). "declined":
@@ -357,7 +358,7 @@ function AccountTile({ account, added, disabled, mode, canConnect, onRemove, chi
     <div className={`flex flex-col gap-3 rounded-lg border p-4 ${connected ? "border-edge bg-raised" : "border-line"}`}>
       <div className="flex items-center gap-3.5">
         <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-line font-semibold">
-          {account.badge}
+          <ProviderLogo kind={account.kind} />
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold">{account.name}</h3>
