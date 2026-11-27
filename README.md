@@ -75,7 +75,7 @@ curl -s -X POST $API/search -H "Authorization: Bearer $(gcloud auth print-identi
 
 | Deliverable | Where |
 |---|---|
-| App wireframes | [`docs/wireframes/`](docs/wireframes/) |
+| App wireframes | [`docs/design/`](docs/design/README.md#1-wireframes-and-user-flows) |
 | One container per step, each with a Dockerfile and a uv `pyproject.toml` | `src/<service>/` |
 | One-command pipeline | `make run` ([`docker-compose.yml`](docker-compose.yml)) |
 | Pipeline documentation and exact run instructions | [Pipeline](#pipeline), [Setup](#setup), [Run](#run) |
@@ -149,7 +149,7 @@ tests/
 templates/
   python-service/      starting point for a new Python service
 docs/
-  wireframes/          app screens
+  design/              the application design document
   pipeline-run/        logs, manifests and screenshots of a whole-day run
   monitoring.md        logs, the dashboard and the alerts: what they show and how to read them
   testing.md           the three kinds of tests, where each lives, how to run them, what CI runs

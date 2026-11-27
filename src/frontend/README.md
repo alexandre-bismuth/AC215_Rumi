@@ -1,6 +1,6 @@
 # Frontend
 
-The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript) on port **3000**. It shows the screens from [`docs/wireframes/`](../../docs/wireframes/) and gets all its data from the Rumi API.
+The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript) on port **3000**. It gets all its data from the Rumi API. Its screens and user flows: [`docs/design/`](../../docs/design/README.md#1-wireframes-and-user-flows).
 
 ## Pages
 
