@@ -20,9 +20,16 @@ async function setSession(token) {
   (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: MONTH });
 }
 
-// "next" comes from the URL, so only a path on this site: "//other.example" would leave it.
+// "next" comes from the URL, so only a path on this site. Resolved as the browser would, since it
+// ignores tabs and newlines: "/\t/other.example" means "//other.example", which would leave the site.
 function sitePath(next) {
-  return typeof next === "string" && /^\/(?![/\\])/.test(next) ? next : null;
+  if (typeof next !== "string" || !next.startsWith("/")) return null;
+  try {
+    const url = new URL(next, "https://rumi.invalid");
+    return url.origin === "https://rumi.invalid" ? url.pathname + url.search + url.hash : null;
+  } catch {
+    return null;
+  }
 }
 
 const SIGN_IN_ERRORS = {

@@ -47,7 +47,7 @@ function outcomeNotice({ provider, result }) {
     failed: { error: true, title: `Rumi couldn’t read your ${name}. Try again in a minute.` },
     full: { error: true, title: `Remove a source, then connect ${name} again.` },
   };
-  return messages[result] ?? null;
+  return Object.hasOwn(messages, result) ? messages[result] : null;
 }
 
 // A folder's Markdown notes as one text, newest first, up to what the API keeps. Hidden folders

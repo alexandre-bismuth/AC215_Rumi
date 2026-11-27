@@ -4,11 +4,14 @@
 import { cookies, headers } from "next/headers";
 import { apiFetch, apiGet } from "@/lib/api";
 
-export const PROVIDERS = { github: "GitHub", notion: "Notion", slack: "Slack" };
+// Without a prototype, so a name from the URL like "__proto__" or "constructor" finds nothing.
+const lookup = (entries) => Object.freeze(Object.assign(Object.create(null), entries));
+
+export const PROVIDERS = lookup({ github: "GitHub", notion: "Notion", slack: "Slack" });
 
 // The Rumi page to come back to: onboarding's step 1, or the account's sources page. Only these
 // two, by name, so no link can send the browser elsewhere.
-export const BACK = { welcome: "/welcome", account: "/account/sources" };
+export const BACK = lookup({ welcome: "/welcome", account: "/account/sources" });
 export const BACK_COOKIE = "rumi_connect_back";
 
 // Slack's token, sealed by the API (only it can open it), from Slack's callback to the user's
