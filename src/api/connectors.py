@@ -162,7 +162,7 @@ def read_office(data: bytes, name: str) -> Read:
                 budget -= len(xml)
                 if budget < 0:
                     raise SourceError("This file is too big to read.")
-                if b"<!DOCTYPE" in xml[:2048]:
+                if b"<!DOCTYPE" in xml:
                     raise SourceError(UNREADABLE)
                 lines += paragraphs(ElementTree.fromstring(xml))
     except (zipfile.BadZipFile, ElementTree.ParseError, KeyError, ValueError):
