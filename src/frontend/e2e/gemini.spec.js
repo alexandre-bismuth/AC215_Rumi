@@ -53,19 +53,45 @@ test("when the credit runs out mid-chat, the chat says so and stops", async ({ p
   const box = chat(page).getByRole("textbox", { name: "Ask a question about this paper" });
   await box.fill("One more question");
   await box.press("Enter");
-  await expect(chat(page).getByText("Your Gemini credit is used up.")).toBeVisible();
+  await expect(chat(page).getByText("You’ve used your $10.00 of Gemini credit")).toBeVisible();
   await expect(box).toBeDisabled();
   await expect(box).toHaveValue("One more question"); // kept, as for the daily limit
 });
 
-test("another refusal isn't taken for used-up credit", async ({ page }) => {
+test("saved conversations stay readable once Gemini is off, and can be cleared", async ({ page }) => {
+  const saved = [
+    { id: 1, role: "user", text: "What is new here?", status: "done" },
+    { id: 2, role: "model", text: "It trains reasoning with RL.", status: "done" },
+  ];
+  await page.route("**/items/*/chat", (route) =>
+    route.fulfill({ json: { ...STATE, paper: { ...STATE.paper, messages: saved }, access: { state: "used_up", credit: 10, left: 0 } } }),
+  );
+  await page.goto(PAPER);
+  const conversation = chat(page).getByRole("list", { name: "Conversation" });
+  await expect(conversation.getByText("It trains reasoning with RL.")).toBeVisible();
+  await expect(chat(page).getByText("You’ve used your $10.00 of Gemini credit")).toBeVisible();
+  await expect(chat(page).getByRole("textbox", { name: "Ask a question about this paper" })).toBeDisabled();
+  await expect(chat(page).getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(chat(page).getByRole("button", { name: "Start over" })).toBeVisible();
+});
+
+test("a refusal for another reason shows that reason", async ({ page }) => {
   await mockChat(page, { state: "on", credit: 10, left: 5 }, () => ({ status: 403, json: { detail: { state: "declined" } } }));
   await page.goto(PAPER);
   const box = chat(page).getByRole("textbox", { name: "Ask a question about this paper" });
   await box.fill("A question");
   await box.press("Enter");
+  await expect(chat(page).getByText("wasn’t approved")).toBeVisible();
+  await expect(box).toBeDisabled();
+});
+
+test("a refusal from elsewhere isn't taken for Gemini being off", async ({ page }) => {
+  await mockChat(page, { state: "on", credit: 10, left: 5 }, () => ({ status: 403, json: { detail: "Not from this site" } }));
+  await page.goto(PAPER);
+  const box = chat(page).getByRole("textbox", { name: "Ask a question about this paper" });
+  await box.fill("A question");
+  await box.press("Enter");
   await expect(chat(page).getByText("The chat is off for your account.")).toBeVisible();
-  await expect(chat(page).getByText("Your Gemini credit is used up.")).toHaveCount(0);
   await expect(box).toBeEnabled();
 });
 
@@ -74,7 +100,7 @@ test("the welcome page shows the Gemini card above the sources", async ({ page }
   const card = page.getByRole("region", { name: "Gemini features" });
   await expect(card.getByText("Invite only")).toBeVisible();
   // make app's user is approved; without a Gemini key (CI), the card says there is none.
-  await expect(card.getByRole("status")).toContainText(/Gemini features are on|no Gemini key/);
+  await expect(card.getByRole("status")).toContainText(/Gemini features are on|used your|no Gemini key/);
 });
 
 test("the account page shows the Gemini state, and an admin the requests", async ({ page }) => {

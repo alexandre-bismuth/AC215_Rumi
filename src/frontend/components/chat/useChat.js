@@ -40,7 +40,10 @@ export function useChat(itemId, initial) {
   const [live, setLive] = useState(null); // the answer being written: { mode, text }
   const [draft, setDraft] = useState("");
   const [used, setUsed] = useState(initial.used);
-  const [usedUp, setUsedUp] = useState(false); // the Gemini credit ran out (403): no more questions
+  // Gemini for this user (src/api/invites.py). Not "on": the saved conversations show, read
+  // only. It changes when a question is refused for it (403), say once the credit runs out.
+  const [access, setAccess] = useState(initial.access);
+  const off = access.state !== "on";
   const [level, setLevel] = useState(initial.level);
   const [announcement, setAnnouncement] = useState(""); // read out by screen readers
   const controller = useRef(null);
@@ -50,7 +53,7 @@ export function useChat(itemId, initial) {
   // Suggested questions, for an empty conversation, once per mode, after the page shows: they
   // can take a second, and the page shouldn't wait for them.
   const empty = threads[mode].length === 0;
-  const wanted = initial.available && empty && suggestions[mode] === null;
+  const wanted = initial.available && !off && empty && suggestions[mode] === null;
   useEffect(() => {
     if (!wanted) return;
     let current = true;
@@ -134,11 +137,12 @@ export function useChat(itemId, initial) {
         setThreads((all) => ({ ...all, [m]: [...all[m], replaced] }));
       }
       if (response.status === 429) setUsed(initial.limit);
-      // src/api/chat.py refuses with { detail: { state } } once the Gemini credit is spent.
+      // src/api/chat.py refuses with { detail: { state } } when Gemini is off for this user, say
+      // once the credit is spent: the chat then shows why, and the request block.
       const refusal = response.status === 403 ? await response.json().catch(() => null) : null;
-      const usedUpNow = refusal?.detail?.state === "used_up";
-      if (usedUpNow) setUsedUp(true);
-      const notice = response.status === 429 ? "limit" : usedUpNow ? "used_up" : null;
+      const state = refusal?.detail?.state;
+      if (state) setAccess((current) => ({ ...current, state }));
+      const notice = response.status === 429 ? "limit" : state ? "off" : null;
       update(setNotices, m, notice ?? REFUSED[response.status] ?? REFUSED[503]);
       end = { status: "failed" };
       return finish();
@@ -198,7 +202,8 @@ export function useChat(itemId, initial) {
     draft,
     setDraft,
     used,
-    usedUp,
+    access,
+    off,
     level,
     announcement,
     send,
