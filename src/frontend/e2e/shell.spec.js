@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 test("the top bar and footer frame the page, and the API answers", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Rumi", exact: true })).toBeVisible();
-  await expect(page.getByRole("contentinfo").getByText("Today’s hottest signals, picked for your research.")).toBeVisible();
+  await expect(page.getByRole("contentinfo").getByText("Today’s hottest signals, without the clutter, picked for you.")).toBeVisible();
   await expect(page.getByRole("contentinfo").getByText("Rumi's server isn't answering")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Privacy" })).toBeVisible();
 });

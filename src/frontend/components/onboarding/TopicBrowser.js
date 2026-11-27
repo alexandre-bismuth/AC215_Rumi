@@ -23,7 +23,25 @@ const FIELDS = [
   ["Physics", () => true], // the rest: astro-ph, cond-mat, hep, physics, quant-ph…
 ];
 
+// The research areas and labs shown before "Show all": the hottest, then a spread across fields.
+// Search still finds every topic, and a followed one is always shown.
+const FEATURED = new Set([
+  // research areas
+  "reasoning-models", "large-language-models", "ai-agents", "rl-verifiable-rewards", "multimodal-models",
+  "interpretability", "retrieval-augmented-generation", "code-generation", "long-context", "mixture-of-experts",
+  "diffusion-models", "ai-safety", "world-models", "efficient-inference", "llm-evaluation", "robot-learning",
+  "computer-use-agents", "llm-memory", "preference-optimization", "research-agents", "tool-use", "math-reasoning",
+  "retrieval-and-embeddings", "recommender-systems", "question-answering", "knowledge-graphs", "fine-tuning",
+  "synthetic-data", "scaling-laws", "quantization", "alignment", "image-generation", "video-generation", "3d-vision",
+  "speech", "reinforcement-learning", "graph-neural-networks", "causal-inference", "time-series", "ai-for-science",
+  // labs and companies
+  "openai", "google-deepmind", "anthropic", "meta-ai", "deepseek", "qwen", "nvidia", "mistral-ai", "ai2",
+  "microsoft-research", "hugging-face", "stanford-ai", "google-research", "apple", "xai", "bytedance-seed",
+  "mit-csail", "berkeley-ai", "cmu", "tsinghua",
+]);
+
 export default function TopicBrowser({ topics, catalog = false }) {
+  const [all, setAll] = useState({ area: false, lab: false }); // "Show all" pressed, per kind
   const [followed, setFollowed] = useState(() => new Set(topics.filter((t) => t.followed).map((t) => t.id)));
   // Followed topics in the order they were followed here, so a new one shows at the end.
   const [order, setOrder] = useState(() => topics.filter((t) => t.followed));
@@ -61,6 +79,25 @@ export default function TopicBrowser({ topics, catalog = false }) {
       ))}
     </div>
   );
+  // One kind's topics: the featured and followed ones, or all of them once "Show all" is pressed.
+  const shortList = (kind, label) => {
+    const list = topics.filter((t) => t.kind === kind);
+    const shown = all[kind] ? list : list.filter((t) => FEATURED.has(t.id) || followed.has(t.id));
+    return (
+      <>
+        {chips(shown)}
+        {shown.length < list.length || all[kind] ? (
+          <button
+            type="button"
+            onClick={() => setAll((now) => ({ ...now, [kind]: !now[kind] }))}
+            className="self-start text-meta text-grey underline hover:text-ink"
+          >
+            {all[kind] ? "Show fewer" : `Show all ${list.length} ${label}`}
+          </button>
+        ) : null}
+      </>
+    );
+  };
   const categories = topics.filter((t) => t.kind === "category");
   const grouped = FIELDS.map(([name, test]) => [name, categories.filter((t) => test(t.id))]);
   const placed = new Set();
@@ -95,11 +132,11 @@ export default function TopicBrowser({ topics, catalog = false }) {
         <>
           <section aria-labelledby="areas" className="flex flex-col gap-3">
             <h2 id="areas" className="text-title font-semibold">Research areas</h2>
-            {chips(topics.filter((t) => t.kind === "area"))}
+            {shortList("area", "research areas")}
           </section>
           <section aria-labelledby="labs" className="flex flex-col gap-3">
             <h2 id="labs" className="text-title font-semibold">Labs and companies</h2>
-            {chips(topics.filter((t) => t.kind === "lab"))}
+            {shortList("lab", "labs and companies")}
           </section>
           <section aria-labelledby="arxiv" className="flex flex-col gap-3">
             <h2 id="arxiv" className="text-title font-semibold">arXiv categories</h2>

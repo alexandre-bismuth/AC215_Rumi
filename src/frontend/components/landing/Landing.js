@@ -66,8 +66,8 @@ export default function Landing() {
   return (
     <Page>
       <section className="flex max-w-3xl flex-col items-start gap-5 py-10 sm:py-16">
-        {/* 48 px from a tablet up; 32 px on a phone, where it takes three lines. */}
-        <PixelHeadline text="Today’s hottest signals, picked for your research." className="text-headline leading-tight text-ink sm:text-display" />
+        {/* 48 px from a tablet up; 32 px on a phone. */}
+        <PixelHeadline text="Today’s hottest signals, without the clutter, picked for you." className="text-headline leading-tight text-ink sm:text-display" />
         <p className="max-w-prose text-title text-grey">
           Tell Rumi what you work on. Each morning it reads the new papers and gives you a front
           page: the few closest to your work, and why each one is there.
