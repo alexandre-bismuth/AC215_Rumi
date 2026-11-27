@@ -11,8 +11,12 @@ import { requestGemini } from "@/app/actions";
 import { Button } from "@/components/ui";
 import { dollars } from "@/lib/format";
 
-// What each state says. "on" and "used_up" name the credit.
-function message({ state, credit, left }) {
+// What each state says. "on" and "used_up" name the credit. `available` is false where this copy
+// of Rumi has no Gemini key (a fresh clone): nothing to ask for there.
+function message({ state, credit, left, available }) {
+  if (available === false) {
+    return "This copy of Rumi has no Gemini key, so the Gemini features are off.";
+  }
   switch (state) {
     case "requested":
       return "You asked for the Gemini features: we approve each request by hand. Until then, Rumi works without them: paper titles instead of headlines, and no chat.";
@@ -49,7 +53,7 @@ export default function GeminiAccess({ initial, primary = true, intro }) {
     <div className="flex flex-col items-start gap-3">
       {intro && <p className="text-body text-ink">{intro}</p>}
       <p role="status" className="max-w-prose text-body text-grey">{message(access)}</p>
-      {access.state === "none" && (
+      {access.state === "none" && access.available !== false && (
         <Button variant={primary ? "primary" : "secondary"} onClick={ask} disabled={sending}>
           {sending ? "Sending…" : "Enable Gemini features"}
         </Button>

@@ -10,6 +10,7 @@ import { readEvents } from "./readEvents";
 
 const NETWORK = "Rumi's server isn't answering. Check your connection, then try again.";
 const REFUSED = {
+  403: "The chat is off for your account. Reload the page to see why.",
   404: "This paper is no longer in Rumi.",
   502: NETWORK,
   503: "Rumi can't answer right now. Try again in a minute.",
@@ -133,8 +134,11 @@ export function useChat(itemId, initial) {
         setThreads((all) => ({ ...all, [m]: [...all[m], replaced] }));
       }
       if (response.status === 429) setUsed(initial.limit);
-      if (response.status === 403) setUsedUp(true); // src/api/chat.py: Gemini is off for this user
-      const notice = { 429: "limit", 403: "used_up" }[response.status];
+      // src/api/chat.py refuses with { detail: { state } } once the Gemini credit is spent.
+      const refusal = response.status === 403 ? await response.json().catch(() => null) : null;
+      const usedUpNow = refusal?.detail?.state === "used_up";
+      if (usedUpNow) setUsedUp(true);
+      const notice = response.status === 429 ? "limit" : usedUpNow ? "used_up" : null;
       update(setNotices, m, notice ?? REFUSED[response.status] ?? REFUSED[503]);
       end = { status: "failed" };
       return finish();

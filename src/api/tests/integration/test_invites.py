@@ -107,8 +107,8 @@ def spend(name: str) -> list[dict]:
 
 
 def test_a_request_waits_for_an_admin_then_brings_ten_dollars(gemini):
-    assert state("grace") == {"state": "none", "credit": None, "left": None, "admin": False,
-                              "pending": None}  # fmt: skip
+    assert state("grace") == {"state": "none", "credit": None, "left": None, "available": True,
+                              "admin": False, "pending": None}  # fmt: skip
     assert client.post("/gemini/request", headers=as_("grace")).json()["state"] == "requested"
     assert client.post("/gemini/request", headers=as_("grace")).json()["state"] == "requested"
     assert state("ada")["pending"] == 1 and state("ada")["admin"] is True
@@ -118,8 +118,8 @@ def test_a_request_waits_for_an_admin_then_brings_ten_dollars(gemini):
         "grace@example.com", "github.com", "requested",
     )  # fmt: skip
     assert approve("grace").json()["status"] == "approved"
-    assert state("grace") == {"state": "on", "credit": 10.0, "left": 10.0, "admin": False,
-                              "pending": None}  # fmt: skip
+    assert state("grace") == {"state": "on", "credit": 10.0, "left": 10.0, "available": True,
+                              "admin": False, "pending": None}  # fmt: skip
     assert state("ada")["pending"] == 0
     assert approve("grace").status_code == 409  # a second click grants nothing more
 
@@ -202,8 +202,8 @@ def test_once_the_credit_is_spent_the_features_turn_off(gemini, monkeypatch):
     response = client.post(f"/chat/{PAPER}", json={"mode": "paper", "text": "Why?"},
                            headers=headers)  # fmt: skip
     assert response.status_code == 200  # $2.25 for the answer, $0.75 left: the follow-ups run
-    assert state("grace") == {"state": "used_up", "credit": 3.0, "left": 0.0, "admin": False,
-                              "pending": None}  # fmt: skip
+    assert state("grace") == {"state": "used_up", "credit": 3.0, "left": 0.0, "available": True,
+                              "admin": False, "pending": None}  # fmt: skip
     response = client.post(f"/chat/{PAPER}", json={"mode": "paper", "text": "And?"},
                            headers=headers)  # fmt: skip
     assert response.status_code == 403 and response.json()["detail"] == {"state": "used_up"}
@@ -233,3 +233,8 @@ def test_deleting_the_account_removes_the_request_and_spend(gemini):
     client.get(f"/chat/{PAPER}/suggestions?mode=paper", headers=as_("grace"))
     assert client.delete("/me", headers=as_("grace")).status_code == 204
     assert spend("grace") == [] and state("grace")["state"] == "none"
+
+
+def test_a_copy_without_a_gemini_key_says_so(gemini, monkeypatch):
+    monkeypatch.delenv("SUGGEST_MODEL")
+    assert state("grace")["available"] is False

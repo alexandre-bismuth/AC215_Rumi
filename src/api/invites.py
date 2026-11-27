@@ -86,6 +86,7 @@ class Access(BaseModel):
     state: State
     credit: float | None = None  # dollars granted, once approved
     left: float | None = None  # dollars left, once approved
+    available: bool = True  # False where this copy has no Gemini key (a fresh clone, CI)
     admin: bool = False
     pending: int | None = None  # requests waiting, for admins only
 
@@ -167,8 +168,12 @@ def require_admin(user: User) -> None:
 
 @router.get("/gemini")
 def get_access(user: CurrentUser) -> Access:
-    """The user's Gemini state; for an admin, also how many requests are waiting."""
+    """The user's Gemini state, and whether this copy can call Gemini at all; for an admin, also
+    how many requests are waiting."""
+    import llm  # here, not at the top: llm.py imports this module
+
     result = access(user.id)
+    result.available = llm.available("suggest")
     if user.id in admins():
         with search.connect() as conn:
             result.pending = conn.execute(
