@@ -89,7 +89,7 @@ class Provider:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request)
         key = f"{request.method} {request.url.host}{request.url.path}"
-        if key.endswith(("/grant", "/oauth/revoke")):
+        if key.endswith(("/grant", "/gh-id/token", "/oauth/revoke")):
             self.revoked.append(json.loads(request.content))
             return httpx.Response(204 if "github" in key else 200, json={})
         if key == "GET slack.com/api/auth.revoke":
@@ -220,7 +220,9 @@ def test_github_without_picked_repositories_sends_the_user_to_install_the_app(cl
     answer = finish(client, "github").json()
     assert answer["install"] == "https://github.com/apps/rumi-papers/installations/new"
     assert answer["source"] is None and stored(db) == []
-    assert provider.revoked  # signing in again after installing makes a new token
+    # The token is revoked, but not the grant: after installing, GitHub signs the user in again
+    # without a second "Authorize".
+    assert provider.revoked and provider.calls("/gh-id/token") and not provider.calls("/grant")
 
 
 def test_a_failed_read_still_revokes_the_token(client, provider, db, caplog):

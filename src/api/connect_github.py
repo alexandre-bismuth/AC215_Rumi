@@ -88,6 +88,9 @@ def read(http: httpx.Client, settings: dict, token: dict) -> Read | None:
         ).raise_for_status()
         repos.update((repo["full_name"], repo) for repo in listed.json()["repositories"])
     if not repos:
+        token["keep_grant"] = (
+            True  # they sign in again right after installing: no second "Authorize"
+        )
         return None
     newest = sorted(repos.values(), key=lambda repo: repo.get("pushed_at") or "", reverse=True)
     parts = []
@@ -134,12 +137,14 @@ def files(http: httpx.Client, token: dict, repo: dict) -> list[str]:
 
 
 def revoke(http: httpx.Client, settings: dict, token: dict) -> None:
-    """Delete the user's grant: their token, and the refresh token GitHub gives with it. The
-    next connection asks them to sign in again."""
+    """Delete the user's grant: their token, and the refresh token GitHub gives with it, so the
+    next connection asks them to authorize Rumi again. Before they have installed the app, only
+    the token: GitHub signs them in again once it's installed, without asking a second time."""
+    path = "token" if token.get("keep_grant") else "grant"
     try:
         http.request(
             "DELETE",
-            f"{API}/applications/{settings['client_id']}/grant",
+            f"{API}/applications/{settings['client_id']}/{path}",
             auth=(settings["client_id"], settings["client_secret"]),
             json={"access_token": token["token"]},
             headers={"Accept": "application/vnd.github+json"},
