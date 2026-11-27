@@ -33,6 +33,16 @@ test("the front page leads with a top pick and says why", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Your topics today" })).toBeVisible();
 });
 
+test("the top pick's paper page says why in the same box, without a heading", async ({ page }) => {
+  await page.goto("/");
+  const why = lead(page).getByText(/^(You follow |Close to your research description)/);
+  const reason = await why.textContent();
+  await lead(page).getByRole("link", { name: "Ask about this paper" }).click();
+  await expect(page).toHaveURL(/\/items\/arxiv:/);
+  await expect(page.getByRole("main").getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Why it's here" })).toHaveCount(0);
+});
+
 test("a source filter is a link that marks itself as chosen", async ({ page }) => {
   await page.goto("/");
   const arxiv = page.getByRole("navigation", { name: "Sources" }).getByRole("link", { name: "arXiv" });
