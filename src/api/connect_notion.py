@@ -8,7 +8,7 @@ import time
 from urllib.parse import urlencode
 
 import httpx
-from connectors import MAX_TEXT, NothingPicked, Read, clean, plural
+from connectors import MAX_TEXT, NothingPicked, Read, SourceError, clean, plural
 
 log = logging.getLogger("connect")
 
@@ -110,6 +110,8 @@ def read(http: httpx.Client, settings: dict, token: dict) -> Read:
             "POST", "/search", json=body | ({"start_cursor": cursor} if cursor else {})
         )
         if not found:
+            if not pages:  # refused or slowed down at once: not "nothing picked"
+                raise SourceError("Notion didn't answer. Try again in a minute.")
             break
         pages += found["results"]
         if not found.get("has_more"):

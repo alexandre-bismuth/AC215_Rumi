@@ -293,6 +293,13 @@ def test_notion_with_no_page_picked_says_so(client, provider, db):
     assert provider.revoked and stored(db) == []
 
 
+@pytest.mark.parametrize("status", [400, 403, 429])
+def test_notion_refusing_the_search_is_a_failure_not_an_empty_pick(client, provider, status):
+    provider.answers["POST api.notion.com/v1/search"] = httpx.Response(status)
+    assert finish(client, "notion").json()["detail"] == "failed"
+    assert provider.revoked
+
+
 @pytest.mark.parametrize("status", [429, 404])
 def test_notion_keeps_what_it_read_when_slowed_down_or_refused_a_block(
     client, provider, db, status
