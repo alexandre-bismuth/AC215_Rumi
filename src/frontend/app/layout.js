@@ -41,15 +41,17 @@ export const viewport = { colorScheme: "dark", themeColor: "#0F1216" };
 // in the footer is always current.
 export const dynamic = "force-dynamic";
 
-// The footer's API status. It waits for GET /health (up to 10 s), so it sits in a <Suspense>:
-// the page is sent without waiting for it, and the status fills in when it is known. The class
-// names are what the system tests look for.
+// The footer's API status: nothing while the API answers, a red line when it doesn't. It waits
+// for GET /health (up to 10 s), so it sits in a <Suspense>: the page is sent without waiting for
+// it, and the line fills in if needed. The class name is what the tests look for.
 async function ApiStatus() {
-  const apiUp = await isApiUp();
+  if (await isApiUp()) {
+    return null;
+  }
   return (
-    <span className={`inline-flex items-center gap-2 ${apiUp ? "status-ok" : "status-down text-red"}`}>
-      <span aria-hidden="true" className={`size-2 rounded-full ${apiUp ? "bg-grey" : "bg-red"}`} />
-      {apiUp ? "All systems working" : "Rumi's server isn't answering"}
+    <span className="status-down inline-flex items-center gap-2 text-red">
+      <span aria-hidden="true" className="size-2 rounded-full bg-red" />
+      Rumi&apos;s server isn&apos;t answering
     </span>
   );
 }
@@ -91,7 +93,7 @@ export default async function RootLayout({ children }) {
               <Link href="/privacy" className="text-grey hover:text-ink">Privacy</Link>
               <Link href="/terms" className="text-grey hover:text-ink">Terms</Link>
             </nav>
-            <Suspense fallback={<span>Checking the server…</span>}>
+            <Suspense fallback={null}>
               <ApiStatus />
             </Suspense>
           </div>

@@ -35,7 +35,7 @@ def test_home_page_answers_and_reaches_the_api():
     # Onboarding for a new user, else their front page: / redirects (src/frontend/app/page.js).
     response = httpx.get(FRONTEND, timeout=TIMEOUT, follow_redirects=True)
     assert response.status_code == 200
-    assert "status-ok" in response.text  # the footer's "All systems working"
+    assert "status-down" not in response.text  # the footer's "Rumi's server isn't answering"
 
 
 def test_onboarding_page_asks_what_the_user_works_on():
