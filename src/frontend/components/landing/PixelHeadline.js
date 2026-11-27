@@ -9,9 +9,9 @@
 import { Geist_Pixel } from "next/font/google";
 import { useEffect, useRef, useState } from "react";
 
-// Loaded here, not in the layout, so only this page downloads it. block: until it arrives (it is
-// preloaded), the headline waits rather than showing another font and jumping when it swaps; so
-// no fallback font is sized to match it.
+// Loaded here, not in the layout, so only the pages that can show the landing (/ and /about)
+// preload it (17 kB). block: until it arrives, the headline waits rather than showing another font
+// first; so no fallback font is sized to match it.
 const pixel = Geist_Pixel({
   weight: "400",
   subsets: ["latin"],
