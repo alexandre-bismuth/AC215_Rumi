@@ -5,9 +5,11 @@ No test goes on the internet: name lookups and HTTP answers are stubbed.
 """
 
 import functools
+import io
 import ipaddress
 import socket
 import types
+import zipfile
 
 import connectors
 import httpx
@@ -209,49 +211,128 @@ def test_unreadable_pdfs_say_why(data, message):
         connectors.read_pdf(data, "x.pdf")
 
 
-# --- GitHub and Semantic Scholar ---
+# --- Other files ---
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+
+
+def make_zip(parts: dict[str, str]) -> bytes:
+    """A zip of these files, as Word, PowerPoint and OpenDocument files are."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in parts.items():
+            archive.writestr(name, text)
+    return out.getvalue()
+
+
+def make_docx(*paragraphs: str) -> bytes:
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    return make_zip({"word/document.xml": f"<w:document {W}><w:body>{body}</w:body></w:document>"})
+
+
+def test_a_word_document_is_read_paragraph_by_paragraph():
+    read = connectors.read_file(make_docx("Dense retrieval", "for recommender systems"), "cv.docx")
+    assert (read.title, read.detail) == ("cv.docx", "5 words")
+    assert read.text == "Dense retrieval\nfor recommender systems"
+
+
+def test_slides_are_read_in_order_and_counted():
+    slide = "<p:sld xmlns:p='p' {a}><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>"
+    data = make_zip({
+        "ppt/presentation.xml": "<p:presentation xmlns:p='p'/>",
+        "ppt/slides/slide10.xml": slide.format(a=A, text="Ten"),
+        "ppt/slides/slide2.xml": slide.format(a=A, text="Two"),
+    })  # fmt: skip
+    read = connectors.read_file(data, "talk.pptx")
+    assert (read.detail, read.text) == ("2 slides", "Two\nTen")
+
+
+def test_an_opendocument_text_is_read_with_its_headings():
+    ns = 'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"'
+    content = f"<office:document-content xmlns:office='o' {ns}><text:h>Methods</text:h>" \
+              "<text:p>We fine-tune <text:span>embeddings</text:span>.</text:p></office:document-content>"  # fmt: skip
+    read = connectors.read_file(make_zip({"content.xml": content}), "notes.odt")
+    assert read.text == "Methods\nWe fine-tune embeddings."
 
 
 @pytest.mark.parametrize(
-    "value", ["ada", "@ada", "https://github.com/ada", "github.com/ada/rumi", " ada "]
-)
-def test_github_usernames_are_found_in_what_users_type(value):
-    assert connectors.github_user(value) == "ada"
+    ("data", "name", "text"),
+    [(b"# Ideas\nLate interaction", "ideas.md", "# Ideas\nLate interaction"),
+     (b"\\section{Intro} RAG", "paper.tex", "\\section{Intro} RAG"),
+     ("Caf\u00e9 notes".encode("utf-16"), "notes.txt", "Caf\u00e9 notes"),
+     (b"<title>Lab</title><script>x()</script><p>Robotics</p>", "lab.html", "Lab\nRobotics")],
+)  # fmt: skip
+def test_text_markdown_latex_and_html_files_are_read(data, name, text):
+    assert connectors.read_file(data, name).text == text
 
 
-@pytest.mark.parametrize("value", ["", "-ada", "a" * 40, "ada lovelace", "../etc"])
-def test_impossible_github_usernames_are_refused(value):
-    with pytest.raises(connectors.SourceError):
-        connectors.github_user(value)
+def test_a_file_is_known_by_its_bytes_not_its_name():
+    assert connectors.read_file(make_pdf("Parsing"), "cv.txt").detail == "1 page"
+    assert connectors.read_file(make_docx("Parsing"), "cv").text == "Parsing"
 
 
-def test_github_reads_own_repositories_and_their_readmes(web):
-    api = "https://api.github.com/users/ada/repos?type=owner&sort=pushed&per_page=100"
-    web.pages[api] = httpx.Response(200, json=[
-        {"name": "rumi", "full_name": "ada/rumi", "fork": False, "description": "Paper recommender",
-         "topics": ["retrieval"]},
-        {"name": "linux", "full_name": "ada/linux", "fork": True, "description": "A fork"},
-    ])  # fmt: skip
-    web.pages["https://raw.githubusercontent.com/ada/rumi/HEAD/README.md"] = httpx.Response(
-        200, text="# Rumi\nRanks arXiv papers."
-    )
-    read = connectors.github("ada")
-    assert (read.title, read.detail, read.url) == (
-        "github.com/ada", "1 repository", "https://github.com/ada"
-    )  # fmt: skip
-    assert read.text == "rumi. Paper recommender. Topics: retrieval\n# Rumi\nRanks arXiv papers."
-
-
-@pytest.mark.parametrize(("status", "message"), [(404, "no user named ada"), (403, "limiting")])
-def test_github_errors_say_what_to_do(web, status, message):
-    api = "https://api.github.com/users/ada/repos?type=owner&sort=pushed&per_page=100"
-    web.pages[api] = httpx.Response(status)
+@pytest.mark.parametrize(
+    ("data", "name", "message"),
+    [(b"\xd0\xcf\x11\xe0 old Word", "cv.doc", "Save it as a PDF or .docx"),
+     (b"\x89PNG\r\n\x00\x00", "photo.png", "Rumi reads PDF, Word"),
+     (b"MZ\x00\x00", "notes.txt", "Rumi reads PDF, Word"),
+     (make_zip({"a.txt": "x"}), "archive.zip", "Rumi reads PDF, Word"),
+     (b"PK\x03\x04 broken", "cv.docx", "Is it damaged"),
+     (b"  \n ", "empty.md", "empty")],
+)  # fmt: skip
+def test_other_and_broken_files_say_what_to_do(data, name, message):
     with pytest.raises(connectors.SourceError, match=message):
-        connectors.github("ada")
+        connectors.read_file(data, name)
+
+
+def test_xml_with_entities_is_refused_before_it_is_parsed():
+    bomb = '<!DOCTYPE d [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;">]>' \
+           f"<w:document {W}><w:p><w:r><w:t>&b;</w:t></w:r></w:p></w:document>"  # fmt: skip
+    with pytest.raises(connectors.SourceError, match="Rumi reads PDF, Word"):
+        connectors.read_file(make_zip({"word/document.xml": bomb}), "cv.docx")
+
+
+def test_a_zip_that_unpacks_past_the_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(connectors, "MAX_XML_BYTES", 1_000)
+    with pytest.raises(connectors.SourceError, match="too big"):
+        connectors.read_file(make_docx("word " * 500), "long.docx")
+
+
+# --- Semantic Scholar ---
+
+AUTHOR = "https://api.semanticscholar.org/graph/v1/author/"
+FIELDS = "fields=name%2Caffiliations%2CpaperCount%2ChIndex"
+
+
+def test_semantic_scholar_finds_authors_by_name(web):
+    web.pages[f"{AUTHOR}search?query=Ada+Lovelace+Byron&{FIELDS}&limit=8"] = httpx.Response(
+        200, json={"total": 1, "data": [{"authorId": "1741101", "name": "Ada Lovelace",
+                   "affiliations": ["Analytical Engine"], "paperCount": 2, "hIndex": 1}]},
+    )  # fmt: skip
+    assert connectors.scholar_search("  Ada Lovelace-Byron ") == [
+        {"id": "1741101", "name": "Ada Lovelace", "affiliations": ["Analytical Engine"],
+         "papers": 2, "h_index": 1},
+    ]  # fmt: skip
+
+
+def test_a_pasted_author_link_finds_that_author_only(web):
+    web.pages[f"{AUTHOR}1741101?{FIELDS}"] = httpx.Response(
+        200, json={"authorId": "1741101", "name": "Ada Lovelace", "affiliations": None}
+    )
+    found = connectors.scholar_search("https://www.semanticscholar.org/author/Ada-Lovelace/1741101")
+    assert found == [{"id": "1741101", "name": "Ada Lovelace", "affiliations": [], "papers": 0,
+                      "h_index": 0}]  # fmt: skip
+
+
+def test_a_busy_semantic_scholar_says_so(web):
+    web.pages[f"{AUTHOR}search?query=Ada&{FIELDS}&limit=8"] = httpx.Response(429)
+    with pytest.raises(connectors.SourceError, match="busy"):
+        connectors.scholar_search("Ada")
 
 
 def test_semantic_scholar_reads_an_authors_newest_papers(web):
-    base = "https://api.semanticscholar.org/graph/v1/author/1741101"
+    base = f"{AUTHOR}1741101"
     web.pages[f"{base}?fields=name%2CpaperCount"] = httpx.Response(
         200, json={"name": "Ada Lovelace", "paperCount": 2}
     )
@@ -262,11 +343,13 @@ def test_semantic_scholar_reads_an_authors_newest_papers(web):
             {"title": "New", "year": 2026, "venue": "", "abstract": None},
         ]},
     )  # fmt: skip
-    read = connectors.scholar("https://www.semanticscholar.org/author/Ada-Lovelace/1741101")
+    read = connectors.scholar("1741101")
     assert (read.title, read.detail) == ("Ada Lovelace", "2 papers")
     assert read.text == "New (2026).\nOld (ACL, 2019). Parsing."
+    assert read.url == "https://www.semanticscholar.org/author/1741101"
 
 
-def test_semantic_scholar_needs_an_author_link():
-    with pytest.raises(connectors.SourceError, match="author page"):
-        connectors.scholar("https://www.semanticscholar.org/paper/abc")
+@pytest.mark.parametrize("author_id", ["", "abc", "1/papers", "1" * 21])
+def test_only_an_author_id_is_read(author_id):
+    with pytest.raises(connectors.SourceError, match="Pick yourself"):
+        connectors.scholar(author_id)
