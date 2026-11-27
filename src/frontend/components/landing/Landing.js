@@ -66,7 +66,7 @@ export default function Landing() {
     <Page>
       <section className="flex max-w-3xl flex-col items-start gap-5 py-10 sm:py-16">
         <h1 className="font-serif text-headline font-normal leading-tight text-ink">
-          Today’s arXiv papers, picked for your research.
+          Today’s hottest signals, picked for your research.
         </h1>
         <p className="max-w-prose text-title text-grey">
           Tell Rumi what you work on. Each morning it reads the new papers and gives you a front

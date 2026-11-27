@@ -87,7 +87,7 @@ export default async function RootLayout({ children }) {
         <footer className="border-t border-line">
           <div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-6 text-meta text-grey sm:px-10">
             <span className="font-serif text-body font-semibold text-ink">Rumi</span>
-            <span>Today’s arXiv papers, picked for your research.</span>
+            <span>Today’s hottest signals, picked for your research.</span>
             <nav aria-label="Footer" className="flex gap-5 sm:ml-auto">
               <Link href="/about" className="text-grey hover:text-ink">About</Link>
               <Link href="/privacy" className="text-grey hover:text-ink">Privacy</Link>
