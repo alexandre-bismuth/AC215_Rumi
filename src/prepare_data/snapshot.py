@@ -5,7 +5,8 @@ label (1 = 👍, 0 = 👎), rated_at. Ids carry their source, as everywhere in R
 arxiv:2410.01234, scholar_inbox:7318.
 
 A snapshot is never edited: writing into a folder that already holds one fails, so a new
-version needs a new name. manifest.json is written last, so a folder without one is incomplete.
+version needs a new name. manifest.json is written last, so a folder without one is incomplete:
+a run stopped halfway, whose files a retry rewrites.
 """
 
 import hashlib
@@ -15,7 +16,6 @@ from pathlib import Path
 import pandas as pd
 
 SPLITS = ["train", "val", "test"]
-FILES = [f"{name}.jsonl" for name in SPLITS] + ["manifest.json"]
 
 
 def sha256(path: Path) -> str:
@@ -24,10 +24,18 @@ def sha256(path: Path) -> str:
 
 
 def ensure_new(out: Path) -> None:
-    """Stop before any work if `out` already holds a snapshot."""
-    existing = [name for name in FILES if (out / name).exists()]
-    if existing:
-        raise SystemExit(f"{out} already holds {', '.join(existing)}: pick a new snapshot name")
+    """Stop before any work if `out` already holds a whole snapshot (its manifest)."""
+    if (out / "manifest.json").exists():
+        raise SystemExit(f"{out} already holds a snapshot: pick a new snapshot name")
+
+
+def write_whole(path: Path, lines) -> None:
+    """Write to a temporary name, then rename: a run stopped halfway (on the bucket mount too)
+    leaves no half file."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    with tmp.open("w") as f:
+        f.writelines(lines)
+    tmp.replace(path)
 
 
 def snapshot_rows(
@@ -55,16 +63,14 @@ def snapshot_rows(
 
 def write_snapshot(out: Path, rows_by_split: dict[str, list[dict]], manifest: dict) -> dict:
     """Write the three JSONL files, then manifest.json with each file's row count and checksum."""
+    ensure_new(out)  # never over a whole snapshot
     out.mkdir(parents=True, exist_ok=True)
     files = {}
     for name in SPLITS:
         path = out / f"{name}.jsonl"
-        with path.open("x") as f:  # "x" fails rather than overwrite
-            for row in rows_by_split[name]:
-                f.write(json.dumps(row) + "\n")  # ASCII-only JSON: no encoding surprises
+        # ASCII-only JSON: no encoding surprises
+        write_whole(path, (json.dumps(row) + "\n" for row in rows_by_split[name]))
         files[path.name] = {"rows": len(rows_by_split[name]), "sha256": sha256(path)}
     manifest = {**manifest, "files": files}
-    with (out / "manifest.json").open("x") as f:
-        json.dump(manifest, f, indent=2)
-        f.write("\n")
+    write_whole(out / "manifest.json", [json.dumps(manifest, indent=2) + "\n"])
     return manifest

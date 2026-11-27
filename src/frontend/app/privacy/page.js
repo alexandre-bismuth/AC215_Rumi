@@ -1,0 +1,81 @@
+// URL: /privacy — what Rumi keeps, who processes it, and how to delete it. Public. Keep it true:
+// a new table or a new service that receives user data changes this page.
+import Link from "next/link";
+import Prose, { Part } from "@/components/legal/Prose";
+
+export const metadata = {
+  title: "Privacy",
+  description: "What Rumi keeps about you, who processes it, and how to delete it.",
+};
+
+export default function PrivacyPage() {
+  return (
+    <Prose title="Privacy" lead="Rumi is a student project. It keeps what it needs to pick papers for you, and nothing for anyone else. Last updated 26 November 2026.">
+      <Part title="What Rumi keeps">
+        <ul>
+          <li><strong>Your account:</strong> your email address, and the account number Firebase gives your sign-in. Never a password: Google or GitHub checks it.</li>
+          <li><strong>Your research:</strong> the description you write, the topics you follow, and the sources you add. From an uploaded PDF, Rumi keeps the text, not the file.</li>
+          <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
+          <li><strong>Your settings:</strong> the weekly email (on or off, the day, the time) and your time zone.</li>
+        </ul>
+        <p>Rumi has no ads, no analytics and no trackers, and sells nothing.</p>
+      </Part>
+
+      <Part title="How it is used">
+        <ul>
+          <li>To rank each day’s papers for you, and to say why each one is there.</li>
+          <li>To answer your questions in a paper’s chat.</li>
+          <li>To send you the weekly email, only if you turn it on. Rumi doesn’t send it yet.</li>
+        </ul>
+        <p>
+          Only you see your data in the app. The students who run Rumi can reach the database to
+          keep it working. Visitors who aren’t signed in see a fixed example made from public arXiv
+          papers, never anyone’s data.
+        </p>
+      </Part>
+
+      <Part title="Who processes it">
+        <ul>
+          <li><strong>Google Cloud</strong> runs Rumi and its database, in the United States.</li>
+          <li><strong>Firebase Authentication</strong> (Google) handles sign-in. It keeps what Google or GitHub shares with it: your email address, name and profile photo. Rumi uses only the email address.</li>
+          <li>
+            <strong>Gemini</strong> (Google Cloud’s Vertex AI) writes summaries and answers chats.
+            To answer you, it receives the paper, your question and, when you ask about your own
+            research, your description, topics and sources. Under Google Cloud’s terms, Google
+            doesn’t use them to train its models; it may keep them up to 24 hours to answer faster,
+            and log them to detect abuse.
+          </li>
+        </ul>
+        <p>
+          Rumi’s own logs record errors and how much each Gemini call used, never your description,
+          sources or chats. Google Cloud also logs each page request: its address, which includes
+          what you search for, and the IP address it came from.
+        </p>
+      </Part>
+
+      <Part title="Cookies">
+        <p>
+          One cookie keeps you signed in. Firebase also keeps your sign-in in this browser’s
+          storage. Nothing else is stored, and nothing tracks you across sites.
+        </p>
+      </Part>
+
+      <Part title="Deleting your data">
+        <p>
+          In your <Link href="/account">account</Link>, “Delete my data” deletes all of the above at
+          once. It can’t be undone. Once Google or GitHub confirms it’s you, it also deletes your
+          sign-in at Firebase; if that step fails, sign in again and delete once more. Until then,
+          Rumi keeps your data for as long as you have an account.
+        </p>
+      </Part>
+
+      <Part title="Questions">
+        <p>
+          Rumi is made by students in Harvard’s AC215 course. Its code is public on{" "}
+          <a href="https://github.com/alexandre-bismuth/AC215_Rumi">GitHub</a>, where you can
+          ask about this page. Please don’t put personal details there.
+        </p>
+      </Part>
+    </Prose>
+  );
+}

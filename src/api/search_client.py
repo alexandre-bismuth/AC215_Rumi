@@ -12,6 +12,9 @@ search.search() returns chunks; the digest shows papers. So live mode groups the
 paper, keeps each paper's best chunk, and reads the paper's abstract and category from the
 items table, plus its first figures from the figures table. For now, the summary and description
 are the start of the abstract, and the reasons quote the passage closest to the profile.
+
+A user's profile is embedded once: its vector is stored with it (accounts.py) and reused until the
+text or the model changes, so the front page doesn't wake the GPU every time.
 """
 
 import json
@@ -20,6 +23,7 @@ import textwrap
 from datetime import date
 from pathlib import Path
 
+import accounts
 import search as retrieval
 from models import Figure, Item
 
@@ -29,11 +33,12 @@ MOCK_FILE = Path(__file__).parent / "mock_items.json"
 # paper often fill the top ranks and we need enough distinct papers.
 CHUNKS = retrieval.CANDIDATES
 
-# A paper whose best passage scores below this isn't shown: the digest would otherwise always fill
-# its 5 places, however far the papers are from the profile. 0.60 because unrelated papers score
-# up to ~0.67 and related ones down to ~0.55 on full text: on 8 test profiles (11/12), it raised
-# the share of related papers in the top 5 from 0.46 to 0.67, and the top 5 lost 1 related of 17.
-MIN_SCORE = 0.60
+# A paper whose best passage scores below this isn't shown: the front page would otherwise always
+# fill its places, however far the papers are from the profile. First 0.60, measured on short
+# descriptions (11/12, ADR 0035). The profile text now also holds the topics and a summary of the
+# sources (ADR 0051), which scores lower: on the example day a retrieval profile had 3 papers at
+# 0.60 and 9 at 0.55, all related, while an unrelated biology profile had 1 paper at 0.55 (11/26).
+MIN_SCORE = 0.55
 
 ITEMS_SQL = """
 SELECT item_id, title, abstract, published_at, details
@@ -41,8 +46,8 @@ FROM items
 WHERE item_id = ANY(%s)
 """
 
-# The paper page shows 1 to 3 figures: the first ones by number, since Figure 1 is often the
-# paper's overview. Every row of the figures table has an image URL.
+# A paper shows 1 to 3 figures (the front page its first): the first ones by number, since
+# Figure 1 is often the paper's overview. Every row of the figures table has an image URL.
 MAX_FIGURES = 3
 FIGURES_SQL = """
 SELECT item_id, caption, url
@@ -51,10 +56,15 @@ WHERE item_id = ANY(%s)
 ORDER BY item_id, number
 """
 
-# Each user's reasons from their last live search, by user id then paper id, so the detail page
-# can show its closest passage without searching again. Paper text only, never the query. A new
-# search replaces the user's reasons, so each user keeps one digest's worth.
-_reasons: dict[str, dict[str, tuple[str, str]]] = {}
+# The paper's passage closest to the user's stored profile vector, for the detail page's reasons:
+# the passage the front page quoted, without searching again.
+CLOSEST_SQL = """
+SELECT c.section_path, c.text, (1 - (c.embedding <=> p.embedding))::float AS score
+FROM chunks c JOIN profiles p ON p.user_id = %s AND p.embedding_model = %s
+WHERE c.item_id = %s
+ORDER BY c.embedding <=> p.embedding
+LIMIT 1
+"""
 
 
 def _mode() -> str:
@@ -102,31 +112,37 @@ def _to_item(row: dict) -> Item:
     )
 
 
-def _reasons_for(result: retrieval.Result) -> tuple[str, str]:
-    """Placeholder reasons from the best chunk: where it is in the paper, and what it says."""
-    where = " > ".join(result.section_path) or "the title block"
-    excerpt = textwrap.shorten(" ".join(result.text.split()), 400, placeholder=" ...")
-    return f"Closest passage: {where}", f"From {where}: “{excerpt}”"
+def _with_reasons(item: Item, section_path: list[str], text: str) -> Item:
+    """The item with placeholder reasons from its best chunk: where it is, and what it says."""
+    where = " > ".join(section_path) or "the title block"
+    excerpt = textwrap.shorten(" ".join(text.split()), 400, placeholder=" ...")
+    return item.model_copy(update={"reason_short": f"Closest passage: {where}",
+                                   "reason_long": f"From {where}: “{excerpt}”"})  # fmt: skip
+
+
+def _profile_vector(user_id: str, interests: str) -> list[float]:
+    """The profile's stored vector, or, if its text or the model changed, a new one, stored."""
+    vector = accounts.stored_vector(user_id, interests)
+    if vector is None:
+        vector = retrieval.embed_profile(interests)
+        accounts.store_vector(user_id, interests, vector)
+    return vector
 
 
 def _live_search(query: str, limit: int, user_id: str) -> list[Item]:
+    # A user's query is their profile (build_digest, the home): its vector is stored.
+    vector = _profile_vector(user_id, query) if user_id else None
     # Chunks come best first, so the first chunk seen for a paper is its best one.
     best: dict[str, retrieval.Result] = {}
-    for result in retrieval.search(query, CHUNKS):
+    for result in retrieval.search(query, CHUNKS, vector=vector):
         if result.score >= MIN_SCORE:
             best.setdefault(result.item_id, result)
     ids = list(best)[:limit]
 
+    # A paper whose day was reloaded since the search has no row any more: it is left out.
     rows = _paper_rows(ids)
-    items = []
-    _reasons[user_id] = {}
-    for item_id in ids:
-        reason_short, reason_long = _reasons_for(best[item_id])
-        _reasons[user_id][item_id] = (reason_short, reason_long)
-        item = _to_item(rows[item_id])
-        items.append(item.model_copy(update={"reason_short": reason_short,
-                                             "reason_long": reason_long}))  # fmt: skip
-    return items
+    return [_with_reasons(_to_item(rows[i]), best[i].section_path, best[i].text)
+            for i in ids if i in rows]  # fmt: skip
 
 
 def day() -> str:
@@ -154,7 +170,7 @@ def must_see(limit: int = 5) -> list[Item]:
 
 
 def get_item(item_id: str, user_id: str = "") -> Item | None:
-    """One paper by id, with the reasons of this user's last search, or None if it doesn't exist."""
+    """One paper by id, with its reasons for this user, or None if it doesn't exist."""
     if _mode() == "mock":
         return next((item for item in _mock_items() if item.id == item_id), None)
 
@@ -165,6 +181,19 @@ def get_item(item_id: str, user_id: str = "") -> Item | None:
     row = _paper_rows([item_id]).get(item_id)
     if row is None:
         return None
-    reason_short, reason_long = _reasons.get(user_id, {}).get(item_id, (None, None))
-    return _to_item(row).model_copy(update={"reason_short": reason_short,
-                                            "reason_long": reason_long})  # fmt: skip
+    with retrieval.connect() as conn:
+        closest = conn.execute(CLOSEST_SQL, (user_id, retrieval.EMBED_MODEL, item_id)).fetchone()
+    # Reasons only where the front page would have shown the paper: close enough to the profile.
+    if closest and closest["score"] >= MIN_SCORE:
+        return _with_reasons(_to_item(row), closest["section_path"], closest["text"])
+    return _to_item(row)
+
+
+def get_items(item_ids: list[str]) -> list[Item]:
+    """Several papers by id, in that order, leaving out those that don't exist (Saved, search)."""
+    if _mode() == "mock":
+        found = {item.id: item for item in _mock_items()}
+    else:
+        found = {item.id: item for item in must_see(limit=100)}  # mock in both modes, as above
+        found |= {i: _to_item(row) for i, row in _paper_rows(item_ids).items()}
+    return [found[i] for i in item_ids if i in found]

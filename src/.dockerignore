@@ -1,4 +1,5 @@
-# Keep local virtual environments and caches out of the images.
+# Keep local virtual environments, caches and tests out of the images.
 **/.venv
 **/__pycache__
 frontend
+**/tests

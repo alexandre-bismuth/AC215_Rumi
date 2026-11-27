@@ -45,8 +45,14 @@ def chunk(item_id: str, n: int, section_path: list[str]) -> retrieval.Result:
     )  # fmt: skip
 
 
+# The passage of a paper closest to the user's stored profile vector (search_client.CLOSEST_SQL).
+CLOSEST = {"section_path": ["3 Method"], "text": "Passage 1 of arxiv:2610.00001.", "score": 0.99}
+
+
 class FakeConnection:
-    """The items table's latest day, for search_client.day()."""
+    """The items table's latest day, for search_client.day(), and the closest passage."""
+
+    closest = CLOSEST
 
     def __enter__(self):
         return self
@@ -54,15 +60,16 @@ class FakeConnection:
     def __exit__(self, *exc):
         return False
 
-    def execute(self, sql):
+    def execute(self, sql, params=None):
+        self.sql = sql
         return self
 
     def fetchone(self):
-        return {"day": date(2026, 10, 9)}
+        return self.closest if self.sql == search_client.CLOSEST_SQL else {"day": date(2026, 10, 9)}
 
 
 @pytest.fixture(autouse=True)
-def live(monkeypatch, fake_accounts):
+def live(monkeypatch, fake_accounts, fake_home):
     """Live mode, with search.search(), the items table and the accounts tables replaced by
     fakes."""
     monkeypatch.setenv("SEARCH_MODE", "live")
@@ -70,11 +77,11 @@ def live(monkeypatch, fake_accounts):
     chunks = [chunk("arxiv:2610.00001", 1, ["3 Method"]),
               chunk("arxiv:2610.00001", 2, ["4 Results"]),
               chunk("arxiv:2610.00002", 3, [])]  # fmt: skip
-    monkeypatch.setattr(retrieval, "search", lambda query, limit: chunks)
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: chunks)
+    monkeypatch.setattr(retrieval, "embed_profile", lambda text: [0.1])
     monkeypatch.setattr(retrieval, "connect", FakeConnection)
     monkeypatch.setattr(search_client, "_paper_rows",
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
-    search_client._reasons.clear()
 
 
 def test_chunks_become_one_item_per_paper_in_rank_order():
@@ -87,7 +94,7 @@ def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
     near = chunk("arxiv:2610.00001", 1, [])
     below = search_client.MIN_SCORE - 0.01
     far = chunk("arxiv:2610.00002", 3, []).model_copy(update={"score": below})
-    monkeypatch.setattr(retrieval, "search", lambda query, limit: [near, far])
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: [near, far])
     assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00001"]
 
 
@@ -104,11 +111,15 @@ def test_item_fields_come_from_the_paper_and_its_best_chunk():
     assert second.reason_short == "Closest passage: the title block"  # a chunk with no section
 
 
-def test_detail_page_keeps_the_reason_from_the_digest():
-    search_client.search("long contexts")
-    item = search_client.get_item("arxiv:2610.00001")
-    assert item.reason_short == "Closest passage: 3 Method"
+def test_detail_page_shows_the_passage_closest_to_the_profile(monkeypatch):
+    item = search_client.get_item("arxiv:2610.00001", "uid-ada")
+    assert item.reason_short == "Closest passage: 3 Method"  # the front page's reason
     assert search_client.get_item("arxiv:0000.00000") is None
+    # Too far from the profile for the front page, or no stored vector: no reason.
+    monkeypatch.setattr(FakeConnection, "closest", {**CLOSEST, "score": 0.1})
+    assert search_client.get_item("arxiv:2610.00001", "uid-ada").reason_short is None
+    monkeypatch.setattr(FakeConnection, "closest", None)
+    assert search_client.get_item("arxiv:2610.00001", "uid-ada").reason_short is None
 
 
 def test_the_paper_page_gets_the_papers_figures():
@@ -117,13 +128,24 @@ def test_the_paper_page_gets_the_papers_figures():
     assert client.get("/items/arxiv:2610.00002").json()["figures"] == []
 
 
-def test_each_user_sees_the_reasons_of_their_own_search():
-    search_client.search("long contexts", user_id="uid-ada")
-    assert (
-        search_client.get_item("arxiv:2610.00001", "uid-ada").reason_short
-        == "Closest passage: 3 Method"
-    )
-    assert search_client.get_item("arxiv:2610.00001", "uid-grace").reason_short is None
+def test_a_profile_is_embedded_once_until_its_text_changes(monkeypatch):
+    embedded, searched = [], []
+    monkeypatch.setattr(retrieval, "embed_profile", lambda text: embedded.append(text) or [0.5])
+    monkeypatch.setattr(retrieval, "search",
+                        lambda query, limit, vector: searched.append(vector) or [])  # fmt: skip
+    for text in ("long contexts", "long contexts", "graphs"):
+        search_client.search(text, user_id="uid-ada")
+    assert embedded == ["long contexts", "graphs"]
+    assert searched == [[0.5]] * 3  # the stored vector, then a new one for the new text
+    search_client.search("a typed search")  # no user: nothing stored, search() embeds it
+    assert searched[-1] is None and len(embedded) == 2
+
+
+def test_a_paper_gone_between_the_two_queries_is_left_out(monkeypatch):
+    # index reloaded the day after the search found its chunks: paper 1 has no row any more.
+    monkeypatch.setattr(search_client, "_paper_rows",
+                        lambda ids: {i: PAPERS[i] for i in ids if i == "arxiv:2610.00002"})  # fmt: skip
+    assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00002"]
 
 
 def test_must_see_stays_mock_in_live_mode():
@@ -136,16 +158,15 @@ def test_digest_route_in_live_mode():
     digest = client.get("/digest").json()
     assert digest["date"] == "2026-10-09"  # the papers' day, not today
     assert [item["id"] for item in digest["relevant"]] == ["arxiv:2610.00001", "arxiv:2610.00002"]
-    assert len(digest["must_see"]) == 2
     assert client.get("/items/arxiv:2610.00002").json()["title"] == "Dense retrievers"
 
 
-def test_a_service_down_is_a_503(monkeypatch):
-    def down(query, limit):
-        raise psycopg.OperationalError("connection timeout expired")
+def test_a_service_down_is_a_503_without_its_error_text(monkeypatch):
+    def down(query, limit, vector):
+        raise psycopg.OperationalError("connection to server at 10.0.0.3 timed out")
 
     monkeypatch.setattr(retrieval, "search", down)
     client.post("/profile", json={"interests": "long-context retrieval"})
     response = client.get("/digest")
     assert response.status_code == 503
-    assert "connection timeout expired" in response.json()["detail"]
+    assert response.json()["detail"] == "Service unavailable: try again in a minute"

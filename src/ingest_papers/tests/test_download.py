@@ -1,9 +1,12 @@
 """download.py parts that need no network."""
 
+from datetime import date
 from pathlib import Path
 
 import httpx
-from download import download_fulltext, is_arxiv_html
+import pytest
+from download import download_fulltext, download_listing, is_arxiv_html
+from test_normalize import ERROR_FEED
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -50,3 +53,29 @@ def test_html_that_keeps_failing_falls_back_to_the_pdf(tmp_path):
 def test_is_arxiv_html():
     assert is_arxiv_html((FIXTURES / "page.html").read_bytes())
     assert not is_arxiv_html(b"<html><body>Conversion failed</body></html>")
+
+
+class Listing:
+    """Answers the listing request with `content` (an arXiv feed)."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def get(self, url, params=None):
+        return httpx.Response(400 if b"api/errors" in self.content else 200, content=self.content)
+
+
+def test_a_listing_is_kept_only_once_it_parses(tmp_path):
+    with pytest.raises(ValueError, match="arXiv API error"):
+        download_listing(Listing(ERROR_FEED), "cs.CL", date(2026, 10, 9), tmp_path, refresh=False)
+    assert list(tmp_path.iterdir()) == []  # nothing saved: the next run asks again
+    listing = (FIXTURES / "listing.xml").read_bytes()
+    papers = download_listing(Listing(listing), "cs.CL", date(2026, 10, 9), tmp_path, False)
+    assert len(papers) == 2
+    assert (tmp_path / "cs.CL_00000.xml").read_bytes() == listing
+
+
+def test_a_paper_is_saved_whole(tmp_path):
+    client = NoHtmlArxiv()
+    download_fulltext(client, {"id": "2610.00001", "version": 1}, tmp_path)
+    assert [p.name for p in (tmp_path / "pdf").iterdir()] == ["2610.00001.pdf"]  # no temp file

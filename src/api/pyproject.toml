@@ -13,6 +13,8 @@ dependencies = [
     "google-genai>=2.31",  # /context-search calls Gemini on Vertex AI
     "pylatexenc>=2.11",  # the weekly email's math as plain text (app_routes.py)
     "cachecontrol>=0.15",  # caches Google's public keys for checking sign-ins (users.py)
+    "pypdf==7.1.1",  # the text of uploaded PDFs (connectors.py); the file itself is not kept
+    "psycopg-pool==3.3.3",  # a few database connections, reused by every request (search.py)
 ]
 
 [dependency-groups]

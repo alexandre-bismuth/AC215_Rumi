@@ -50,6 +50,7 @@ class User(BaseModel):
 
     id: str
     email: str
+    provider: str | None = None  # how they signed in: "google.com", "github.com"; None for dev-user
 
 
 class Profile(BaseModel):
@@ -83,5 +84,6 @@ class Digest(BaseModel):
 class Feedback(BaseModel):
     """A 👍 or 👎 on one paper."""
 
-    item_id: str = Field(max_length=100)
+    # "<source>:<id>", as the pipeline writes them (rumi_common.schemas.Item), e.g. "arxiv:2610.13672"
+    item_id: str = Field(max_length=100, pattern=r"^[a-z]+:\S+$")
     vote: Literal["up", "down"]

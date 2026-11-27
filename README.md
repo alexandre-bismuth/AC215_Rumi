@@ -113,17 +113,17 @@ flowchart LR
 | Order | Container | What it does | Reads | Writes |
 |---|---|---|---|---|
 | | `db` | Postgres 17 with pgvector: stores the papers and their embedded chunks. Keeps running | | Docker volume `pgdata` |
-| 1 | [`ingest_papers`](src/ingest_papers/) | Lists the day's cs.CL papers on arXiv, then downloads each paper's HTML, or its PDF if it has no HTML | arXiv (`export.arxiv.org`) | `raw/arxiv/<day>/`, `normalized/items/arxiv/<day>.jsonl` |
+| 1 | [`ingest_papers`](src/ingest_papers/) | Lists the day's NLP and machine learning papers on arXiv (cs.CL, cs.LG, cs.AI, cs.IR, stat.ML), then downloads each paper's HTML, or its PDF if it has no HTML | arXiv (`export.arxiv.org`) | `raw/arxiv/<day>/`, `normalized/items/arxiv/<day>.jsonl` |
 | 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` |
 | 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers, chunks and figures into `db` | The items (step 1), chunks and figures (step 2) | Tables `items`, `chunks` and `figures` in `db` |
 
 Each container's README, linked above, gives its settings, design choices and known limits.
 
-| Step | 2 papers (`RUMI_MAX_PAPERS=2`) | Time for a whole cs.CL day (112 papers) |
-|---|---|---|
-| `ingest_papers` | 1 min, mostly waiting for arXiv's API: 2 papers, both as HTML | 2 min 36 s |
-| `process_papers` | 6 s: 267 chunks, 7 figures | 5 min 22 s: 9,749 chunks (4.2 min of it on the 7 papers that only have a PDF) |
-| `index` | 7 s (from an Apple M1 laptop) | 3 min 33 s, of which 190 s embedding 2.67M tokens |
+| Step | 2 papers (`RUMI_MAX_PAPERS=2`) | Time for a whole cs.CL day (112 papers) | Whole day, five categories (442 papers on 2026-11-16) |
+|---|---|---|---|
+| `ingest_papers` | 1 min, mostly waiting for arXiv's API: 2 papers, both as HTML | 2 min 36 s | 12 min 25 s |
+| `process_papers` | 6 s: 267 chunks, 7 figures | 5 min 22 s: 9,749 chunks (4.2 min of it on the 7 papers that only have a PDF) | 24 min 51 s: 45,282 chunks (19.5 min of it on the 23 papers that only have a PDF) |
+| `index` | 7 s (from an Apple M1 laptop) | 3 min 33 s, of which 190 s embedding 2.67M tokens | 17 min 4 s, of which 905 s embedding 12.7M tokens |
 
 `index` takes ~45 s more when the GPU service has scaled to zero. Logs, manifests and screenshots: [`docs/pipeline-run/`](docs/pipeline-run/). The screenshots are from the first whole-day run (2026-10-19, 10,197 chunks); we then dropped junk chunks and re-ran, and the examples below use that rerun.
 
@@ -161,8 +161,8 @@ data/                  pipeline data (created on the first run, never committed)
 You need Docker Desktop (with Compose 2.20 or later), git and make, and about 25 GB of free disk space for the images and Docker's build cache: without the GPU key (below), the CPU `embed` image and its build cache take most of it, and `embed` needs ~3 GB of Docker's memory.
 
 ```bash
-git clone https://github.com/alexandre-bismuth/AC215-RUMI.git
-cd AC215-RUMI
+git clone https://github.com/alexandre-bismuth/AC215_Rumi.git
+cd AC215_Rumi
 make app
 ```
 
@@ -470,7 +470,7 @@ The API returns the papers with their reasons and cited passages, the trace of t
 
 ## Data and versions
 
-All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every cs.CL paper submitted on `RUMI_DAY` (112 on 2026-10-09), so re-running a day rewrites the same files.
+All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every paper submitted on `RUMI_DAY` in `ingest_papers`' categories (about 330 a day; the run documented here was cs.CL only, 112 papers on 2026-10-09), so re-running a day rewrites the same files.
 
 | Layer | Path | Contents |
 |---|---|---|

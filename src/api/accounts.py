@@ -6,7 +6,8 @@ The columns are described in README.md (Accounts tables). The app's routes read 
 with the functions below.
 """
 
-import psycopg
+import json
+
 import search
 from models import Feedback, Profile, User
 
@@ -15,10 +16,14 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 -- One row per account. The email comes from the sign-in provider (Google or GitHub).
 CREATE TABLE IF NOT EXISTS users (
-    user_id    text PRIMARY KEY,               -- the Firebase uid
-    email      text NOT NULL UNIQUE,           -- one account per email
+    user_id    text PRIMARY KEY,               -- the Firebase uid: who the user is
+    email      text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Not unique, though it was: a sign-in whose email isn't verified (GitHub's never are, for
+-- Firebase) could take a stranger's address and lock them out, and an account deleted and made
+-- again in Firebase kept its old row's email. Firebase already keeps one account per email.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
 
 -- What the user told us at onboarding (models.Profile), and its vector.
 CREATE TABLE IF NOT EXISTS profiles (
@@ -73,17 +78,24 @@ SET interests = excluded.interests, weekly_email = excluded.weekly_email,
 RETURNING interests, weekly_email, timezone
 """
 
-# A new vote on the same paper replaces every column of the old one.
+# A new vote on the same paper replaces the old vote and its time. The score and comment, which a
+# vote doesn't send, are kept.
 SAVE_VOTE = """
 INSERT INTO feedback (user_id, item_id, vote) VALUES (%s, %s, %s)
-ON CONFLICT (user_id, item_id) DO UPDATE
-SET vote = excluded.vote, score = excluded.score, comment = excluded.comment,
-    voted_at = excluded.voted_at
+ON CONFLICT (user_id, item_id) DO UPDATE SET vote = excluded.vote, voted_at = excluded.voted_at
 """
 
-
-class EmailTaken(Exception):
-    """Another account has this email already (users.email is unique): a 409 (main.py)."""
+# The profile's stored vector, read and written only for the text it was made from and the model
+# that made it: a profile saved again meanwhile (whose new text clears the vector) or another model
+# never gets it.
+GET_VECTOR = """
+SELECT embedding::text AS vector FROM profiles
+WHERE user_id = %s AND interests = %s AND embedding_model = %s
+"""
+SET_VECTOR = """
+UPDATE profiles SET embedding = %s::vector, embedding_model = %s
+WHERE user_id = %s AND interests = %s
+"""
 
 
 def create_tables() -> None:
@@ -93,15 +105,8 @@ def create_tables() -> None:
 
 
 def _add_user(conn, user: User) -> None:
-    """Give the user their row if they have none. Lowercased: the UNIQUE rule is case-sensitive.
-
-    Another uid with the same email happens when an account is deleted in Firebase and made
-    again: the old row keeps the email, so the new account is refused rather than merged.
-    """
-    try:
-        conn.execute(ADD_USER, (user.id, user.email.lower()))
-    except psycopg.errors.UniqueViolation:
-        raise EmailTaken(user.email) from None
+    """Give the user their row if they have none, or bring its email up to date (lowercased)."""
+    conn.execute(ADD_USER, (user.id, user.email.lower()))
 
 
 def save_profile(user: User, profile: Profile) -> Profile:
@@ -121,11 +126,30 @@ def get_profile(user_id: str) -> Profile | None:
     return Profile(**row) if row else None
 
 
+def stored_vector(user_id: str, interests: str) -> list[float] | None:
+    """The vector stored for these interests by the current model (search.EMBED_MODEL), if any."""
+    with search.connect() as conn:
+        row = conn.execute(GET_VECTOR, (user_id, interests, search.EMBED_MODEL)).fetchone()
+    return json.loads(row["vector"]) if row else None  # pgvector's text is a JSON list
+
+
+def store_vector(user_id: str, interests: str, vector: list[float]) -> None:
+    """Keep the vector of these interests with the profile, unless its text has changed since."""
+    with search.connect() as conn:
+        conn.execute(SET_VECTOR, (str(vector), search.EMBED_MODEL, user_id, interests))
+
+
 def save_vote(user: User, vote: Feedback) -> None:
     """Save a 👍/👎, replacing the user's earlier vote on that paper."""
     with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
         _add_user(conn, user)
         conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))
+
+
+def delete_vote(user_id: str, item_id: str) -> None:
+    """Take back the user's 👍/👎 on that paper, if they gave one."""
+    with search.connect() as conn:
+        conn.execute("DELETE FROM feedback WHERE user_id = %s AND item_id = %s", (user_id, item_id))
 
 
 def get_votes(user_id: str, item_ids: list[str]) -> dict[str, str]:
@@ -136,3 +160,9 @@ def get_votes(user_id: str, item_ids: list[str]) -> dict[str, str]:
             (user_id, item_ids),
         ).fetchall()
     return {row["item_id"]: row["vote"] for row in rows}
+
+
+def delete_user(conn, user_id: str) -> None:
+    """Delete the user's row; their profile and votes go with it (ON DELETE CASCADE). DELETE /me
+    (me.py) runs it last, after the tables that point to users."""
+    conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))

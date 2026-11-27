@@ -8,8 +8,10 @@ checks it with Google's public keys: no call to Firebase, no service account. Wi
 Routes ask for the user through FastAPI's Depends(get_current_user).
 """
 
+import functools
 import logging
 import os
+import threading
 from typing import Annotated
 
 import cachecontrol
@@ -27,8 +29,14 @@ ISSUER = f"https://securetoken.google.com/{PROJECT}"
 DEV_USER = User(id="dev-user", email="dev@rumi.local")
 
 # Fetches Google's public keys for Firebase tokens. CacheControl keeps them as long as Google's
-# Cache-Control header allows (hours), instead of fetching them for every request.
-keys = google.auth.transport.requests.Request(session=cachecontrol.CacheControl(requests.Session()))
+# Cache-Control header allows (hours), instead of fetching them for every request. At most 10 s
+# per fetch (google-auth waits 120 s by default), and one check at a time: a requests.Session
+# isn't safe to share between threads.
+keys = functools.partial(
+    google.auth.transport.requests.Request(session=cachecontrol.CacheControl(requests.Session())),
+    timeout=10,
+)
+keys_lock = threading.Lock()
 
 
 def sign_in_required() -> bool:
@@ -52,8 +60,9 @@ def get_current_user(authorization: Annotated[str | None, Header()] = None) -> U
         raise unauthorized("Send the sign-in as Authorization: Bearer <Firebase ID token>")
     try:
         # Checks the signature with Google's keys, the expiry and the audience (our project).
-        claims = id_token.verify_firebase_token(token, keys, audience=PROJECT,
-                                                clock_skew_in_seconds=10)  # fmt: skip
+        with keys_lock:
+            claims = id_token.verify_firebase_token(token, keys, audience=PROJECT,
+                                                    clock_skew_in_seconds=10)  # fmt: skip
     except google.auth.exceptions.TransportError:
         raise  # Google's keys couldn't be fetched: a 503 (main.py), not the user's fault
     except (ValueError, google.auth.exceptions.GoogleAuthError) as error:
@@ -65,4 +74,5 @@ def get_current_user(authorization: Annotated[str | None, Header()] = None) -> U
     if not claims.get("email"):
         # The weekly email needs one; Google always gives it, GitHub when the account has one.
         raise HTTPException(status_code=403, detail="Your sign-in gave Rumi no email address")
-    return User(id=claims["sub"], email=claims["email"])
+    provider = claims.get("firebase", {}).get("sign_in_provider")  # Firebase's claim
+    return User(id=claims["sub"], email=claims["email"], provider=provider)

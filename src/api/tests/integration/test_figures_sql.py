@@ -89,10 +89,12 @@ def test_each_paper_gets_its_first_three_figures_by_number(database, monkeypatch
     assert rows["arxiv:2610.00002"]["figures"] == []
 
 
-def test_the_paper_page_shows_them(database, monkeypatch):
+def test_papers_read_by_id_carry_them(database, monkeypatch):
+    # get_items (Saved, search) reads papers through _paper_rows, as get_item and the front page
+    # do; get_item also needs chunks and profiles, which test_live_mode.py fakes.
     monkeypatch.setenv("SEARCH_MODE", "live")
     use_schema(monkeypatch, "figures_test")
-    item = search_client.get_item("arxiv:2610.00001")
+    (item,) = search_client.get_items(["arxiv:2610.00001"])
     assert [f.url for f in item.figures] == [url(1), url(2), url(3)]
 
 

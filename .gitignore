@@ -17,4 +17,7 @@ __pycache__/
 # Pipeline data
 /data/
 
+# A fine-tuned model copied in to build embed (src/embed/README.md), ~1.2 GB
+/src/embed/model/
+
 .DS_Store

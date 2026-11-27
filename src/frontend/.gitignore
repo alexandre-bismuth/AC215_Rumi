@@ -1,2 +1,7 @@
 node_modules/
 .next/
+# Playwright's reports and failure traces (npm run test:e2e)
+playwright-report/
+test-results/
+# Written by next dev on every run (Next.js's notes for coding agents)
+AGENTS.md

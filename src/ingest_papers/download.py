@@ -8,7 +8,8 @@ Figure files are not downloaded: process_papers records each figure's arXiv URL,
 only the few figures shown to users are fetched later.
 
 Every function skips files that already exist (idempotent), so a re-run after
-a failure doesn't ask arXiv again.
+a failure doesn't ask arXiv again. Files are written whole or not at all (atomic), so a
+run stopped halfway never leaves a half file that later runs would skip.
 """
 
 import logging
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from arxiv_client import ArxivClient
 from normalize import parse_listing
+from rumi_common.files import atomic
 
 log = logging.getLogger(__name__)
 
@@ -40,9 +42,8 @@ def download_listing(
     papers, start, total = [], 0, None
     while total is None or start < total:
         page = out_dir / f"{category}_{start:05d}.xml"
-        if page.exists() and not refresh:
-            xml_bytes = page.read_bytes()
-        else:
+        fetch = refresh or not page.exists()
+        if fetch:
             params = {
                 "search_query": query,
                 "start": start,
@@ -51,8 +52,12 @@ def download_listing(
                 "sortOrder": "descending",
             }
             xml_bytes = client.get(API_URL, params).content
-            page.write_bytes(xml_bytes)  # raw layer: exactly what arXiv sent
-        total, entries = parse_listing(xml_bytes)
+        else:
+            xml_bytes = page.read_bytes()
+        total, entries = parse_listing(xml_bytes)  # an error page raises here, before it is kept
+        if fetch:
+            with atomic(page) as tmp:
+                tmp.write_bytes(xml_bytes)  # raw layer: exactly what arXiv sent
         papers += entries
         if not entries:  # the API occasionally returns an empty page early; stop rather than loop
             break
@@ -83,8 +88,8 @@ def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str | None
     try:
         r = client.get(f"{EXPORT}/html/{vid}")
         if r.status_code == 200 and is_arxiv_html(r.content):
-            html_path.parent.mkdir(parents=True, exist_ok=True)
-            html_path.write_bytes(r.content)
+            with atomic(html_path) as tmp:
+                tmp.write_bytes(r.content)
             return "html"
     except RuntimeError:
         # For some papers without an HTML version, export.arxiv.org answers 429 (too many
@@ -94,8 +99,8 @@ def download_fulltext(client: ArxivClient, paper: dict, raw: Path) -> str | None
 
     r = client.get(f"{EXPORT}/pdf/{vid}")
     if r.status_code == 200 and r.content.startswith(b"%PDF"):
-        pdf_path.parent.mkdir(parents=True, exist_ok=True)
-        pdf_path.write_bytes(r.content)
+        with atomic(pdf_path) as tmp:
+            tmp.write_bytes(r.content)
         return "pdf"
 
     log.warning("%s: no HTML and no PDF (last status %d)", vid, r.status_code)

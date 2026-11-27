@@ -5,6 +5,7 @@ signature, the expiry, the audience, the issuer) without the network.
 """
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import google.auth.exceptions
@@ -127,3 +128,22 @@ def test_keys_that_cannot_be_fetched_are_not_the_users_fault(monkeypatch, key):
     monkeypatch.setattr(id_token, "_fetch_certs", down)
     with pytest.raises(google.auth.exceptions.TransportError):  # main.py makes it a 503
         users.get_current_user(f"Bearer {token(key)}")
+
+
+def test_key_fetches_wait_10_s_at_most_and_come_one_at_a_time(monkeypatch, key):
+    assert users.keys.keywords == {"timeout": 10}
+    running, most = [], []
+
+    def fetch(request, url):
+        running.append(url)
+        most.append(len(running))
+        time.sleep(0.02)
+        running.pop()
+        return {KEY_ID: key[1]}
+
+    monkeypatch.setattr(id_token, "_fetch_certs", fetch)
+    with ThreadPoolExecutor(8) as threads:
+        signed_in = list(
+            threads.map(lambda _: users.get_current_user(f"Bearer {token(key)}"), range(8))
+        )
+    assert {user.id for user in signed_in} == {"uid-1"} and max(most) == 1

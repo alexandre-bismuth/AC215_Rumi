@@ -10,6 +10,7 @@ Fine-tunes Qwen3-Embedding-0.6B so that a researcher's profile text lands close 
    - **At most 32 👍 per user** (8 in validation), picked at random with the seed. Without a cap, a user with hundreds of 👍 ends up alone in tiny batches at the end of the epoch, and dominates training while evaluation weighs every user equally.
    - **Compared** (see [Results](#results)): `--per-user` 16, 32 or 64, or no cap with each 👍 weighted by n^(power − 1) (`--user-weight-power` 0: every user counts the same; 0.5: square-root, as multilingual models weigh languages).
 4. **Writes** `<out>/model/` (sentence-transformers format, bfloat16 like the base model) and `<out>/manifest.json`: data snapshot, base model and revision, settings, losses, GPU, W&B link, code commit.
+5. **Checkpoints** every quarter of the run: saved on local disk, then copied to `<out>/checkpoints/` (~7 GB with the optimizer's state). If the job fails, the pipeline runs it once more, and it resumes from there, with the same W&B run. They are deleted once the model is saved.
 
 The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instruct: Given a researcher's profile, retrieve papers they would want to read`. It is saved with the model as the `profile` prompt.
 

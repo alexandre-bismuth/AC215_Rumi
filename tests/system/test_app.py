@@ -32,26 +32,35 @@ def test_api_is_healthy():
 
 
 def test_home_page_answers_and_reaches_the_api():
-    response = httpx.get(FRONTEND, timeout=TIMEOUT)
+    # Onboarding for a new user, else their front page: / redirects (src/frontend/app/page.js).
+    response = httpx.get(FRONTEND, timeout=TIMEOUT, follow_redirects=True)
     assert response.status_code == 200
-    assert "What are you working on?" in response.text
-    assert "status-ok" in response.text  # the footer's "API connected"
+    assert "status-ok" in response.text  # the footer's "All systems working"
 
 
-def test_digest_page_shows_the_papers_of_a_saved_profile():
+def test_onboarding_page_asks_what_the_user_works_on():
+    response = httpx.get(f"{FRONTEND}/welcome", timeout=TIMEOUT)
+    assert response.status_code == 200
+    assert "Show Rumi what you work on" in response.text
+
+
+def test_front_page_shows_the_papers_of_a_saved_profile():
     assert httpx.post(f"{API}/profile", json=PROFILE).status_code == 200
     response = httpx.get(f"{API}/digest", timeout=TIMEOUT)
     assert response.status_code == 200, response.text
-    digest = response.json()
+    picks = response.json()["relevant"]
 
-    page = httpx.get(f"{FRONTEND}/digest", timeout=TIMEOUT)
+    page = httpx.get(FRONTEND, timeout=TIMEOUT)  # signed in with a profile: the front page
     assert page.status_code == 200
-    # Both headings are shown only when the page got the digest from the API.
-    assert "Must see" in page.text and "Relevant to you" in page.text
-    # The page shows the API's digest, whichever papers it has today.
-    assert digest["date"] in page.text
-    for item in digest["must_see"] + digest["relevant"]:
-        assert item["id"] in page.text
+    assert "For you" in page.text
+    # The page shows the API's picks, whichever papers it has today, each linking to its page.
+    for item in picks:
+        assert f"/items/{item['id']}" in page.text
+
+
+def test_old_digest_address_opens_the_front_page():
+    response = httpx.get(f"{FRONTEND}/digest", timeout=TIMEOUT)
+    assert response.status_code == 307 and response.headers["location"] == "/"
 
 
 def test_paper_page_shows_the_paper_picked_for_the_profile():
@@ -83,8 +92,8 @@ def test_feedback_is_saved_and_shown_again_on_the_paper_page():
     assert response.status_code == 200
     assert response.json() == {"saved": True}
     page = httpx.get(f"{FRONTEND}/items/arxiv:2501.12948", timeout=TIMEOUT)
-    # The 👍 button comes pressed, as after a reload.
-    assert re.search(r'<button[^>]*aria-label="Good suggestion"[^>]*aria-pressed="true"', page.text)
+    # "More like this" comes pressed, as after a reload.
+    assert re.search(r'<button[^>]*aria-pressed="true"[^>]*>More like this</button>', page.text)
 
 
 def test_blank_profile_is_refused():

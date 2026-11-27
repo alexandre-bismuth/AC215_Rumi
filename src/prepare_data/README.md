@@ -10,7 +10,7 @@ Builds the training-data snapshot for fine-tuning and evaluating the embedding m
 |---|---|---|
 | Reads | `gs://rumi-ac215-ml/scholar_inbox/raw/rated_papers.csv` (or `--ratings`) | Scholar Inbox ratings: `arxiv_id, user_id, rating, time` |
 | Reads and adds to | `gs://rumi-ac215-ml/scholar_inbox/cache/metadata.jsonl` (or `--cache`) | arXiv titles and abstracts: `arxiv_id, title, abstract` (`null` when arXiv doesn't know the id) |
-| Reads and adds to | `gs://rumi-ac215-ml/scholar_inbox/cache/profiles.jsonl` (or `--cache`) | Gemini profiles: `user_id, model, prompt_version, profile_text, input_tokens, output_tokens` |
+| Reads and adds to | `gs://rumi-ac215-ml/scholar_inbox/cache/profiles.jsonl` (or `--cache`) | Gemini profiles: `user_id, model, prompt_version, papers, profile_text, input_tokens, output_tokens` |
 | Writes | `<out>/train.jsonl`, `val.jsonl`, `test.jsonl` | one row per (user, paper, rating): `profile_id, split, profile_text, item_id, title, abstract, label, rated_at` |
 | Writes | `<out>/manifest.json` | source (dataset commit, file checksum), split parameters, counts from each step, profile model, prompt version, temperature and cost, code commit, each file's rows and SHA-256 |
 
@@ -72,7 +72,7 @@ On 11/08 this rebuilt both snapshots in a fresh clone in 29 s, every file matchi
   - arXiv leaves out the ids it doesn't know. They are cached as `null` and stop the run, to be decided on rather than dropped silently (none so far). A whole batch missing is taken as a hiccup at arXiv and not cached.
   - On 11/06 the API answered 429 ("Rate exceeded.") to every request from one campus network and 200 from eduroam; the cause wasn't confirmed.
 - **Profiles** (`profiles.py`): Gemini 3.5 Flash-Lite in `us` (not served in us-east4) reads the title and abstract of the user's profile papers, oldest first, and writes what the user would type into the app's "Research focus & methodology" box (`src/frontend/app/page.js`), so training, evaluation and the app see the same kind of text. Prompt `v1`: first person, one to three sentences, at most 60 words, no copied titles, authors or venues; temperature 0.
-  - Cached in `<cache>/profiles.jsonl` by user, model and prompt version, written after every call: Gemini's output can change between calls, so the cache is what makes a snapshot rebuildable, and a rerun pays only for new users. A new prompt gets a new version and new profiles.
+  - Cached in `<cache>/profiles.jsonl` by user, model, prompt version and the papers it was written from, written after every call: Gemini's output can change between calls, so the cache is what makes a snapshot rebuildable, and a rerun pays only for new users. A new prompt gets a new version and new profiles; a split that gives a user other papers (a new cutoff or profile size) writes theirs again. Profiles cached before 11/26 don't list their papers: they are used only with ADR 0024's cutoff, evaluation threshold and profile size.
   - Budget: the run stops once all cached profiles together cost $25 (the team's cap), at $0.30 / $2.50 per million input / output tokens.
   - 200-user sample, 11/06: 200 profiles in 3 min 17 s for $0.26 (≈3,800 input and 54 output tokens each); all in the first person, 23–56 words (median 42); one shares a 6-word phrase with a title ("alignment of deep neural networks with"), none copies one.
   - Full run, 11/06: 5,171 profiles (4,971 new) in 70 min, $6.58 in all; all in the first person, 19–58 words (median 42), no refusals, no two alike.

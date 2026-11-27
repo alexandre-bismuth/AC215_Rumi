@@ -24,7 +24,6 @@ from importlib.metadata import version
 import arxiv_html
 import chunking
 import convert
-from docling.exceptions import BaseError as DoclingError
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl, write_jsonl
 from rumi_common.manifest import Run
@@ -115,10 +114,10 @@ def run_day(day: date) -> None:
                 continue
             numbers = {int(f.figure_id.rsplit("#fig", 1)[1]) for f in paper_figures}
             paper_chunks = chunking.chunk_document(doc, item, tokenizer, numbers, run.run_id)
-        # Expected failures only: Docling can't convert the file, the page isn't an arXiv
-        # LaTeXML page (ValueError), or a file is missing (OSError). A bug stops the run.
-        except (DoclingError, ValueError, OSError) as err:
-            log.error("[%d/%d] %s: failed (%s)", i, len(items), local_id, err)
+        # A paper that fails (Docling can't convert it, the page isn't arXiv's, an unusual
+        # paper hits a bug) is skipped and logged with its traceback; the day goes on.
+        except Exception:
+            log.exception("[%d/%d] %s: failed", i, len(items), local_id)
             failed.append(local_id)
             continue
         chunks += paper_chunks
@@ -129,6 +128,9 @@ def run_day(day: date) -> None:
             time.monotonic() - start,
         )  # fmt: skip
 
+    # Most papers failing is a bug, not bad papers: stop before index loads a near-empty day.
+    if len(failed) > len(items) / 2:
+        raise SystemExit(f"{len(failed)} of {len(items)} papers failed: see the errors above")
     write_jsonl(paths.chunks_file(day), chunks)
     write_jsonl(paths.figures_file(day), figures)
     run.add_output(paths.chunks_file(day))

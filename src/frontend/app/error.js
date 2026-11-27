@@ -3,19 +3,20 @@
 // requires it, because retry() runs in the browser.
 "use client";
 
-import Link from "next/link";
+import { Button, Page, PageTitle } from "@/components/ui";
 
 export default function PageError({ retry }) {
   return (
-    <section>
-      <h1>This page didn&apos;t load</h1>
-      <p className="placeholder error">
-        Something failed while building it. Try again; if it fails again, come back in a few minutes.
-      </p>
-      <div className="actions">
-        <button type="button" className="button" onClick={() => retry()}>Try again</button>
-        <Link href="/digest">Today&apos;s papers</Link>
+    <Page narrow>
+      <div role="alert" className="flex flex-col items-start gap-6 py-16">
+        <PageTitle lead="Something failed while building it. Try again; if it fails again, come back in a few minutes.">
+          This page didn’t load
+        </PageTitle>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" onClick={() => retry()}>Try again</Button>
+          <Button href="/">Back to Rumi</Button>
+        </div>
       </div>
-    </section>
+    </Page>
   );
 }

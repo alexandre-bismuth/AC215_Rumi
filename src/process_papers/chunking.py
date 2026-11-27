@@ -26,6 +26,9 @@ MAX_TOKENS = 512
 # the table text, so without this room 200 of 1,303 chunks went over 512. The longest
 # path in our first 20 papers was 46 tokens.
 PATH_ALLOWANCE = 48
+# The least room a chunk's own text gets, even under a very long title (over ~330 tokens): the
+# embedded text then passes MAX_TOKENS, and embed cuts its end, rather than the run crashing.
+MIN_BUDGET = 128
 # Sections left out (references); appendices are kept.
 DROP_SECTIONS = ("references", "bibliography")
 # Fewer letters and digits than this mean nothing alone: on 2026-10-09, 24 of 10,197 chunks
@@ -54,7 +57,11 @@ def clean_text(text: str) -> str:
     brackets over lines ("[\\n22\\n]").
     """
     text = re.sub(r"\[((?:[^\[\]]|\[[^\]]*\])*)\]\(#[^)]*\)", r"\1", text)
-    text = re.sub(r"\[\s*([^\]\n]*?)\s*\]", r"[\1]", text)
+    text = re.sub(
+        r"\[([^\[\]]*)\]",  # nothing nested inside, so each "[" is scanned once (no ReDoS)
+        lambda m: m[0] if "\n" in m[1].strip() else f"[{m[1].strip()}]",
+        text,
+    )
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
@@ -73,6 +80,7 @@ def chunk_document(
 ) -> list[Chunk]:
     # Room for the prefix "<title> > " and the section path (see PATH_ALLOWANCE).
     budget = MAX_TOKENS - tokenizer.count_tokens(item.title + " > ") - PATH_ALLOWANCE
+    budget = max(budget, MIN_BUDGET)
     chunker = HybridChunker(
         tokenizer=HuggingFaceTokenizer(tokenizer=tokenizer.tokenizer, max_tokens=budget),
         merge_peers=True,  # join small neighbouring paragraphs of the same section

@@ -1,31 +1,48 @@
-# Build the embed image and deploy it to Cloud Run when src/embed changes on main (or by hand).
+# Build the embed image and deploy it to Cloud Run when src/embed changes on main (or by hand),
+# once CI passes on that commit.
 name: Deploy embed
 
 on:
   push:
     branches: [main]
-    paths: ["src/embed/**", ".github/workflows/deploy-embed.yml"]
+    # What the image is built from (src/.dockerignore filters what it gets).
+    paths: ["src/embed/**", "src/.dockerignore", ".github/workflows/deploy-embed.yml"]
   workflow_dispatch:
 
 concurrency: deploy-embed # one deploy at a time; a newer push waits for the running one
 
 jobs:
+  # The same checks as on every pull request (ci.yml): nothing is deployed unless they pass.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-24.04
+    timeout-minutes: 40 # 8-11 min usually
     permissions:
       contents: read
       id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
     env:
       IMG: us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
+      EMBED_URL: https://embed-924630456969.us-east4.run.app
     steps:
       - uses: actions/checkout@v7
-      # Workload Identity Federation: GCP only trusts this repository's main branch.
-      - uses: google-github-actions/auth@v3
+      # Workload Identity Federation: GCP only trusts this repository's main branch. Also an identity
+      # token for the private embed, for the smoke test at the end.
+      - id: auth
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+          token_format: id_token
+          id_token_audience: ${{ env.EMBED_URL }}
+          id_token_include_email: true
       - uses: google-github-actions/setup-gcloud@v3.0.1
       - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      # PyTorch with CUDA and the model take most of the runner's free disk. These preinstalled
+      # toolchains aren't ours: ~20 GB back, as in ci.yml.
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       # The runner is linux/amd64 like Cloud Run, so no emulation; the image is ~4 GB with the model.
       - name: Build and push
         run: |
@@ -33,11 +50,26 @@ jobs:
           docker build -f src/embed/Dockerfile --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA src
           docker push $IMG:$SHA
           echo "SHA=$SHA" >> $GITHUB_ENV
-      # Same settings as src/embed/README.md, "Deploy to Cloud Run".
+      # Same settings as src/embed/README.md, "Deploy to Cloud Run". It runs as rumi-embed, an account
+      # with no roles (embed reads nothing from GCP), once src/embed/service_account.sh created it.
       - name: Deploy
         run: |
-          gcloud run deploy embed --image $IMG:$SHA --region us-east4 --project rumi-ac215 \
+          SA=rumi-embed@rumi-ac215.iam.gserviceaccount.com
+          if gcloud iam service-accounts describe $SA --project rumi-ac215 > /dev/null 2>&1; then
+            ACCOUNT="--service-account $SA"
+          else
+            echo "::warning::$SA doesn't exist yet: embed keeps its account (src/embed/service_account.sh)"
+          fi
+          gcloud run deploy embed --image $IMG:$SHA --region us-east4 --project rumi-ac215 $ACCOUNT \
             --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
             --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
             --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
             --set-env-vars EMBED_BATCH_SIZE=16
+      # It answers on its real address (github-deploy's run.developer role may call it). Retried, and
+      # given 3 minutes, in case the new instance has to start (~45 s from zero).
+      - name: Smoke test
+        env:
+          TOKEN: ${{ steps.auth.outputs.id_token }}
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 180 \
+            -H "Authorization: Bearer $TOKEN" $EMBED_URL/health
