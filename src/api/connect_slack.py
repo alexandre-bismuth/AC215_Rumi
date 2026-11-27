@@ -106,16 +106,13 @@ def read(http: httpx.Client, settings: dict, token: dict, picked: list[dict]) ->
     for channel in picked:
         for page in range(1, PAGES + 1):
             query = f"from:<@{token['slack_user']}> in:{channel['name']}"
-            body = call(
-                http,
-                token,
-                "search.messages",
-                query=query,
-                count=100,
-                page=page,
-                sort="timestamp",
-                sort_dir="desc",
-            )["messages"]
+            try:
+                body = call(http, token, "search.messages", query=query, count=100, page=page,
+                            sort="timestamp", sort_dir="desc")["messages"]  # fmt: skip
+            except SourceError:
+                if not count:
+                    raise
+                break  # busy, say: what was read so far is kept
             for match in body.get("matches", []):
                 if match.get("channel", {}).get("id") == channel["id"] and (
                     match.get("user") == token["slack_user"]

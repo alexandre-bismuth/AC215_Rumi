@@ -277,8 +277,11 @@ def test_notion_with_no_page_picked_says_so(client, provider, db):
     assert provider.revoked and stored(db) == []
 
 
-def test_notion_stops_when_asked_to_slow_down_and_keeps_what_it_read(client, provider, db):
-    provider.answers["GET api.notion.com/v1/blocks/b2/children"] = httpx.Response(429)
+@pytest.mark.parametrize("status", [429, 404])
+def test_notion_keeps_what_it_read_when_slowed_down_or_refused_a_block(
+    client, provider, db, status
+):
+    provider.answers["GET api.notion.com/v1/blocks/b2/children"] = httpx.Response(status)
     finish(client, "notion")
     assert stored(db)[0]["text"] == "# Ideas\nRAG\nOpen questions"
 

@@ -76,6 +76,8 @@ class Reader:
         if response.status_code == 429:
             self.left = 0
             return None
+        if response.status_code in (400, 403, 404):  # a block it can't read: the rest still is
+            return None
         return response.raise_for_status().json()
 
 
