@@ -23,18 +23,21 @@
   --color-red: #FFB4A9; /* error text */
 
   --text-*: initial;
+  --text-display: 48px; /* the landing page's headline (pixel) */
   --text-headline: 32px; /* page titles and the lead headline (serif) */
   --text-title: 18px; /* item titles */
   --text-body: 15px; /* text, buttons, nav */
   --text-meta: 13px; /* meta lines */
 }
 
-/* The two typefaces, as font-serif and font-sans. next/font (app/layout.js) sets these variables on
-   <html>. "inline", as Tailwind's docs advise for a theme value that is another variable: the
-   classes then use that variable directly. */
+/* The typefaces, as font-serif, font-sans and font-pixel. next/font sets these variables: the
+   first two on <html> (app/layout.js), the pixel one only on the landing page's headline
+   (components/landing/PixelHeadline.js). "inline", as Tailwind's docs advise for a theme value that
+   is another variable: the classes then use that variable directly. */
 @theme inline {
   --font-serif: var(--font-source-serif);
   --font-sans: var(--font-source-sans);
+  --font-pixel: var(--font-geist-pixel);
 }
 
 /* ---- The rules from before Tailwind. They leave as each screen is rebuilt. ---- */

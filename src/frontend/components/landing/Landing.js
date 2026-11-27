@@ -5,6 +5,7 @@
 import { Button, Page } from "@/components/ui";
 import MathText from "@/components/MathText";
 import example from "./example-day.json";
+import PixelHeadline from "./PixelHeadline";
 
 // "arXiv cs.CL, Han Luo and 7 others"
 function meta(item) {
@@ -65,9 +66,8 @@ export default function Landing() {
   return (
     <Page>
       <section className="flex max-w-3xl flex-col items-start gap-5 py-10 sm:py-16">
-        <h1 className="font-serif text-headline font-normal leading-tight text-ink">
-          Today’s hottest signals, picked for your research.
-        </h1>
+        {/* 48 px from a tablet up; 32 px on a phone, where it takes three lines. */}
+        <PixelHeadline text="Today’s hottest signals, picked for your research." className="text-headline leading-tight text-ink sm:text-display" />
         <p className="max-w-prose text-title text-grey">
           Tell Rumi what you work on. Each morning it reads the new papers and gives you a front
           page: the few closest to your work, and why each one is there.
