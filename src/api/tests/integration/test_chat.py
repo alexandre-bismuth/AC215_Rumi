@@ -116,6 +116,7 @@ def test_an_answer_streams_then_both_messages_are_shown_again(db, gemini):
     assert response.headers["content-type"] == "application/x-ndjson"
     assert [e["type"] for e in events] == ["start", "delta", "delta", "done", "followups"]
     assert events[0]["remaining"] == chat.DAILY_LIMIT - 1
+    assert gemini.streams[0]["user"] == "dev-user"  # charged to the user who asked
     assert events[-1]["questions"] == ["Why synthetic data?", "How big is it?", "Which baseline?"]
 
     state = client.get(f"/chat/{PAPER}").json()
@@ -241,6 +242,15 @@ def test_an_error_partway_keeps_what_was_written(db, gemini):
     assert [e["type"] for e in events] == ["start", "delta", "error"]
     model = client.get(f"/chat/{PAPER}").json()["paper"]["messages"][-1]
     assert (model["text"], model["status"]) == ("Qwen3 Embedding ", "failed")
+
+
+def test_a_database_error_as_the_answer_starts_ends_it_with_an_error(db, gemini, monkeypatch):
+    def unreachable(*args, **kwargs):  # the credit couldn't be checked: the pool stalled
+        raise psycopg.OperationalError("couldn't get a connection")
+
+    monkeypatch.setattr(llm, "stream", unreachable)
+    _, events = ask()
+    assert [e["type"] for e in events] == ["start", "error"]
 
 
 def test_stop_keeps_what_was_written(db, gemini):

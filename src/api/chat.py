@@ -152,10 +152,12 @@ QUESTIONS_SCHEMA = {
     "required": ["questions"],
 }
 
-# What a Gemini call can raise: its API's errors, the network's, the key's, no model set, and an
-# answer that isn't the JSON asked for (ValueError, KeyError, TypeError).
+# What a Gemini call can raise: its API's errors, the network's, the key's, no model set or no
+# access (llm.Unavailable), the database while the credit is checked or held, and an answer
+# that isn't the JSON asked for (ValueError, KeyError, TypeError).
 FAILURES = (errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
-            llm.Unavailable, ValueError, KeyError, TypeError)  # fmt: skip
+            llm.Unavailable, psycopg.Error, search.Unavailable, ValueError, KeyError,
+            TypeError)  # fmt: skip
 
 UNAVAILABLE = "The chat isn't available here: this copy of Rumi has no Gemini key."
 
@@ -550,8 +552,10 @@ async def answer_events(user_id, item, conversation, call, system, turns, questi
     answer, status, usage, pieces = "", "failed", {}, None
     yield line(type="start", remaining=remaining)
     try:
-        pieces = llm.stream("chat", turns, system=system, max_output_tokens=ANSWER_TOKENS,
-                            usage=usage, user_id=user_id)  # fmt: skip
+        # In a worker thread: it reads the user's access from the database.
+        pieces = await run_in_threadpool(llm.stream, "chat", turns, system=system,
+                                         max_output_tokens=ANSWER_TOKENS, usage=usage,
+                                         user_id=user_id)  # fmt: skip
         # llm.stream blocks while it waits for Gemini: each piece is fetched in a worker thread.
         async for piece in iterate_in_threadpool(pieces):
             if first_word is None:

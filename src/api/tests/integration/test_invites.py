@@ -7,6 +7,8 @@ Skipped unless TEST_DATABASE_URL is set, as test_chat.py.
 
 import json
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import llm
@@ -41,9 +43,11 @@ class FakeModels:
 
     def __init__(self):
         self.calls = 0
+        self.delay = 0  # seconds each answer takes
 
     def answer(self):
         self.calls += 1
+        time.sleep(self.delay)
         text = json.dumps({"questions": ["Why?"], "papers": [], "summary": "I work on retrieval.",
                            "topics": []})  # fmt: skip
         usage = types.GenerateContentResponseUsageMetadata(
@@ -238,3 +242,22 @@ def test_deleting_the_account_removes_the_request_and_spend(gemini):
 def test_a_copy_without_a_gemini_key_says_so(gemini, monkeypatch):
     monkeypatch.delenv("SUGGEST_MODEL")
     assert state("grace")["available"] is False
+
+
+def test_parallel_calls_cant_all_pass_on_the_same_credit(gemini, monkeypatch):
+    monkeypatch.setenv("GEMINI_CREDIT", "3")
+    client.post("/gemini/request", headers=as_("grace"))
+    approve("grace")
+    gemini.delay = 0.3  # all ten are asked while the first ones still run
+
+    def call(_):
+        try:  # each may cost up to 200k output tokens at $7.50 per 1M: it holds $1.50
+            return llm.generate("suggest", "Why?", max_output_tokens=200_000, user_id="uid-grace")
+        except llm.NotAllowed as refused:
+            return refused.state
+
+    with ThreadPoolExecutor(10) as pool:
+        results = list(pool.map(call, range(10)))
+    # $3 holds two calls' most; the eight others are refused before reaching Gemini.
+    assert gemini.calls == 2 and results.count("used_up") == 8
+    assert [r["dollars"] for r in spend("grace")] == [pytest.approx(2.25)] * 2  # then settled

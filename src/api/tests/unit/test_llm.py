@@ -40,10 +40,18 @@ def usage():
 
 @pytest.fixture
 def charges(monkeypatch):
-    """Every user is "on", unless the test changes `state`; the charges are kept in a list."""
-    kept = SimpleNamespace(state="on", rows=[])
+    """Every user is "on", unless the test changes `state`. Kept: each hold (user, use, model,
+    most), each settled charge (spend row, counts, dollars, estimated), each hold cancelled."""
+    kept = SimpleNamespace(state="on", held=[], rows=[], cancelled=[])
+
+    def reserve(*hold):
+        kept.held.append(hold)
+        return (kept.state, len(kept.held)) if kept.state == "on" else (kept.state, None)
+
     monkeypatch.setattr(invites, "access", lambda user_id: invites.Access(state=kept.state))
-    monkeypatch.setattr(invites, "record", lambda *row: kept.rows.append(row))
+    monkeypatch.setattr(invites, "reserve", reserve)
+    monkeypatch.setattr(invites, "settle", lambda *row: kept.rows.append(row))
+    monkeypatch.setattr(invites, "cancel", kept.cancelled.append)
     return kept
 
 
@@ -178,7 +186,7 @@ def test_a_user_without_access_never_reaches_gemini(fake, charges, state):
         llm.stream("chat", "Explain it.", user_id="ada")  # refused at once, not at the first piece
     assert isinstance(refused.value, llm.Unavailable)  # so every caller's fallback applies
     assert not llm.available("chat", "ada") and llm.available("chat")
-    assert fake.requests == [] and charges.rows == []
+    assert fake.requests == [] and charges.rows == []  # asked to hold, refused, never charged
 
 
 def test_without_a_key_the_access_isnt_even_read(monkeypatch, tmp_path):
@@ -193,15 +201,44 @@ def test_without_a_key_the_access_isnt_even_read(monkeypatch, tmp_path):
         llm._client.cache_clear()
 
 
-def test_each_call_is_charged_to_its_user_at_list_price(fake, charges, monkeypatch):
+def test_each_call_holds_its_most_then_is_charged_to_its_user_at_list_price(fake, charges,
+                                                                           monkeypatch):  # fmt: skip
     monkeypatch.setenv("SUGGEST_MODEL", "gemini-4-hydrogen")
-    llm.generate("suggest", "Write a headline.", user_id="ada")
+    llm.generate("suggest", "x" * 4000, max_output_tokens=1000, user_id="ada")
     list(llm.stream("chat", "Explain it.", user_id="bob"))
-    (user, use, model, _, dollars, estimated), chat = charges.rows
-    assert (user, use, model, estimated) == ("ada", "suggest", "gemini-4-hydrogen", False)
+    (user, use, model, most), chat_hold = charges.held
+    assert (user, use, model) == ("ada", "suggest", "gemini-4-hydrogen")
+    # The most: 1,000 tokens sent at $1.50 per 1M, 1,000 output tokens at $7.50 per 1M.
+    assert most == pytest.approx((1000 * 1.50 + 1000 * 7.50) / 1e6)
+    assert chat_hold[:3] == ("bob", "chat", "gemini-chat")
+    assert chat_hold[3] == pytest.approx(llm.cost("gemini-chat", {
+        "input": 2, "output": llm.RESERVE_OUTPUT, "thinking": 0}))  # fmt: skip
+    (spend, _, dollars, estimated), (chat_spend, *_) = charges.rows
+    assert (spend, chat_spend, estimated) == (1, 2, False)
     # 120 input tokens at $1.50 per 1M, 8 output + 30 thinking at $7.50 per 1M.
     assert dollars == pytest.approx((120 * 1.50 + 38 * 7.50) / 1e6)
-    assert chat[0] == "bob" and chat[2] == "gemini-chat"
+
+
+def test_a_call_that_fails_is_charged_nothing(fake, charges, monkeypatch):
+    def refused(model, contents, config):
+        raise RuntimeError("429 Resource exhausted")
+
+    def refused_stream(model, contents, config):
+        raise RuntimeError("429 Resource exhausted")
+        yield  # a generator, as the real one
+
+    monkeypatch.setattr(fake, "generate_content", refused)
+    monkeypatch.setattr(fake, "generate_content_stream", refused_stream)
+    with pytest.raises(RuntimeError):
+        llm.generate("suggest", "Write a headline.", user_id="ada")
+    with pytest.raises(RuntimeError):
+        list(llm.stream("chat", "Explain it.", user_id="ada"))
+    assert charges.cancelled == [1, 2] and charges.rows == []
+
+
+def test_a_stream_never_read_holds_nothing(fake, charges):
+    llm.stream("chat", "Explain it.", user_id="ada").close()
+    assert charges.held == []
 
 
 def test_a_model_without_a_price_is_charged_the_highest(caplog):
@@ -215,7 +252,7 @@ def test_a_stream_stopped_before_its_counts_is_charged_a_guess(fake, charges):
     pieces = llm.stream("chat", "x" * 400, system="y" * 400, user_id="ada")
     assert next(pieces) == "An "
     pieces.close()
-    ((_, _, _, counts, dollars, estimated),) = charges.rows
+    ((_, counts, dollars, estimated),) = charges.rows
     assert estimated and counts == {"input": 200, "output": 0, "thinking": 0}
     assert dollars > 0
 
@@ -224,6 +261,8 @@ def test_an_answer_is_kept_when_its_charge_cant_be_written(fake, monkeypatch, ca
     def down(*row):
         raise psycopg.OperationalError("database down")
 
-    monkeypatch.setattr(invites, "record", down)
+    monkeypatch.setattr(invites, "settle", down)
     assert llm.generate("suggest", "Write a headline.", user_id="ada") == "An answer."
-    assert "gemini suggest call not charged: OperationalError" in caplog.text
+    # An error, so it shows: the row keeps the call's most, never less.
+    assert "gemini suggest call not settled: OperationalError" in caplog.text
+    assert caplog.records[-1].levelname == "ERROR"

@@ -4,8 +4,10 @@
   Admins are Firebase uids listed in ADMIN_UIDS (comma-separated), never emails: emails aren't
   unique (ADR 0055) and GitHub's aren't verified. Unset: no admins.
 - An approved user gets GEMINI_CREDIT dollars ($10) of Gemini, paid by us, across every use: the
-  chat, the suggestions and the summary of their sources. llm.py checks it before each call
-  (`access`) and charges each call to the user whose request made it (`record`), at list price.
+  chat, the suggestions and the summary of their sources. Before each call llm.py holds the call's
+  most against the user's credit (`reserve`), under a per-user lock, so parallel calls can't all
+  pass on the same credit; once the call ends the row gets its real cost (`settle`), or goes if
+  Gemini billed nothing (`cancel`).
 - Locally (SIGN_IN=optional: make app, CI, the tests) every user counts as approved, with the same
   credit, so the app works with no setup. GEMINI_INVITES=required turns that off, to try the
   invite flow on a laptop.
@@ -48,6 +50,7 @@ CREATE TABLE IF NOT EXISTS gemini_access (
 );
 
 -- One row per Gemini call, charged to the user whose request made it: counts and dollars only.
+-- While the call runs, the row holds its most (zero counts, estimated); then its real cost.
 CREATE TABLE IF NOT EXISTS gemini_spend (
     spend_id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id         text NOT NULL,
@@ -134,10 +137,12 @@ def everyone_approved() -> bool:
     return not sign_in_required() and os.environ.get("GEMINI_INVITES") != "required"
 
 
-def access(user_id: str) -> Access:
-    """The user's state and credit left."""
-    with search.connect() as conn:
-        row = conn.execute(ACCESS, {"user": user_id}).fetchone()
+def access(user_id: str, conn: psycopg.Connection | None = None) -> Access:
+    """The user's state and credit left, on `conn` if given."""
+    if conn is None:
+        with search.connect() as own:
+            return access(user_id, own)
+    row = conn.execute(ACCESS, {"user": user_id}).fetchone()
     status, granted = row["status"], row["credit"]
     if everyone_approved():
         status, granted = "approved", credit()
@@ -147,15 +152,39 @@ def access(user_id: str) -> Access:
     return Access(state="on" if left > 0 else "used_up", credit=granted, left=left)
 
 
-def record(user_id: str, kind: str, model: str, counts: dict, dollars: float, estimated: bool):
-    """Charge one Gemini call to the user (llm.py, after each call)."""
+def reserve(user_id: str, kind: str, model: str, most: float) -> tuple[State, int | None]:
+    """Before a call: the user's state and, if "on", a spend row holding `most` dollars (the call's
+    most) against their credit. One user's reservations wait for each other: each sees what the
+    ones before it hold, so a user with little left gets one call, not one per parallel request.
+    A call that ends past its credit is the only overshoot."""
+    with search.connect() as conn, conn.transaction():  # the lock ends with the transaction
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('gemini:' || %s))", (user_id,))
+        state = access(user_id, conn).state
+        if state != "on":
+            return state, None
+        row = conn.execute(
+            "INSERT INTO gemini_spend (user_id, kind, model, input_tokens, output_tokens, "
+            "thinking_tokens, estimated, dollars) VALUES (%s, %s, %s, 0, 0, 0, true, %s) "
+            "RETURNING spend_id",
+            (user_id, kind, model, most),
+        ).fetchone()
+    return state, row["spend_id"]
+
+
+def settle(spend_id: int, counts: dict, dollars: float, estimated: bool) -> None:
+    """After a call: its real counts and cost replace what `reserve` held."""
     with search.connect() as conn:
         conn.execute(
-            "INSERT INTO gemini_spend (user_id, kind, model, input_tokens, output_tokens, "
-            "thinking_tokens, estimated, dollars) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (user_id, kind, model, counts["input"], counts["output"], counts["thinking"],
-             estimated, dollars),
-        )  # fmt: skip
+            "UPDATE gemini_spend SET input_tokens = %s, output_tokens = %s, thinking_tokens = %s, "
+            "estimated = %s, dollars = %s WHERE spend_id = %s",
+            (counts["input"], counts["output"], counts["thinking"], estimated, dollars, spend_id),
+        )
+
+
+def cancel(spend_id: int) -> None:
+    """A call that failed before Gemini answered (Vertex bills none): what it held goes."""
+    with search.connect() as conn:
+        conn.execute("DELETE FROM gemini_spend WHERE spend_id = %s", (spend_id,))
 
 
 def require_admin(user: User) -> None:
