@@ -16,6 +16,7 @@ from pathlib import Path
 import accounts
 import app_routes
 import chat
+import connect
 import context_search
 import google.auth.exceptions
 import home
@@ -78,6 +79,7 @@ app.include_router(context_search.router)
 app.include_router(home.router)
 app.include_router(me.router)
 app.include_router(onboarding.router)
+app.include_router(connect.router)  # GitHub, Notion and Slack (OAuth)
 app.include_router(chat.router)
 app.include_router(paper.router)
 app.include_router(invites.router)
