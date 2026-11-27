@@ -70,9 +70,10 @@ jobs:
       # Gemini is invite-only: the admins who approve requests are the Firebase uids in the
       # repository variable ADMIN_UIDS (comma-separated; src/api/invites.py). Unset: no admins.
       # GitHub, Notion and Slack's apps (src/api/connect.py): each one's settings come from its
-      # Secret Manager secret, once it exists (src/api/oauth-apps/README.md). github-deploy can see
-      # that it exists (Secret Manager Viewer on it), not its value. Without it, the account isn't
-      # offered, and the deploy goes on.
+      # Secret Manager secret (src/api/oauth-apps/README.md). github-deploy can see that it exists
+      # (Secret Manager Viewer on it), not its value. A secret not made yet is skipped: that account
+      # isn't offered. Any other answer stops the deploy, since --set-secrets replaces the whole
+      # list: a check that failed by chance would otherwise turn off an account that works.
       - name: Deploy api
         env:
           ADMIN_UIDS: ${{ vars.ADMIN_UIDS }}
@@ -80,8 +81,18 @@ jobs:
           test -n "$ADMIN_UIDS" || echo "::warning::No ADMIN_UIDS: nobody can approve Gemini requests"
           SECRETS="/secrets/postgres_password=${DB_SECRET}:latest"
           for provider in github notion slack; do
-            if gcloud secrets versions describe latest --secret "rumi-$provider-oauth" --project rumi-ac215 >/dev/null 2>&1; then
-              SECRETS="$SECRETS,${provider^^}_OAUTH=rumi-$provider-oauth:latest"
+            NAME=rumi-$provider-oauth
+            if STATE=$(gcloud secrets versions describe latest --secret $NAME --project rumi-ac215 --format 'value(state)' 2>"$RUNNER_TEMP/err.txt"); then
+              if [ "$STATE" = ENABLED ]; then
+                SECRETS="$SECRETS,${provider^^}_OAUTH=$NAME:latest"
+              else
+                echo "::warning::$NAME's latest version is $STATE: $provider isn't offered"
+              fi
+            elif grep -q NOT_FOUND "$RUNNER_TEMP/err.txt"; then
+              echo "$NAME isn't made yet: $provider isn't offered"
+            else
+              cat "$RUNNER_TEMP/err.txt" >&2
+              exit 1
             fi
           done
           gcloud run deploy api --image $REPO/api:$SHA --region us-east4 --project rumi-ac215 \
