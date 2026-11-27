@@ -74,7 +74,8 @@ export default async function RootLayout({ children }) {
           <div className="mx-auto flex h-16 w-full max-w-[1280px] items-center gap-4 px-4 sm:gap-8 sm:px-10">
             <Link href="/" className="flex shrink-0 items-center gap-2.5 font-serif text-title font-semibold text-ink no-underline">
               <Image src={logo} alt="" width={32} height={32} priority unoptimized />
-              Rumi
+              {/* Raised 1.5 px: on the same baseline as the page links, the search box and Account. */}
+              <span className="relative -top-[1.5px]">Rumi</span>
             </Link>
             <NavLinks className="hidden sm:flex" />
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
