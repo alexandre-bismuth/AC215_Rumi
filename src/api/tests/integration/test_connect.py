@@ -138,9 +138,12 @@ def stored(db) -> list[dict]:
 
 
 def no_token_kept(db, caplog):
-    """No token, code or client secret in the database or the logs."""
+    """No token, code or client secret in the database or the logs. Nor, in the logs, what a
+    request's URL says: a private repository's path, a channel's name (httpx logs each URL at
+    INFO, unless main.py quiets it)."""
     kept = json.dumps(stored(db)) + caplog.text
     assert not any(secret in kept for secret in [*TOKENS.values(), "the-code", "gh-secret"])
+    assert "ada/rumi" not in caplog.text and "reading" not in caplog.text
 
 
 # --- Settings ---
