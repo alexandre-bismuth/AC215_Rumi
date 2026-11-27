@@ -49,7 +49,11 @@ def exchange(http: httpx.Client, settings: dict, code: str, redirect_uri: str) -
         {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri},
     ).raise_for_status()
     body = response.json()
-    return {"token": body["access_token"], "workspace": body.get("workspace_name") or "Notion"}
+    return {
+        "token": body["access_token"],
+        "workspace": body.get("workspace_name") or "Notion",
+        "workspace_id": body["workspace_id"],
+    }
 
 
 class Reader:
@@ -122,7 +126,10 @@ def read(http: httpx.Client, settings: dict, token: dict) -> Read:
         length += sum(len(line) for line in page_lines)
         read_pages += 1
     return Read(
-        title=token["workspace"], detail=plural(read_pages, "page"), text=clean("\n".join(lines))
+        title=token["workspace"],
+        detail=plural(read_pages, "page"),
+        text=clean("\n".join(lines)),
+        url=f"notion:{token['workspace_id']}",  # the workspace's id: Notion gives no link to it
     )
 
 

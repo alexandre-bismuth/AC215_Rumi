@@ -99,9 +99,9 @@ export default function SourcesEditor({ initial, connect, mode }) {
   function added(result) {
     const { data } = result;
     if (data) {
-      // An account added again replaces what was read from it (same kind and name); a link or
-      // notes are added as well.
-      const replaces = (s) => REPLACED.includes(data.kind) && s.kind === data.kind && s.title === data.title;
+      // An account added again replaces what was read from it (same kind, and its id in the url);
+      // a link or notes are added as well.
+      const replaces = (s) => REPLACED.includes(data.kind) && s.kind === data.kind && s.url === data.url;
       setSources((rows) => [...rows.filter((s) => !replaces(s)), data]);
     }
     return result;

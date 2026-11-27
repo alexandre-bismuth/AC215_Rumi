@@ -57,7 +57,13 @@ def exchange(http: httpx.Client, settings: dict, code: str, redirect_uri: str) -
         )
     )
     user = body["authed_user"]
-    return {"token": user["access_token"], "slack_user": user["id"], "team": body["team"]["name"]}
+    team = body["team"]
+    return {
+        "token": user["access_token"],
+        "slack_user": user["id"],
+        "team": team["name"],
+        "team_id": team["id"],
+    }
 
 
 def call(http: httpx.Client, token: dict, method: str, **params) -> dict:
@@ -122,9 +128,13 @@ def read(http: httpx.Client, settings: dict, token: dict, picked: list[dict]) ->
             if page >= body.get("paging", {}).get("pages", 0):
                 break
     if not count:
-        raise NothingPicked("You haven't written in these channels yet. Pick others.")
+        # The token is revoked by now: picking again needs a new connection.
+        raise NothingPicked(
+            "You haven't written in these channels. Connect Slack again to pick others."
+        )
     return Read(
         title=token["team"],
+        url=f"https://app.slack.com/client/{token['team_id']}",  # the workspace, by its id
         detail=f"{plural(len(picked), 'channel')}, {plural(count, 'message')}",
         text=clean("\n".join(lines)),
     )

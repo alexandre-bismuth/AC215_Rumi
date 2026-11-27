@@ -59,7 +59,8 @@ class Provider:
             "GET api.github.com/repos/ada/rumi/contents/docs/guide.md": httpx.Response(200, text="Late interaction."),
             "GET api.github.com/repos/ada/rumi/contents/docs/deep/more.md": httpx.Response(200, text="Deeper."),
             # Notion
-            "POST api.notion.com/v1/oauth/token": {"access_token": TOKENS["notion"], "workspace_name": "Lab"},
+            "POST api.notion.com/v1/oauth/token": {"access_token": TOKENS["notion"], "workspace_name": "Lab",
+                                                   "workspace_id": "w-1"},
             "POST api.notion.com/v1/search": {"results": [
                 {"id": "p1", "properties": {"Name": {"type": "title", "title": [{"plain_text": "Ideas"}]}}},
             ], "has_more": False},
@@ -73,7 +74,7 @@ class Provider:
                 {"id": "b4", "type": "table_row", "table_row": {"cells": [[{"plain_text": "a"}], [{"plain_text": "b"}]]}},
             ], "has_more": False},
             # Slack
-            "POST slack.com/api/oauth.v2.access": {"ok": True, "team": {"name": "Lab"},
+            "POST slack.com/api/oauth.v2.access": {"ok": True, "team": {"name": "Lab", "id": "T1"},
                 "authed_user": {"id": "U1", "access_token": TOKENS["slack"]}},
             "GET slack.com/api/users.conversations": {"ok": True, "channels": [
                 {"id": "C2", "name": "reading", "is_private": False},
@@ -256,10 +257,22 @@ def test_connecting_again_replaces_what_was_read(client, provider, db, monkeypat
 def test_another_account_of_the_same_kind_needs_room(client, provider, db, monkeypatch):
     finish(client, "notion")
     monkeypatch.setattr(sources, "MAX_SOURCES", 1)
-    provider.answers["POST api.notion.com/v1/oauth/token"]["workspace_name"] = "Other lab"
+    provider.answers["POST api.notion.com/v1/oauth/token"]["workspace_id"] = "w-2"
     response = finish(client, "notion")  # allowed to start: it might have been the same one
     assert response.status_code == 409 and provider.revoked
-    assert [row["title"] for row in stored(db)] == ["Lab"]
+    assert [row["url"] for row in stored(db)] == ["notion:w-1"]
+
+
+def test_accounts_are_told_apart_by_id_not_by_name(client, provider, db):
+    finish(client, "notion")
+    provider.answers["POST api.notion.com/v1/oauth/token"]["workspace_id"] = "w-2"  # also "Lab"
+    finish(client, "notion")
+    finish(client, "notion")  # w-2 again: replaces its own read only
+    assert [(row["title"], row["url"]) for row in stored(db)] == [
+        ("Lab", "notion:w-1"), ("Lab", "notion:w-2")]  # fmt: skip
+    pending = finish(client, "slack").json()["pending"]
+    client.post("/connect/slack/import", json={"pending": pending, "channels": ["C2"]})
+    assert stored(db)[-1]["url"] == "https://app.slack.com/client/T1"
 
 
 # --- Notion ---

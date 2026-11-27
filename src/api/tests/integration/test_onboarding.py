@@ -269,6 +269,18 @@ def test_semantic_scholar_search_lists_authors_to_pick_from(client, monkeypatch)
     assert client.post("/sources/scholar/search", json={"q": ""}).status_code == 422
 
 
+def test_two_authors_of_the_same_name_are_two_sources(client, monkeypatch):
+    def read(author_id):
+        url = f"https://www.semanticscholar.org/author/{author_id}"
+        return connectors.Read("Ada Lovelace", "1 paper", f"Paper {author_id}.", url)
+
+    monkeypatch.setattr(connectors, "scholar", read)
+    for author_id in ["1", "2", "2"]:
+        client.post("/sources/scholar", json={"id": author_id})
+    listed = client.get("/sources").json()["sources"]
+    assert [s["url"].rsplit("/", 1)[-1] for s in listed] == ["1", "2"]
+
+
 def test_picking_the_same_author_again_replaces_their_papers(db, client, scholar):
     first = add_scholar(client).json()
     second = add_scholar(client).json()

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS sources (
     kind       text NOT NULL CONSTRAINT sources_kind_check CHECK ({KIND_CHECK}),
     title      text NOT NULL,                -- what the list shows: "cv-2026.pdf", "github.com/ada"
     detail     text NOT NULL DEFAULT '',     -- "2 pages", "14 repositories"
-    url        text,                         -- where it was read from (github, scholar, link)
+    url        text,                         -- where it was read from; for an account, its id
     text       text NOT NULL CHECK (char_length(text) <= 100000),  -- the extracted text only
     created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -205,12 +205,12 @@ def add(conn, user_id: str, kind: str, title: str, detail: str, text: str, url=N
     ).fetchone()
 
 
-def replace(conn, user_id: str, kind: str, title: str, detail: str, text: str, url=None) -> dict:
-    """Save a source read from an account (GitHub, Notion, Slack): connecting the same account
-    again replaces what was read from it the last time."""
+def replace(conn, user_id: str, kind: str, title: str, detail: str, text: str, url: str) -> dict:
+    """Save a source read from an account (Semantic Scholar, GitHub, Notion, Slack): connecting
+    the same account again replaces what was read from it the last time. The account is known by
+    its url, which holds its id, not by its name: two workspaces can share one."""
     conn.execute(
-        "DELETE FROM sources WHERE user_id = %s AND kind = %s AND title = %s",
-        (user_id, kind, title[:200]),
+        "DELETE FROM sources WHERE user_id = %s AND kind = %s AND url = %s", (user_id, kind, url)
     )
     return add(conn, user_id, kind, title, detail, text, url)
 
