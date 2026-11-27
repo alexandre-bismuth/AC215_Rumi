@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
+  { href: "/about", label: "About" }, // the landing page: what Rumi is, with an example front page
   { href: "/", label: "For you" },
   { href: "/topics", label: "Topics" },
   { href: "/saved", label: "Saved" },
