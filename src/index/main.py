@@ -1,7 +1,8 @@
 """index: embed a day's chunks and load them, with their papers, into Postgres + pgvector.
 
-Reads:  normalized/items/arxiv/<day>.jsonl, derived/chunks/<day>.jsonl
-Writes: the items and chunks tables in Postgres, plus a run manifest
+Reads:  normalized/items/arxiv/<day>.jsonl, derived/chunks/<day>.jsonl,
+        derived/figures/<day>.jsonl
+Writes: the items, chunks and figures tables in Postgres, plus a run manifest
 """
 
 import logging
@@ -23,7 +24,7 @@ from psycopg.types.json import Jsonb
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl
 from rumi_common.manifest import Run
-from rumi_common.schemas import Chunk, Item
+from rumi_common.schemas import Chunk, Figure, Item
 from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("index")
@@ -86,6 +87,17 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
+
+-- One row per figure the paper page can show: every row has an image URL.
+CREATE TABLE IF NOT EXISTS figures (
+    figure_id text PRIMARY KEY,               -- "arxiv:2610.13672#fig3"
+    item_id   text NOT NULL REFERENCES items ON DELETE CASCADE,
+    number    int NOT NULL,                   -- 3 for Figure 3: the API shows the first ones
+    caption   text,
+    url       text NOT NULL,                  -- for now the image on arXiv
+    run_id    text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS figures_item ON figures (item_id);
 """
 
 
@@ -94,6 +106,16 @@ def item_row(item: Item, day: date, run_id: str) -> tuple:
     categories = item.details.categories if item.details else []
     return (item.item_id, day, item.source, item.kind, item.title, item.text, item.url,
             item.published_at, categories, Jsonb(details), run_id)  # fmt: skip
+
+
+def figure_rows(figures: list[Figure], run_id: str) -> list[tuple]:
+    """The figures table's rows: only figures with a URL, since the page can show only those.
+    Figures drawn inside the HTML or cropped from a PDF have only a file for now."""
+    return [
+        (f.figure_id, f.item_id, int(f.figure_id.rsplit("#fig", 1)[1]), f.caption, f.url, run_id)
+        for f in figures
+        if f.url
+    ]
 
 
 def embed_token() -> str:
@@ -186,11 +208,15 @@ def run_day(day: date) -> None:
     run = Run("index", params={"day": day.isoformat(), "model": MODEL,
                                "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
     items_path, chunks_path = paths.items_file("arxiv", day), paths.chunks_file(day)
+    figures_path = paths.figures_file(day)
     items = read_jsonl(items_path, Item)
     chunks = read_jsonl(chunks_path, Chunk)
+    figures = figure_rows(read_jsonl(figures_path, Figure), run.run_id)
     run.add_input(items_path)
     run.add_input(chunks_path)
-    log.info("read %d items and %d chunks for %s", len(items), len(chunks), day)
+    run.add_input(figures_path)
+    log.info("read %d items, %d chunks and %d figures with a URL for %s",
+             len(items), len(chunks), len(figures), day)  # fmt: skip
 
     # Slow, so done before opening the database transaction.
     if EMBED_URL:
@@ -225,11 +251,19 @@ def run_day(day: date) -> None:
                 [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, c.text_for_embedding, v,
                   run.run_id) for c, v in zip(chunks, vectors, strict=True)],
             )  # fmt: skip
+            # The day's old figures went with their items (ON DELETE CASCADE).
+            cur.executemany(
+                "INSERT INTO figures (figure_id, item_id, number, caption, url, run_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                figures,
+            )
 
     # The outputs are database rows, not files: each row carries this run's run_id.
     run.outputs.append({"table": "items", "records": len(items)})
     run.outputs.append({"table": "chunks", "records": len(chunks)})
-    log.info("loaded %d items and %d chunks into Postgres", len(items), len(chunks))
+    run.outputs.append({"table": "figures", "records": len(figures)})
+    log.info("loaded %d items, %d chunks and %d figures into Postgres",
+             len(items), len(chunks), len(figures))  # fmt: skip
     log.info("wrote %s", run.save())
 
 

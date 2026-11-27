@@ -10,7 +10,8 @@ The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Ru
 |---|---|---|
 | Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records |
 | Reads | `derived/chunks/<day>.jsonl` | `Chunk` records |
-| Writes | Postgres tables `items` and `chunks` | one row per paper / per chunk, each with this run's `run_id` |
+| Reads | `derived/figures/<day>.jsonl` | `Figure` records |
+| Writes | Postgres tables `items`, `chunks` and `figures` | one row per paper / per chunk / per figure with a URL, each with this run's `run_id` |
 | Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, dtype, and where it ran in `params`) |
 
 Re-running a day replaces that day's rows in one transaction.
@@ -60,4 +61,5 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
   - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words. `/search` is vector only; the home page matches labs with it (`src/api/home.py`).
   - An index on `items(day)`, since every search filters on one day. `details` is never NULL (`{}` when a paper has none).
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
+- **Figures with a URL only**: the paper page shows images by their address, so a figure that has only a file (drawn inside the HTML, or cropped from a PDF) waits until it has one. On 2026-11-16, 2,673 of 3,028 figures had an arXiv URL, covering 385 of the 442 papers. A figure's `number` is stored so the API can show a paper's first figures in order (Figure 10 after Figure 3).
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.

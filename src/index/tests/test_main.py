@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 import httpx
 import main
 import pytest
-from rumi_common.schemas import Chunk, Item, PaperDetails
+from rumi_common.schemas import Chunk, Figure, Item, PaperDetails
 
 
 def test_an_item_row_carries_its_categories_for_filters():
@@ -32,6 +32,20 @@ def test_an_item_row_carries_its_categories_for_filters():
     assert row[0] == "arxiv:2610.13672"
     assert row[8] == ["cs.CL", "cs.LG"]
     assert row[9].obj["authors"] == ["A. Author"]  # details are stored as jsonb
+
+
+def test_only_figures_with_a_url_are_loaded_with_their_number():
+    def figure(number: int, url: str | None = None, path: str | None = None) -> Figure:
+        return Figure(figure_id=f"arxiv:2610.13672#fig{number}", item_id="arxiv:2610.13672",
+                      caption=f"Figure {number}: a plot.", url=url, path=path,
+                      run_id="process_papers-20261013T000000Z")  # fmt: skip
+
+    url = "https://arxiv.org/html/2610.13672v1/x12.png"
+    figures = [figure(12, url=url), figure(2, path="derived/figures/arxiv/2610.13672/fig2.svg")]
+    rows = main.figure_rows(figures, "index-x")
+    # The SVG drawn inside the page has no URL yet, so the page couldn't show it.
+    assert rows == [("arxiv:2610.13672#fig12", "arxiv:2610.13672", 12, "Figure 12: a plot.", url,
+                     "index-x")]  # fmt: skip
 
 
 def chunk(n: int) -> Chunk:

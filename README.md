@@ -115,7 +115,7 @@ flowchart LR
 | | `db` | Postgres 17 with pgvector: stores the papers and their embedded chunks. Keeps running | | Docker volume `pgdata` |
 | 1 | [`ingest_papers`](src/ingest_papers/) | Lists the day's NLP and machine learning papers on arXiv (cs.CL, cs.LG, cs.AI, cs.IR, stat.ML), then downloads each paper's HTML, or its PDF if it has no HTML | arXiv (`export.arxiv.org`) | `raw/arxiv/<day>/`, `normalized/items/arxiv/<day>.jsonl` |
 | 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` |
-| 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers and chunks into `db` | The items (step 1) and chunks (step 2) | Tables `items` and `chunks` in `db` |
+| 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers, chunks and figures into `db` | The items (step 1), chunks and figures (step 2) | Tables `items`, `chunks` and `figures` in `db` |
 
 Each container's README, linked above, gives its settings, design choices and known limits.
 
@@ -522,7 +522,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
   |---|---|---|
   | `ingest_papers` | arXiv: the day's listing, then each paper at the version listed (`<id>v<n>`), so a re-run gets the same files even if the authors post a new version. It has no input file: the checksum of the raw folder it writes pins down what it downloaded | Day, categories, `max_papers` |
   | `process_papers` | The items file and raw folder written by `ingest_papers` | Tokenizer (model and revision), chunking settings, Docling version |
-  | `index` | The items and chunks files | Embedding model, revision, dtype, dimensions, and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
+  | `index` | The items, chunks and figures files | Embedding model, revision, dtype, dimensions, and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
 
 - Every record, and every database row, carries the `run_id` of the run that wrote it, so any output leads to its manifest:
 
