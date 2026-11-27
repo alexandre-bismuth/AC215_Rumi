@@ -12,16 +12,13 @@ import { Button, Notice } from "@/components/ui";
 import TopicChip from "./TopicChip";
 import TopicSearch from "./TopicSearch";
 
-function Section({ id, title, note, topics, selected, toggle }) {
+function Section({ id, title, topics, selected, toggle }) {
   if (!topics.length) {
     return null;
   }
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
-      <div>
-        <h2 id={id} className="text-title font-semibold">{title}</h2>
-        {note && <p className="mt-0.5 text-meta text-grey">{note}</p>}
-      </div>
+      <h2 id={id} className="text-title font-semibold">{title}</h2>
       <div className="flex flex-wrap gap-2">
         {topics.map((topic) => (
           <TopicChip key={topic.id} topic={topic} pressed={selected.has(topic.id)} onClick={() => toggle(topic)} />
@@ -88,7 +85,7 @@ export default function TopicPicker({ picks }) {
       <Section id="from-work" title="From your work" topics={picks.from_work} {...sections} />
       <Section id="hottest" title="Hottest" topics={picks.hottest} {...sections} />
       <Section id="labs" title="Labs and companies" topics={picks.labs} {...sections} />
-      <Section id="nearby" title="Nearby" note="Close to the topics suggested for you." topics={picks.nearby} {...sections} />
+      <Section id="nearby" title="Nearby" topics={picks.nearby} {...sections} />
 
       <section className="flex flex-col gap-3">
         <TopicSearch label="Anything else" onPick={pickFromSearch} isChosen={(id) => selected.has(id)} />

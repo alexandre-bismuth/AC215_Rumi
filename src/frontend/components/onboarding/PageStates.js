@@ -28,7 +28,7 @@ export function LoadFailed({ title, path }) {
           title="Rumi's server isn't answering"
           action={<Button href={path} size="sm">Try again</Button>}
         >
-          Your work is safe. Try again in a minute.
+          Try again in a minute.
         </Notice>
       </div>
     </Page>

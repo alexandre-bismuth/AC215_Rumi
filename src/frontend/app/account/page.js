@@ -53,7 +53,6 @@ export default async function AccountPage() {
 
       <div className="mt-8">
         <Section id="research" title="Your research">
-          <p className="text-body text-grey">What Rumi ranks each day’s papers against.</p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-body">
             <li><Link href="/account/sources" className="text-ink underline">Your description and sources</Link></li>
             <li><Link href="/account/topics" className="text-ink underline">Your topics</Link></li>
