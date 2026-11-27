@@ -86,13 +86,7 @@ export default function TopicPicker({ picks }) {
         </Notice>
       )}
       <Section id="from-work" title="From your work" topics={picks.from_work} {...sections} />
-      <Section
-        id="hottest"
-        title="Hottest"
-        note="The topics most chosen on Rumi, apart from the ones above and below."
-        topics={picks.hottest}
-        {...sections}
-      />
+      <Section id="hottest" title="Hottest" topics={picks.hottest} {...sections} />
       <Section id="labs" title="Labs and companies" topics={picks.labs} {...sections} />
       <Section id="nearby" title="Nearby" note="Close to the topics suggested for you." topics={picks.nearby} {...sections} />
 
