@@ -1,15 +1,18 @@
 // Server actions for onboarding, /topics and the account's sources and topics: each calls the API
 // from the server and returns { data } or { error, signIn }, so a screen can say what went wrong
-// in place. PDFs don't come through here (server actions take 1 MB at most): see ./upload/route.js.
+// in place. Files don't come through here (server actions take 1 MB at most): see ./upload/route.js.
+// Nor do GitHub, Notion and Slack's sign-ins, which go through app/connect/.
 "use server";
 
+import { cookies } from "next/headers";
 import { apiFetch } from "@/lib/api";
+import { SLACK_COOKIE } from "@/lib/connect";
 import { checkPathId } from "@/lib/ids";
 
 const OFFLINE = "Rumi's server isn't answering. Try again in a minute.";
 
 // The words a screen shows for an API error. The API's own message is shown when it wrote one for
-// people (a connector's "GitHub has no user named ada."); a list of field errors is not.
+// people (a connector's "Rumi only opens public web pages."); a list of field errors is not.
 function messageFor(status, detail) {
   if (status === 401) {
     return "Your sign-in has expired. Sign in again to continue.";
@@ -44,12 +47,39 @@ async function call(method, path, body) {
 
 // --- Sources (step 1, /account/sources) ---
 
-// GitHub ("github"), Semantic Scholar ("scholar") or any page ("link"): a username or a link.
-export async function addSource(kind, value) {
-  if (!["github", "scholar", "link"].includes(kind)) {
-    return { error: "Rumi can't read this kind of source." };
+// Any public page, by its link.
+export async function addLink(url) {
+  return call("POST", "/sources/link", { value: url });
+}
+
+// Semantic Scholar: the authors matching a name (or an author page's link), then the one the user
+// picks as themselves, whose papers are read.
+export async function searchScholar(query) {
+  return call("GET", `/sources/scholar/search?q=${encodeURIComponent(query)}`);
+}
+
+export async function addScholar(authorId) {
+  return call("POST", "/sources/scholar", { id: String(authorId) });
+}
+
+// Slack: the user's own messages in the channels they picked, read with the token sealed in the
+// cookie Slack's callback left (app/connect/). One try: the API revokes the token after reading.
+export async function importSlack(channelIds) {
+  const jar = await cookies();
+  const pending = jar.get(SLACK_COOKIE)?.value;
+  jar.delete(SLACK_COOKIE);
+  if (!pending) {
+    return { error: "That took too long. Connect Slack again." };
   }
-  return call("POST", `/sources/${kind}`, { value });
+  return call("POST", "/connect/slack/import", { pending, channels: channelIds });
+}
+
+// The user closed Slack's picker: the API revokes the token now.
+export async function cancelSlack() {
+  const jar = await cookies();
+  const pending = jar.get(SLACK_COOKIE)?.value;
+  jar.delete(SLACK_COOKIE);
+  return pending ? call("POST", "/connect/slack/cancel", { pending }) : { data: null };
 }
 
 // Notes read in the browser from a folder: only their text comes here.
