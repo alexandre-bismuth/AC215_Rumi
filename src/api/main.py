@@ -20,6 +20,7 @@ import context_search
 import google.auth.exceptions
 import home
 import httpx
+import invites
 import me
 import onboarding
 import paper
@@ -50,6 +51,7 @@ def create_tables() -> None:
             onboarding.create_tables()  # topics and sources (they reference users)
             home.create_tables()
             chat.create_tables()
+            invites.create_tables()
     except (search.Unavailable, psycopg.Error) as error:
         log.warning("tables not created: %s", error)
         return
@@ -78,6 +80,7 @@ app.include_router(me.router)
 app.include_router(onboarding.router)
 app.include_router(chat.router)
 app.include_router(paper.router)
+app.include_router(invites.router)
 
 
 def unavailable(request: Request, error: Exception) -> JSONResponse:

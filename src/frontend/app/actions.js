@@ -77,3 +77,15 @@ export async function sendFeedback(itemId, vote) {
     return { ok: false, signIn: error.status === 401 };
   }
 }
+
+// --- Gemini, invite-only (components/gemini/GeminiAccess.js) ---
+
+// Ask for the Gemini features. Returns the user's access as the API now has it ({ state, left,
+// ... }), { signIn: true } when the sign-in has expired, or null when the request failed.
+export async function requestGemini() {
+  try {
+    return await apiPost("/gemini/request");
+  } catch (error) {
+    return error.status === 401 ? { signIn: true } : null;
+  }
+}

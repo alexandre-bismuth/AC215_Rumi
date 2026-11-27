@@ -388,3 +388,9 @@ def test_paper_text_is_fenced_as_data_and_cannot_close_the_fence(monkeypatch):
 def test_the_route_needs_a_sign_in(monkeypatch):
     monkeypatch.delenv("SIGN_IN")
     assert client.post("/context-search", json={"q": "long contexts"}).status_code == 401
+
+
+def test_the_route_is_for_admins_only(monkeypatch):
+    # It calls Gemini outside llm.py, so outside the invites' gate and credit.
+    monkeypatch.setenv("ADMIN_UIDS", "uid-someone-else")
+    assert client.post("/context-search", json={"q": "long contexts"}).status_code == 403

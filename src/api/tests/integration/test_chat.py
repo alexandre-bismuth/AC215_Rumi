@@ -59,9 +59,9 @@ class FakeGemini:
         self.fail_after = None  # raise after this many pieces
         self.streams, self.generated = [], []
 
-    def stream(self, use, contents, *, system=None, max_output_tokens=None, usage=None):
+    def stream(self, use, contents, *, system=None, max_output_tokens=None, usage=None, user_id):
         self.streams.append({"use": use, "contents": contents, "system": system,
-                             "max_output_tokens": max_output_tokens})  # fmt: skip
+                             "max_output_tokens": max_output_tokens, "user": user_id})  # fmt: skip
         try:
             for i, piece in enumerate(self.pieces):
                 if i == self.fail_after:
@@ -70,7 +70,8 @@ class FakeGemini:
         finally:  # as llm.py: the counts, however the stream ends
             usage.update(COUNTS)
 
-    def generate(self, use, contents, *, usage=None, **options):
+    def generate(self, use, contents, *, usage=None, user_id, **options):
+        assert user_id == "dev-user"  # every call is charged to the user who asked
         self.generated.append(contents)
         usage.update(COUNTS, model="gemini-suggest")
         return json.dumps(
@@ -81,7 +82,7 @@ class FakeGemini:
 @pytest.fixture
 def gemini(monkeypatch):
     fake = FakeGemini()
-    monkeypatch.setattr(llm, "available", lambda use: True)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     monkeypatch.setattr(llm, "stream", fake.stream)
     monkeypatch.setattr(llm, "generate", fake.generate)
     return fake
@@ -103,7 +104,7 @@ def add_chunks(db, rows):
 
 
 def test_without_a_gemini_key_the_chat_says_it_is_unavailable(db, monkeypatch):
-    monkeypatch.setattr(llm, "available", lambda use: False)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: False)
     assert client.get(f"/chat/{PAPER}").json()["available"] is False
     response, _ = ask()
     assert response.status_code == 503
@@ -115,6 +116,7 @@ def test_an_answer_streams_then_both_messages_are_shown_again(db, gemini):
     assert response.headers["content-type"] == "application/x-ndjson"
     assert [e["type"] for e in events] == ["start", "delta", "delta", "done", "followups"]
     assert events[0]["remaining"] == chat.DAILY_LIMIT - 1
+    assert gemini.streams[0]["user"] == "dev-user"  # charged to the user who asked
     assert events[-1]["questions"] == ["Why synthetic data?", "How big is it?", "Which baseline?"]
 
     state = client.get(f"/chat/{PAPER}").json()
@@ -240,6 +242,15 @@ def test_an_error_partway_keeps_what_was_written(db, gemini):
     assert [e["type"] for e in events] == ["start", "delta", "error"]
     model = client.get(f"/chat/{PAPER}").json()["paper"]["messages"][-1]
     assert (model["text"], model["status"]) == ("Qwen3 Embedding ", "failed")
+
+
+def test_a_database_error_as_the_answer_starts_ends_it_with_an_error(db, gemini, monkeypatch):
+    def unreachable(*args, **kwargs):  # the credit couldn't be checked: the pool stalled
+        raise psycopg.OperationalError("couldn't get a connection")
+
+    monkeypatch.setattr(llm, "stream", unreachable)
+    _, events = ask()
+    assert [e["type"] for e in events] == ["start", "error"]
 
 
 def test_stop_keeps_what_was_written(db, gemini):

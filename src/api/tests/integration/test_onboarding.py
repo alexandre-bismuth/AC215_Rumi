@@ -40,7 +40,7 @@ def db(monkeypatch):
         conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
         conn.execute(f"CREATE SCHEMA {SCHEMA}")
     monkeypatch.setattr(search, "connect", connect)
-    monkeypatch.setattr(llm, "available", lambda use: False)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: False)
     with TestClient(app):  # its startup creates the tables
         pass
     with connect() as conn:
@@ -126,8 +126,10 @@ def test_description_topics_and_sources_make_the_profile_text(db, client, github
     )
 
     # With Gemini, adding a source adds its summary at the end.
-    monkeypatch.setattr(llm, "available", lambda use: True)
-    monkeypatch.setattr(sources, "ask_gemini", lambda shared: ("I work on retrieval.", ["cs.IR"]))
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
+    monkeypatch.setattr(
+        sources, "ask_gemini", lambda shared, user_id: ("I work on retrieval.", ["cs.IR"])
+    )
     source = client.post("/sources/github", json={"value": "ada"}).json()
     assert source["title"] == "github.com/ada" and source["kind"] == "github"
     assert interests(db).endswith("Anthropic.\n\nI work on retrieval.")
@@ -287,8 +289,8 @@ def test_followed_topics_are_selected_and_shown_somewhere(client):
 
 def test_suggested_labs_are_selected_when_gemini_suggested_them(client, monkeypatch):
     monkeypatch.setenv("SUGGEST_MODEL", "gemini-test")
-    monkeypatch.setattr(llm, "available", lambda use: True)
-    monkeypatch.setattr(sources, "ask_gemini", lambda shared: ("", ["cs.IR", "anthropic"]))
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
+    monkeypatch.setattr(sources, "ask_gemini", lambda shared, user_id: ("", ["cs.IR", "anthropic"]))
     client.put("/sources/description", json={"text": "Retrieval at Anthropic."})
     assert client.get("/topics/picks").json()["selected"] == ["cs.IR", "anthropic"]
 

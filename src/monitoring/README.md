@@ -1,6 +1,6 @@
 # monitoring
 
-Rumi's Cloud Monitoring setup, kept as code: the **Rumi** dashboard ([`dashboard.json`](dashboard.json)), an uptime check on the home page ([`uptime.json`](uptime.json)), seven alerts ([`alerts.json`](alerts.json)), and the email addresses they go to. What it shows and why: [`docs/monitoring.md`](../../docs/monitoring.md).
+Rumi's Cloud Monitoring setup, kept as code: the **Rumi** dashboard ([`dashboard.json`](dashboard.json)), an uptime check on the home page ([`uptime.json`](uptime.json)), eight alerts ([`alerts.json`](alerts.json)), and the email addresses they go to. What it shows and why: [`docs/monitoring.md`](../../docs/monitoring.md).
 
 ## Apply
 

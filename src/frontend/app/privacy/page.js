@@ -16,6 +16,7 @@ export default function PrivacyPage() {
           <li><strong>Your account:</strong> your email address, and the account number Firebase gives your sign-in. Never a password: Google or GitHub checks it.</li>
           <li><strong>Your research:</strong> the description you write, the topics you follow, and the sources you add. From an uploaded PDF, Rumi keeps the text, not the file.</li>
           <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
+          <li><strong>Gemini features:</strong> whether you asked for them and our answer, and what each Gemini call cost (its token counts and price, never its text).</li>
           <li><strong>Your settings:</strong> the weekly email (on or off, the day, the time) and your time zone.</li>
         </ul>
         <p>Rumi has no ads, no analytics and no trackers, and sells nothing.</p>
@@ -25,6 +26,12 @@ export default function PrivacyPage() {
         <ul>
           <li>To rank each day’s papers for you, and to say why each one is there.</li>
           <li>To answer your questions in a paper’s chat.</li>
+          <li>
+            To run the Gemini features, which are invite only during the beta. We approve each
+            request by hand, seeing your email address and how you signed in. They are free for
+            you: an approved account gets $10 of Gemini, which we pay for, and they turn off once
+            it is used.
+          </li>
           <li>To send you the weekly email, only if you turn it on. Rumi doesn’t send it yet.</li>
         </ul>
         <p>

@@ -16,7 +16,7 @@ Every Rumi service on GCP writes its logs to **Cloud Logging**, and its metrics 
 
 The **Rumi** dashboard (**Monitoring > Dashboards > Rumi**) shows, for each Cloud Run service, requests by response class, latency (p50 and p95), instances, cold-start time and GPU use; Cloud SQL's CPU and connections; the training pipeline's runs; errors from any service; and open alerts.
 
-An uptime check loads the home page every 5 minutes from 3 US locations. Seven alerts email the team. Each email says what to do.
+An uptime check loads the home page every 5 minutes from 3 US locations. Eight alerts email the team. Each email says what to do.
 
 | Alert | Fires when |
 |---|---|
@@ -27,6 +27,7 @@ An uptime check loads the home page every 5 minutes from 3 US locations. Seven a
 | Database connections near the limit | more than 20 of its 25 connections are open for 5 minutes |
 | Memory near the limit | a Cloud Run service uses over 90% of its memory for 5 minutes |
 | No instance available | Cloud Run refuses a request because every instance is busy (429) |
+| Gemini access requested | a user asks for the invite-only Gemini features (one email an hour at most); an admin approves them on `/admin` |
 
 Screenshots (last 7 days, 11/06): [traffic and latency](monitoring-dashboard/1-traffic-latency.jpg), [instances, GPU and Cloud SQL](monitoring-dashboard/2-instances-gpu-sql.jpg), [logs and alerts](monitoring-dashboard/3-logs-alerts.jpg).
 

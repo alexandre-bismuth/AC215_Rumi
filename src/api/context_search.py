@@ -20,12 +20,15 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
+import invites
 import search
 from fastapi import APIRouter, Depends, HTTPException
 from google import genai
 from google.genai import types
 from google.oauth2 import service_account
+from models import User
 from pydantic import BaseModel, Field
 from users import get_current_user
 
@@ -444,8 +447,12 @@ def context_search(q: str, limit: int = 5) -> Answer:
 
 
 @router.post("/context-search")
-def context_search_route(request: SearchRequest) -> Answer:
-    """The day's papers relevant to q, best first, chosen and read by an LLM like skills."""
+def context_search_route(
+    request: SearchRequest, user: Annotated[User, Depends(get_current_user)]
+) -> Answer:
+    """The day's papers relevant to q, best first, chosen and read by an LLM like skills. Admins
+    only: it calls Gemini outside llm.py, so outside the invites' gate and credit (invites.py)."""
+    invites.require_admin(user)
     if problem := missing_setup():
         raise HTTPException(503, f"/context-search needs Gemini: {problem}")
     return context_search(request.q, request.limit)
