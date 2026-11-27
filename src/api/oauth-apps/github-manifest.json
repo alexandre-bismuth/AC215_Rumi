@@ -1,0 +1,17 @@
+{
+  "name": "Rumi papers",
+  "url": "https://frontend-924630456969.us-east4.run.app",
+  "description": "Reads the READMEs and docs of the repositories you pick, so Rumi can recommend papers for your work.",
+  "public": true,
+  "default_permissions": { "contents": "read", "metadata": "read" },
+  "default_events": [],
+  "hook_attributes": { "url": "https://frontend-924630456969.us-east4.run.app", "active": false },
+  "callback_urls": [
+    "https://frontend-924630456969.us-east4.run.app/connect/github/callback",
+    "http://localhost:3000/connect/github/callback"
+  ],
+  "request_oauth_on_install": false,
+  "setup_url": "https://frontend-924630456969.us-east4.run.app/connect/github",
+  "setup_on_update": true,
+  "redirect_url": "http://localhost:8765/done"
+}

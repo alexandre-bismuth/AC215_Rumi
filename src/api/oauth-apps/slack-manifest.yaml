@@ -1,0 +1,20 @@
+# Rumi's Slack app (src/api/connect_slack.py): paste this at https://api.slack.com/apps, Create New
+# App, From a manifest (README.md). A user token only, no bot: the user's own messages in the
+# channels they pick, found with Slack's search.
+display_information:
+  name: Rumi
+  description: Reads your own messages in the channels you pick, to recommend papers for your work.
+  background_color: "#15171c"
+oauth_config:
+  redirect_urls:
+    - https://frontend-924630456969.us-east4.run.app/connect/slack/callback
+    - http://localhost:3000/connect/slack/callback
+  scopes:
+    user:
+      - search:read # the user's own messages: "from:<them> in:<channel>"
+      - channels:read # the public channels they're in, for the picker
+      - groups:read # and the private ones
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: true # a token Rumi never got to revoke expires in 12 hours
