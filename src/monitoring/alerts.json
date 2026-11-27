@@ -186,5 +186,24 @@
       "mimeType": "text/markdown",
       "content": "Cloud Run refused a request because every instance was busy and it couldn't start another (the service is in the alert's labels). Visitors got errors.\n\n1. Which and when: `gcloud logging read 'resource.type=cloud_run_revision AND textPayload:\"no available instance\"' --project rumi-ac215 --freshness 1h`\n2. At its `--max-instances` (api 1, frontend 2, embed 3)? Raise it in the deploy workflow, if the budget allows. `embed`: no L4 free in us-east4 also does this; it passes.\n3. Say in the team chat what you found."
     }
+  },
+  {
+    "displayName": "Rumi: Gemini access requested",
+    "severity": "WARNING",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A user asked for the Gemini features",
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"api\" AND textPayload:\"Gemini access requested\""
+        }
+      }
+    ],
+    "alertStrategy": {"notificationRateLimit": {"period": "3600s"}, "autoClose": "1800s"},
+    "documentation": {
+      "subject": "Rumi: someone asked for the Gemini features",
+      "mimeType": "text/markdown",
+      "content": "A user asked for the Gemini features, which are invite-only. One email an hour at most, however many asked.\n\n1. An admin (a Firebase uid in the repository variable `ADMIN_UIDS`) opens the site's `/admin` page and approves or declines each waiting request. Approving gives that user $10 of Gemini, paid by us.\n2. The same page shows what each user has spent: mind the MS4 cap (ADR 0036) before approving many."
+    }
   }
 ]
