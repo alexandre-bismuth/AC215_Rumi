@@ -63,7 +63,7 @@ The deploys run the same jobs first, and deploy only if they pass.
 
 ## Coverage
 
-`make test` fails if any service's tests cover less than 50% of its code. Measured on commit `1844f35`:
+`make test` fails if any service's tests cover less than 50% of its code. Measured on commit `4837b4d`:
 
 | Service | Coverage |
 |---|---|
