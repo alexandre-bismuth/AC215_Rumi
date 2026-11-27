@@ -5,6 +5,7 @@ Skipped unless TEST_DATABASE_URL is set, as in test_onboarding.py, whose fixture
 """
 
 import json
+import logging
 from urllib.parse import parse_qs, urlparse
 
 import connect
@@ -102,8 +103,10 @@ class Provider:
 
 
 @pytest.fixture
-def provider(monkeypatch, tmp_path):
-    """Every provider set up (from env vars), answered by a stand-in."""
+def provider(monkeypatch, tmp_path, caplog):
+    """Every provider set up (from env vars), answered by a stand-in. Logs are captured down to
+    INFO, where request URLs would be (no_token_kept)."""
+    caplog.set_level(logging.INFO)
     for name, settings in SETTINGS.items():
         monkeypatch.setenv(f"{name.upper()}_OAUTH", json.dumps(settings))
     monkeypatch.setattr(connect, "SECRETS", tmp_path)

@@ -34,6 +34,9 @@ from google.genai import errors as genai_errors
 from users import sign_in_required
 
 log = logging.getLogger("api")
+# httpx logs every request's URL at INFO: links users add, their repositories' paths, their
+# Slack channels' names. Only its warnings.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TABLES_LOCK = 215_001  # the advisory lock held while tables are made: a number no other lock uses
 tables_ready = False  # whether create_tables() has worked since the API started

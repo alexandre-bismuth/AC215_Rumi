@@ -55,7 +55,7 @@ export async function addLink(url) {
 // Semantic Scholar: the authors matching a name (or an author page's link), then the one the user
 // picks as themselves, whose papers are read.
 export async function searchScholar(query) {
-  return call("GET", `/sources/scholar/search?q=${encodeURIComponent(query)}`);
+  return call("POST", "/sources/scholar/search", { q: query });
 }
 
 export async function addScholar(authorId) {

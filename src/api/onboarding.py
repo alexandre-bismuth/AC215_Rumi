@@ -296,12 +296,16 @@ def read_and_save(user: User, kind: str, reader, value: str) -> Source:
     return save(user, kind, read)
 
 
-@router.get("/sources/scholar/search")
-def search_scholar(user: CurrentUser, q: str = Query(min_length=1, max_length=200)) -> list[
-        AuthorMatch]:  # fmt: skip
-    """Semantic Scholar's authors matching a name, or the one a pasted author link names."""
+class AuthorSearch(BaseModel):
+    q: str = Field(min_length=1, max_length=200)  # a name, or an author page's link
+
+
+@router.post("/sources/scholar/search")
+def search_scholar(body: AuthorSearch, user: CurrentUser) -> list[AuthorMatch]:
+    """Semantic Scholar's authors matching a name, or the one a pasted author link names. A POST:
+    the name stays out of the URL, which access logs keep."""
     try:
-        return connectors.scholar_search(q)
+        return connectors.scholar_search(body.q)
     except connectors.SourceError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 

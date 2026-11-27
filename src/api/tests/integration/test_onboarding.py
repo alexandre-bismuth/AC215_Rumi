@@ -265,8 +265,8 @@ def test_semantic_scholar_search_lists_authors_to_pick_from(client, monkeypatch)
     match = {"id": "1741101", "name": "Ada Lovelace", "affiliations": ["Analytical Engine"],
              "papers": 2, "h_index": 1}  # fmt: skip
     monkeypatch.setattr(connectors, "scholar_search", lambda q: [match] if q == "Ada" else [])
-    assert client.get("/sources/scholar/search", params={"q": "Ada"}).json() == [match]
-    assert client.get("/sources/scholar/search", params={"q": ""}).status_code == 422
+    assert client.post("/sources/scholar/search", json={"q": "Ada"}).json() == [match]
+    assert client.post("/sources/scholar/search", json={"q": ""}).status_code == 422
 
 
 def test_picking_the_same_author_again_replaces_their_papers(db, client, scholar):
