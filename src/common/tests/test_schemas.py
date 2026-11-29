@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 from rumi_common.jsonl import read_jsonl, write_jsonl
-from rumi_common.schemas import Item
+from rumi_common.schemas import Item, ItemLink, PaperDetails, PostDetails
 
 NOW = datetime(2026, 10, 9, tzinfo=UTC)
 
@@ -37,3 +37,36 @@ def test_a_misspelled_field_is_an_error():
 def test_an_item_id_needs_its_source():
     with pytest.raises(ValidationError):
         make_item(item_id="2610.00001")
+
+
+def test_a_post_keeps_its_post_details(data_dir):
+    details = PostDetails(author="pg", points=42, comments=7,
+                          discussion_url="https://news.ycombinator.com/item?id=1", fetched_at=NOW)  # fmt: skip
+    post = make_item(item_id="hn:1", kind="post", source="hn", details=details)
+    write_jsonl(data_dir / "posts.jsonl", [post])
+    [read] = read_jsonl(data_dir / "posts.jsonl", Item)
+    assert isinstance(read.details, PostDetails) and read.details.points == 42
+
+
+def test_a_paper_keeps_its_paper_details():
+    details = PaperDetails(authors=["A"], categories=["cs.CL"], primary_category="cs.CL", version=1,
+                           updated_at=NOW, fulltext_format="html", license=None)  # fmt: skip
+    assert isinstance(make_item(details=details).details, PaperDetails)
+
+
+def make_link(**changes) -> ItemLink:
+    fields = {"src_item": "hn:1", "dst_item": "arxiv:2610.00001", "relation": "discusses",
+              "method": "url", "confidence": 1.0, "run_id": "ingest_hn-20261009T000000Z"}  # fmt: skip
+    return ItemLink(**(fields | changes))
+
+
+def test_links_survive_a_round_trip_through_a_file(data_dir):
+    links = [make_link(), make_link(method="title", confidence=0.97)]
+    write_jsonl(data_dir / "links.jsonl", links)
+    assert read_jsonl(data_dir / "links.jsonl", ItemLink) == links
+
+
+@pytest.mark.parametrize("bad", [{"relation": "likes"}, {"method": "guess"}, {"confidence": 1.5}])
+def test_a_link_rejects_unknown_values(bad):
+    with pytest.raises(ValidationError):
+        make_link(**bad)
