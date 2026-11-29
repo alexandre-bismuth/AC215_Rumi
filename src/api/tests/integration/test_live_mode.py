@@ -3,6 +3,7 @@
 
 from datetime import UTC, date, datetime
 
+import accounts
 import psycopg
 import pytest
 import search as retrieval
@@ -50,9 +51,11 @@ CLOSEST = {"section_path": ["3 Method"], "text": "Passage 1 of arxiv:2610.00001.
 
 
 class FakeConnection:
-    """The items table's latest day, for search_client.day(), and the closest passage."""
+    """The items table's latest day, for search_client.day(), the closest passage, and each
+    paper's best passage for a vector moved by votes."""
 
     closest = CLOSEST
+    voted = ()  # rows of VOTED_SQL; set by the tests that need them
 
     def __enter__(self):
         return self
@@ -66,6 +69,9 @@ class FakeConnection:
 
     def fetchone(self):
         return self.closest if self.sql == search_client.CLOSEST_SQL else {"day": date(2026, 10, 9)}
+
+    def __iter__(self):
+        return iter(self.voted if self.sql == search_client.VOTED_SQL else [])
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +102,32 @@ def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
     far = chunk("arxiv:2610.00002", 3, []).model_copy(update={"score": below})
     monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: [near, far])
     assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00001"]
+
+
+def test_votes_reorder_the_papers_but_never_change_how_many_show(monkeypatch):
+    # Paper 1 is closer to the profile; the user's votes moved the vector toward paper 2.
+    monkeypatch.setattr(accounts, "with_votes", lambda user_id, vector: [0.9])
+    monkeypatch.setattr(FakeConnection, "voted", [{"item_id": "arxiv:2610.00001", "score": 0.6},
+                                                  {"item_id": "arxiv:2610.00002", "score": 0.8}])  # fmt: skip
+    ranked = search_client.search("long contexts", user_id="uid-ada")
+    assert [item.id for item in ranked] == ["arxiv:2610.00002", "arxiv:2610.00001"]
+    assert search_client.search("long contexts", limit=1, user_id="uid-ada")[0].id == (
+        "arxiv:2610.00002"  # the votes choose which papers fill the places
+    )
+    # The cutoff stays on the profile alone: a paper under it stays out, whatever the votes.
+    near = chunk("arxiv:2610.00001", 1, [])
+    far = chunk("arxiv:2610.00002", 3, []).model_copy(
+        update={"score": search_client.MIN_SCORE - 0.01}
+    )
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: [near, far])
+    ranked = search_client.search("long contexts", user_id="uid-ada")
+    assert [item.id for item in ranked] == ["arxiv:2610.00001"]
+
+
+def test_without_votes_the_profile_alone_ranks(monkeypatch):
+    monkeypatch.setattr(FakeConnection, "voted", [{"item_id": "arxiv:2610.00002", "score": 0.9}])
+    ranked = search_client.search("long contexts", user_id="uid-ada")  # with_votes gives None
+    assert [item.id for item in ranked] == ["arxiv:2610.00001", "arxiv:2610.00002"]
 
 
 def test_item_fields_come_from_the_paper_and_its_best_chunk():

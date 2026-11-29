@@ -37,12 +37,14 @@ TOPICS_MAX = 500  # characters of topic names in the profile text
 CREATE_PROFILE = """
 INSERT INTO profiles (user_id, interests) VALUES (%(user_id)s, %(text)s)
 ON CONFLICT (user_id) DO UPDATE
-SET interests = excluded.interests, updated_at = now(), embedding = NULL, embedding_model = NULL
+SET interests = excluded.interests, updated_at = now(), interests_at = now(),
+    embedding = NULL, embedding_model = NULL
 WHERE profiles.interests IS DISTINCT FROM excluded.interests
 """
 UPDATE_PROFILE = """
 UPDATE profiles
-SET interests = %(text)s, updated_at = now(), embedding = NULL, embedding_model = NULL
+SET interests = %(text)s, updated_at = now(), interests_at = now(),
+    embedding = NULL, embedding_model = NULL
 WHERE user_id = %(user_id)s AND interests IS DISTINCT FROM %(text)s
 """
 

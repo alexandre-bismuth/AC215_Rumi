@@ -15,6 +15,8 @@ are the start of the abstract, and the reasons quote the passage closest to the 
 
 A user's profile is embedded once: its vector is stored with it (accounts.py) and reused until the
 text or the model changes, so the front page doesn't wake the GPU every time.
+
+A user's 👍/👎 reorder the papers that pass the cutoff (ADR 0043): they never change how many show.
 """
 
 import json
@@ -54,6 +56,14 @@ SELECT item_id, caption, url
 FROM figures
 WHERE item_id = ANY(%s)
 ORDER BY item_id, number
+"""
+
+# Each paper's best passage for a vector: for the papers a user's votes reorder.
+VOTED_SQL = """
+SELECT item_id, max(1 - (embedding <=> %s::vector))::float AS score
+FROM chunks
+WHERE item_id = ANY(%s)
+GROUP BY item_id
 """
 
 # The paper's passage closest to the user's stored profile vector, for the detail page's reasons:
@@ -129,6 +139,20 @@ def _profile_vector(user_id: str, interests: str) -> list[float]:
     return vector
 
 
+def _by_votes(ids: list[str], user_id: str, vector: list[float]) -> list[str]:
+    """The papers reordered by the profile's vector moved by the user's votes (ADR 0043), each
+    scored by its best passage; unchanged if the user hasn't voted since their interests changed.
+    Only the order changes: the papers are those that passed the cutoff on the profile alone, so
+    votes can't make the front page show more or fewer, and MIN_SCORE keeps its meaning."""
+    moved = accounts.with_votes(user_id, vector)
+    if moved is None or len(ids) < 2:
+        return ids
+    with retrieval.connect() as conn:
+        scores = {row["item_id"]: row["score"]
+                  for row in conn.execute(VOTED_SQL, (str(moved), ids))}  # fmt: skip
+    return sorted(ids, key=lambda i: -scores.get(i, -1.0))  # stable: ties keep the profile's order
+
+
 def _live_search(query: str, limit: int, user_id: str) -> list[Item]:
     # A user's query is their profile (build_digest, the home): its vector is stored.
     vector = _profile_vector(user_id, query) if user_id else None
@@ -137,7 +161,8 @@ def _live_search(query: str, limit: int, user_id: str) -> list[Item]:
     for result in retrieval.search(query, CHUNKS, vector=vector):
         if result.score >= MIN_SCORE:
             best.setdefault(result.item_id, result)
-    ids = list(best)[:limit]
+    ids = _by_votes(list(best), user_id, vector) if user_id else list(best)
+    ids = ids[:limit]
 
     # A paper whose day was reloaded since the search has no row any more: it is left out.
     rows = _paper_rows(ids)

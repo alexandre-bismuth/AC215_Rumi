@@ -297,3 +297,59 @@ def test_the_routes_keep_the_profile_and_votes_in_the_database(db):
     users = db.execute("SELECT user_id, email FROM users").fetchall()
     assert users == [{"user_id": "dev-user", "email": "dev@rumi.local"}]
     assert count(db, "feedback") == 1
+
+
+def add_chunks(db):
+    """A tiny chunks table (index makes the real one): paper A has an Abstract chunk after its
+    title block, paper B has none. Two dimensions are enough for the means."""
+    db.execute("""CREATE TABLE chunks (chunk_id text PRIMARY KEY, item_id text, ord int,
+                                       section_path text[], embedding vector(2))""")
+    db.execute("""INSERT INTO chunks VALUES
+                  ('a#c0', 'arxiv:a', 0, '{}', '[1,0]'), ('a#c1', 'arxiv:a', 1, '{Abstract}', '[0,1]'),
+                  ('b#c0', 'arxiv:b', 0, '{1 Introduction}', '[1,0]'),
+                  ('b#c1', 'arxiv:b', 1, '{2 Method}', '[0,1]')""")
+
+
+def vote(user, item_id, up_or_down, minutes_ago=0):
+    accounts.save_vote(user, Feedback(item_id=item_id, vote=up_or_down))
+    with search.connect() as conn:
+        conn.execute(
+            "UPDATE feedback SET voted_at = now() - make_interval(mins => %s)"
+            " WHERE user_id = %s AND item_id = %s",
+            (minutes_ago, user.id, item_id),
+        )
+
+
+def test_votes_move_the_vector_with_each_papers_abstract_or_first_chunk(db):
+    add_chunks(db)
+    accounts.save_profile(ADA, RETRIEVAL)
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) is None  # no votes: the profile alone
+    vote(ADA, "arxiv:a", "up")  # its Abstract chunk, [0, 1]
+    vote(ADA, "arxiv:b", "down")  # no Abstract chunk: its first, [1, 0]
+    vote(ADA, "arxiv:gone", "up")  # no longer in chunks: left out
+    moved = accounts.with_votes(ADA.id, [1.0, 0.0])
+    assert moved == pytest.approx(accounts.moved([1.0, 0.0], [0.0, 1.0], [1.0, 0.0]))
+
+
+def test_only_votes_since_the_interests_changed_count(db):
+    add_chunks(db)
+    accounts.save_profile(ADA, RETRIEVAL)
+    vote(ADA, "arxiv:a", "up", minutes_ago=0)
+    # Another time zone or email choice keeps the votes: only new interests make them stale.
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"weekly_email": True}))
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) is not None
+    vote(ADA, "arxiv:a", "up", minutes_ago=5)  # cast before the new interests below
+    accounts.save_profile(ADA, RETRIEVAL.model_copy(update={"interests": "graphs"}))
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) is None
+    vote(ADA, "arxiv:b", "up")  # after them: counts
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) == pytest.approx([1.0, 0.0])  # [1,0] + 4·[1,0]
+
+
+def test_a_profile_from_before_interests_at_counts_votes_since_its_last_save(db):
+    add_chunks(db)
+    accounts.save_profile(ADA, RETRIEVAL)
+    db.execute("UPDATE profiles SET interests_at = NULL, updated_at = now() - interval '1 hour'")
+    vote(ADA, "arxiv:a", "up", minutes_ago=90)  # before the last save
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) is None
+    vote(ADA, "arxiv:b", "up", minutes_ago=30)  # after it
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) == pytest.approx([1.0, 0.0])
