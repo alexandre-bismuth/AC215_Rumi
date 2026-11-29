@@ -70,6 +70,7 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `api` | 94% |
 | `common` | 99% |
 | `ingest_papers` | 89% |
+| `ingest_hn` | 95% (measured on PR #101's branch) |
 | `process_papers` | 85% |
 | `index` | 98% |
 | `embed` | 84% |

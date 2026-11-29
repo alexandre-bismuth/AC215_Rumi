@@ -1,0 +1,30 @@
+[project]
+name = "ingest-hn"
+version = "0.1.0"
+description = "Fetch one day of Hacker News stories about papers and link them to our papers"
+requires-python = "==3.12.*"
+dependencies = [
+    "httpx>=0.28",
+    "rapidfuzz>=3.9",
+    "rumi-common",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import the modules next to main.py
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails
