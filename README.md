@@ -15,6 +15,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 | Application design: wireframes, user flows, architecture, data flow, sequences, API contract, code organization | [`docs/design/`](docs/design/README.md) |
 | Tests, how to run them, and coverage | [`docs/testing.md`](docs/testing.md) |
 | CI on every pull request and push to `main` | [`ci.yml`](.github/workflows/ci.yml) |
+| Load test: p95 latency and cost per user per day | [`src/loadtest/`](src/loadtest/README.md) |
 
 **What's new:**
 - **Onboarding with sources:** connect GitHub, Notion or Slack, find a Semantic Scholar profile, or add a PDF, links, notes or a few words. Then pick topics.
@@ -24,6 +25,8 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **Gemini invites:** Gemini features are invite-only; an admin approves requests on `/admin`.
 - **Votes in the ranking:** past 👍/👎 reorder the front page, as tested offline on held-out researchers (NDCG@5 0.857 → 0.891).
 - **More papers, with figures:** ingest fetches five arXiv categories, about 327 papers a day (the live site keeps the 112 papers of 10/09 until the daily run), and each paper shows its first figure from arXiv.
+- **Hacker News discussions:** a new pipeline step, [`src/ingest_hn/`](src/ingest_hn/), reads each day's Hacker News stories and links them to our papers by URL, arXiv id or title. On the 112 papers of 10/09, 3 were discussed, and all 7 links were right; the paper page shows them once the API serves the links.
+- **Load test:** [Locust](src/loadtest/) plays one researcher's day (searches, the front page, papers, votes) against the local app. With `embed` on the CPU of one 4-vCPU machine, 20 users got p95 of 3.7 s for `/search` (CPU embedding; 0.2–0.7 s on the GPU) and 160 ms or less for every other route, with no errors. The cost is about $0.003 per user per day at 100 users, mostly the database's fixed cost.
 - **Kubernetes:** the app on a local kind cluster, with an autoscaler from 2 to 6 API pods ([`src/deployment/`](src/deployment/)).
 - **Training:** one full run of the four-step pipeline from `main`. Version 3 is registered, not promoted by the rule in its image (the test interval includes 0); the gate now decides on validation, where it would pass.
 
