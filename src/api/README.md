@@ -195,6 +195,7 @@ When it starts, the API creates three tables in its Postgres, if they don't exis
 | `embedding` | vector(1024), nullable | `interests` embedded by the model, stored by the first search of them and reused while they and the model (`EMBED_MODEL`) are unchanged; cleared when they change |
 | `embedding_model` | text, nullable | The model revision that computed `embedding`, set with it: a vector from another revision than the one served is stale |
 | `created_at`, `updated_at` | timestamptz | When the profile was first saved, and last saved (the API sets it) |
+| `interests_at` | timestamptz, nullable | When `interests` last changed: only votes since then reorder the front page. NULL for profiles made before it, read as `updated_at` |
 
 **`feedback`**: each user's latest 👍/👎 on each paper, deleted with the user.
 
@@ -207,6 +208,8 @@ When it starts, the API creates three tables in its Postgres, if they don't exis
 | `voted_at` | timestamptz | When the vote was cast |
 
 A new vote on the same paper replaces the old vote and its time (`INSERT ... ON CONFLICT (user_id, item_id) DO UPDATE`, in `accounts.py`), so the table holds one training label per user and paper, ordered by `voted_at`; `score` and `comment` are kept. The API doesn't set them yet.
+
+**Votes in the ranking** (ADR 0043, from Jackson's offline test): the front page reorders the papers that pass the cutoff by the profile's vector moved toward the papers the user liked and away from those they disliked, `normalise(q + 4·mean(liked) − 0.5·mean(disliked))`. A paper's vector is its Abstract chunk, else its first chunk. Only votes since the interests last changed count. The cutoff stays on the profile alone, so votes never change how many papers show (`search_client._by_votes`, `accounts.with_votes`).
 
 ## Paper chat (`chat.py`)
 

@@ -7,6 +7,7 @@ with the functions below.
 """
 
 import json
+import math
 
 import search
 from models import Feedback, Profile, User
@@ -38,8 +39,12 @@ CREATE TABLE IF NOT EXISTS profiles (
     embedding_model text,
     CHECK ((embedding IS NULL) = (embedding_model IS NULL)),  -- a vector always says its model
     created_at      timestamptz NOT NULL DEFAULT now(),
-    updated_at      timestamptz NOT NULL DEFAULT now()
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    interests_at    timestamptz DEFAULT now()          -- when the interests last changed
 );
+-- Profiles made before interests_at keep NULL there, read as updated_at (VOTE_MEANS).
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS interests_at timestamptz;
+ALTER TABLE profiles ALTER COLUMN interests_at SET DEFAULT now();
 
 -- Each user's latest 👍/👎 on each paper: the ranking model's training labels.
 CREATE TABLE IF NOT EXISTS feedback (
@@ -72,6 +77,8 @@ VALUES (%(user_id)s, %(interests)s, %(weekly_email)s, %(timezone)s)
 ON CONFLICT (user_id) DO UPDATE
 SET interests = excluded.interests, weekly_email = excluded.weekly_email,
     timezone = excluded.timezone, updated_at = now(),
+    interests_at = CASE WHEN profiles.interests = excluded.interests THEN profiles.interests_at
+                        ELSE now() END,
     embedding = CASE WHEN profiles.interests = excluded.interests THEN profiles.embedding END,
     embedding_model = CASE WHEN profiles.interests = excluded.interests
                            THEN profiles.embedding_model END
@@ -95,6 +102,29 @@ WHERE user_id = %s AND interests = %s AND embedding_model = %s
 SET_VECTOR = """
 UPDATE profiles SET embedding = %s::vector, embedding_model = %s
 WHERE user_id = %s AND interests = %s
+"""
+
+
+# Past votes in the ranking (ADR 0043): the profile's vector moved toward the papers the user
+# liked and away from those they disliked, with the weights Jackson's offline test chose.
+LIKED_WEIGHT = 4.0
+DISLIKED_WEIGHT = 0.5
+
+# The mean vector of the papers the user liked, and of those they disliked. Only votes since the
+# interests last changed count: older ones describe work the user has moved on from. A paper's
+# vector is its Abstract chunk (its title and abstract, as the test embedded them), else its
+# first chunk. IS TRUE: the title block has no section, which gives NULL, and DESC puts NULL
+# first. Papers no longer in chunks are left out.
+VOTE_MEANS = """
+WITH papers AS (
+    SELECT DISTINCT ON (c.item_id) f.vote, c.embedding
+    FROM feedback f
+    JOIN profiles p ON p.user_id = f.user_id
+    JOIN chunks c ON c.item_id = f.item_id
+    WHERE f.user_id = %s AND f.voted_at >= coalesce(p.interests_at, p.updated_at)
+    ORDER BY c.item_id, (c.section_path[1] ILIKE 'abstract') IS TRUE DESC, c.ord
+)
+SELECT vote, avg(embedding)::text AS mean FROM papers GROUP BY vote
 """
 
 
@@ -144,6 +174,31 @@ def save_vote(user: User, vote: Feedback) -> None:
     with search.connect() as conn, conn.transaction():  # a failed save leaves no new user row
         _add_user(conn, user)
         conn.execute(SAVE_VOTE, (user.id, vote.item_id, vote.vote))
+
+
+def moved(
+    vector: list[float], liked: list[float] | None, disliked: list[float] | None
+) -> list[float]:
+    """normalise(q + 4·mean(liked) − 0.5·mean(disliked)) (Rocchio's formula, ADR 0043). A side
+    with no votes adds nothing."""
+    out = list(vector)
+    for mean, weight in ((liked, LIKED_WEIGHT), (disliked, -DISLIKED_WEIGHT)):
+        for i, x in enumerate(mean or []):
+            out[i] += weight * x
+    norm = math.sqrt(sum(x * x for x in out))
+    return [x / norm for x in out]
+
+
+def with_votes(user_id: str, vector: list[float]) -> list[float] | None:
+    """The profile's vector moved by the user's votes since their interests last changed, or None
+    if there are none. Reads chunks, so live mode only."""
+    with search.connect() as conn:
+        means = {
+            row["vote"]: json.loads(row["mean"]) for row in conn.execute(VOTE_MEANS, (user_id,))
+        }
+    if not means:
+        return None
+    return moved(vector, means.get("up"), means.get("down"))
 
 
 def delete_vote(user_id: str, item_id: str) -> None:

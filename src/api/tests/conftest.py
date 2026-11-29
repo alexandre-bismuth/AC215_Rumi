@@ -48,6 +48,7 @@ def fake_accounts(monkeypatch):
     monkeypatch.setattr(accounts, "delete_vote", delete_vote)
     monkeypatch.setattr(accounts, "stored_vector", lambda *key: vectors.get(key))
     monkeypatch.setattr(accounts, "store_vector", store_vector)
+    monkeypatch.setattr(accounts, "with_votes", lambda user_id, vector: None)  # no votes counted
     return votes
 
 
