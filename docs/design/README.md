@@ -108,7 +108,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     arxiv[(arXiv)] --> ingestion[Ingestion<br/>download papers]
-    ingestion --> preprocessing[Preprocessing<br/>text and chunks]
+    ingestion --> preprocessing[Preprocessing<br/>text, chunks, figures]
     preprocessing --> model[Model<br/>embed chunks]
     model --> db[(Postgres<br/>+ pgvector)]
     db --> api[API<br/>rank against the profile]
@@ -119,10 +119,10 @@ flowchart LR
 | Step | Service | Output |
 |---|---|---|
 | Ingestion | `ingest_papers` | The day's papers (HTML or PDF) and their metadata |
-| Preprocessing | `process_papers` | Chunks of at most 512 tokens |
-| Model | `index` + `embed` | One vector per chunk, in Postgres |
+| Preprocessing | `process_papers` | Chunks of at most 512 tokens; each figure's caption and arXiv image address |
+| Model | `index` + `embed` | One vector per chunk, in Postgres. `index` also loads the figures that have an address |
 | API | `api` | The researcher's profile (their sources, embedded), and the papers closest to it |
-| Frontend | `frontend` | The front page |
+| Frontend | `frontend` | The front page, with each paper's first figure, loaded from arXiv |
 
 ## 5. Sequence diagrams
 
