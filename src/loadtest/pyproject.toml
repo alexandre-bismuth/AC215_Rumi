@@ -1,0 +1,23 @@
+[project]
+name = "loadtest"
+version = "0.1.0"
+description = "Load test of the Rumi API with Locust, and the cost per user per day"
+requires-python = "==3.12.*"
+dependencies = ["locust>=2.37"]
+
+[dependency-groups]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+
+[tool.uv]
+package = false  # scripts to run, not a library to install
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import the modules next to them
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "locustfile.py"]  # the scenario runs only against a live API (README)
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails

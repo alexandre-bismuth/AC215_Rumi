@@ -77,3 +77,4 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `train` | 89% |
 | `pipeline` | 71% |
 | `monitoring` | 75% |
+| `loadtest` | 98% (its report and cost formula; measured on PR #102's branch) |
