@@ -7,9 +7,9 @@ export GIT_COMMIT := $(shell git rev-parse --short HEAD)$(if $(shell git status 
 export FIREBASE_API_KEY ?= $(shell cat ../secrets/firebase_api_key 2>/dev/null)
 
 # The example day that make app loads into a new database: the 112 papers of 2026-10-09, already
-# indexed (built by src/index/example_day.sh). Public; checked against its SHA-256.
-EXAMPLE_DAY := data/example-day/2026-10-09-v1.sql.gz
-EXAMPLE_DAY_SHA256 := 8472e6445c694c0e6712cd333b00fecec83b3e69c5c6b7cde166ec1e46eaaa76
+# indexed, with their figures (built by src/index/example_day.sh). Public; checked against its SHA-256.
+EXAMPLE_DAY := data/example-day/2026-10-09-v2.sql.gz
+EXAMPLE_DAY_SHA256 := 5ccb9b06fc7744439922b7fea80d49b8647ac81c138dd2af84a192e452d8441c
 
 # Build every image, run the pipeline, then keep the app running.
 run: setup
@@ -37,8 +37,10 @@ setup: .env ../secrets/postgres_password $(EXAMPLE_DAY)
 	openssl rand -hex 16 > $@
 
 # Downloaded once. Saved under its own name only once checked, so a broken download is retried.
+# Older versions are removed first: db loads every file in the folder.
 $(EXAMPLE_DAY):
 	mkdir -p data/example-day
+	rm -f data/example-day/*.sql.gz
 	curl -fL -o $@.part https://storage.googleapis.com/rumi-ac215-public/example-day/$(notdir $@)
 	echo "$(EXAMPLE_DAY_SHA256)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
