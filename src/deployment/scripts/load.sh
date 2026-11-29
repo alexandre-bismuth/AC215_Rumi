@@ -3,8 +3,8 @@
 # opened Rumi at once. Each one ranks the day's papers against the profile in Postgres. The profile
 # is embedded once, before the load, so the load never reaches the GPU service, and no request calls
 # Gemini (the cluster has no Gemini key).
-#   src/deployment/scripts/load.sh 3000 16                           3000 requests, 16 at a time
-#   src/deployment/scripts/load.sh 3000 16 http://localhost:9000     the same on make app
+#   src/deployment/scripts/load.sh 30000 16                          30,000 requests, 16 at a time
+#   src/deployment/scripts/load.sh 30000 16 http://localhost:9000    the same on make app
 set -euo pipefail
 requests="${1:?How many requests?}"
 parallel="${2:-16}"

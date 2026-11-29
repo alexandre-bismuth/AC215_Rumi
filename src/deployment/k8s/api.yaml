@@ -14,6 +14,9 @@ data:
   # No sign-in, as with make app: requests without one act as the development user.
   SIGN_IN: optional
   ADMIN_UIDS: dev-user
+  # The app's address in links the API builds (email preview, account connections): the
+  # frontend's NodePort here, not make app's port 3000.
+  APP_URL: http://localhost:8080
 ---
 apiVersion: apps/v1
 kind: Deployment

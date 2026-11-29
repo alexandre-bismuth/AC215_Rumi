@@ -55,5 +55,5 @@ cat <<MSG
 
 Rumi on kind-${cluster}: http://localhost:8080 (the API's routes: http://localhost:9090/docs)
   Watch:  while true; do clear; date +%T; kubectl get hpa,pods; sleep 2; done
-  Load:   src/deployment/scripts/load.sh 3000 16
+  Load:   src/deployment/scripts/load.sh 30000 16
 MSG
