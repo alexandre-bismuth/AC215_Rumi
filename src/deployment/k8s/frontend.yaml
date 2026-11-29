@@ -1,0 +1,45 @@
+# The web app (src/frontend). Two copies, so pages keep loading if one stops; the API is the part
+# that scales with load.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  labels: { app: frontend }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: frontend }
+  template:
+    metadata:
+      labels: { app: frontend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: frontend
+          image: rumi-frontend:local # built from src/frontend/Dockerfile and loaded by deploy.sh
+          ports: [{ name: http, containerPort: 3000 }]
+          env:
+            # The pages call the API from inside the cluster, by its Service name. No
+            # FIREBASE_API_KEY, so sign-in is off, as with make app without the key.
+            - { name: API_URL, value: "http://api:9000" }
+            - { name: SITE_URL, value: "http://localhost:8080" } # for share images and robots.txt
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          readinessProbe: # /robots.txt answers without calling the API
+            httpGet: { path: /robots.txt, port: http }
+            periodSeconds: 5
+          securityContext:
+            runAsUser: 1000 # the image's node user
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+spec:
+  type: NodePort # on every node's port 30080, which kind.yaml maps to localhost:8080
+  selector: { app: frontend }
+  ports: [{ name: http, port: 3000, targetPort: http, nodePort: 30080 }]

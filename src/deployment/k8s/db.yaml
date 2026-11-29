@@ -1,0 +1,59 @@
+# Postgres + pgvector: the only piece that keeps data on a disk, so a StatefulSet with one copy and
+# its own volume. A Deployment's rolling update would start a second Postgres on the same files.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  labels: { app: db }
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: { app: db }
+  template:
+    metadata:
+      labels: { app: db }
+    spec:
+      automountServiceAccountToken: false # it never calls the Kubernetes API
+      containers:
+        - name: db
+          image: rumi-db:local # pgvector + the example day (db/Dockerfile), loaded by deploy.sh
+          ports: [{ name: postgres, containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_USER, value: rumi }
+            - { name: POSTGRES_DB, value: rumi }
+            # Read once, when the database is first created.
+            - { name: POSTGRES_PASSWORD_FILE, value: /secrets/postgres_password }
+            # A folder inside the volume rather than its top, which Postgres wants empty.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          readinessProbe:
+            # Over TCP, as the API connects: while a new database loads the example day, Postgres
+            # answers only on its local socket, so the API waits until the load is done.
+            exec: { command: [pg_isready, -U, rumi, -h, localhost] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: rumi-secrets # made by deploy.sh from ../secrets, never in the repository
+            items: [{ key: postgres_password, path: postgres_password }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce] # one node at a time: the reason for a single copy
+        resources:
+          requests: { storage: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db # the address the API uses, db:5432, as in docker-compose.yml
+spec:
+  selector: { app: db }
+  ports: [{ name: postgres, port: 5432, targetPort: postgres }]
