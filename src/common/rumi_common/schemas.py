@@ -32,8 +32,18 @@ class PaperDetails(Record):
     license: str | None  # None when the source doesn't state it
 
 
+class PostDetails(Record):
+    """A post on a discussion site, e.g. a Hacker News story."""
+
+    author: str
+    points: int  # upvotes when we fetched it; they keep growing for a day or two
+    comments: int
+    discussion_url: str  # the post's own page, e.g. https://news.ycombinator.com/item?id=1
+    fetched_at: datetime  # when points and comments were read
+
+
 class Item(PipelineRecord):
-    """Anything we can recommend. Only papers exist in MS2; posts and reviews come in MS4."""
+    """Anything we can recommend: papers, and posts that discuss them."""
 
     item_id: str = Field(pattern=r"^[a-z]+:\S+$")  # "<source>:<id>", e.g. "arxiv:2610.13672"
     kind: Literal["paper", "review", "post", "comment", "webpage"]
@@ -43,7 +53,8 @@ class Item(PipelineRecord):
     url: str
     published_at: datetime
     ingested_at: datetime
-    details: PaperDetails | None = None
+    # PaperDetails for papers, PostDetails for posts.
+    details: PaperDetails | PostDetails | None = None
 
 
 class Chunk(PipelineRecord):
@@ -67,3 +78,17 @@ class Figure(PipelineRecord):
     caption: str | None
     url: str | None = None  # the image on arXiv; None for figures drawn inside the HTML or the PDF
     path: str | None = None  # our copy of the image, relative to the data folder
+
+
+class ItemLink(PipelineRecord):
+    """An edge between two items, e.g. a post that discusses a paper. Linking is its own step,
+    re-run and scored on its own, so each link records how it was found."""
+
+    src_item: str  # e.g. "hn:41234567"
+    dst_item: str  # e.g. "arxiv:2610.13672"
+    relation: Literal["discusses", "reviews", "replies_to", "links_to", "same_as"]
+    # url: the post links to the paper; id_in_text: its text names the paper's id; title: the post's
+    # title matches the paper's; native: the source says so (an OpenReview review).
+    method: Literal["url", "id_in_text", "title", "native"]
+    # 1 for url, id_in_text and native; for title, the titles' similarity (0.95 to 1).
+    confidence: float = Field(ge=0, le=1)

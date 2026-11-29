@@ -41,5 +41,10 @@ def figures_dir(item_id: str) -> Path:
     return data_dir() / "derived" / "figures" / source / local_id
 
 
+def links_file(source: str, day: date) -> Path:
+    """The links a source's items make on that day, e.g. derived/links/hn/2026-10-09.jsonl."""
+    return data_dir() / "derived" / "links" / source / f"{day.isoformat()}.jsonl"
+
+
 def manifest_file(step: str, run_id: str) -> Path:
     return data_dir() / "manifests" / step / f"{run_id}.json"
