@@ -50,6 +50,7 @@ $(EXAMPLE_DAY):
 test:
 	cd src/common && uv run pytest --cov
 	cd src/ingest_papers && uv run pytest --cov
+	cd src/ingest_hn && uv run pytest --cov
 	cd src/process_papers && uv run pytest --cov
 	cd src/index && uv run pytest --cov
 	cd src/embed && uv run pytest --cov
