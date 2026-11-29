@@ -1,0 +1,23 @@
+# More load, more copies of the API; never fewer than 2, so one crash is never an outage.
+# metrics-server (scripts/create-cluster.sh) measures each pod's CPU every 15 s.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 2
+  maxReplicas: 6 # each API pod opens at most 4 database connections: 24, under Postgres's 100
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 } # of the 200m request (api.yaml)
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0 # add pods as soon as the CPU is high
+    scaleDown:
+      stabilizationWindowSeconds: 60 # Kubernetes waits 5 min by default; 1 min for the demo

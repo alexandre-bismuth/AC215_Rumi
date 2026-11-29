@@ -1,0 +1,14 @@
+# Rumi on the kind cluster: `kubectl apply -k src/deployment/k8s`, run by scripts/deploy.sh, which
+# first builds the images, loads them into the nodes, and makes the Secret and the api-mode settings.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rumi
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: rumi
+resources:
+  - namespace.yaml
+  - db.yaml
+  - api.yaml
+  - hpa.yaml
+  - frontend.yaml

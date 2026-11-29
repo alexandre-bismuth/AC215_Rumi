@@ -1,0 +1,79 @@
+# The API (src/api). A user's profile, votes and Gemini credit live in Postgres, not in a pod, so any
+# copy can answer any request and the autoscaler (hpa.yaml) can add and remove copies freely.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+data:
+  DATABASE_URL: postgresql://rumi@db:5432/rumi # the password is read from /secrets
+  POSTGRES_PASSWORD_FILE: /secrets/postgres_password
+  # The GPU embedding service on Cloud Run, and the key allowed to call it. It embeds a profile
+  # once; the vector is then stored. Without the key, deploy.sh sets SEARCH_MODE=mock.
+  EMBED_URL: https://embed-924630456969.us-east4.run.app
+  GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json
+  # No sign-in, as with make app: requests without one act as the development user.
+  SIGN_IN: optional
+  ADMIN_UIDS: dev-user
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: { app: api }
+spec:
+  # No `replicas`: the autoscaler sets it. Writing it here would knock a scaled-out API back to that
+  # number on every `kubectl apply`.
+  selector:
+    matchLabels: { app: api } # the Service finds the pods by this label
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } # a new pod is ready before an old one stops
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: rumi-api:local # built from src/api/Dockerfile and loaded by deploy.sh
+          ports: [{ name: http, containerPort: 9000 }]
+          envFrom:
+            - configMapRef: { name: api-config }
+            - configMapRef: { name: api-mode } # SEARCH_MODE, made by deploy.sh
+          resources:
+            # The autoscaler's 70% is of this request. The limit lets one pod use a whole CPU.
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          startupProbe: # up to a minute to start listening, before the liveness probe counts
+            tcpSocket: { port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe: # no traffic until the API and its database answer (/health checks both)
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe: # only that the server listens, so a database blip restarts no API pod
+            tcpSocket: { port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            runAsUser: 1000 # the image's app user, as a number so Kubernetes can check it isn't root
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: secrets
+          # postgres_password, and embed-invoker.json if you have it. Never the Gemini key: without
+          # it the API makes no Gemini calls on this cluster (README.md).
+          secret: { secretName: rumi-secrets }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api # the frontend's API_URL: http://api:9000
+spec:
+  type: NodePort # also on every node's port 30090, which kind.yaml maps to localhost:9090
+  selector: { app: api }
+  ports: [{ name: http, port: 9000, targetPort: http, nodePort: 30090 }]

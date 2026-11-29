@@ -1,0 +1,5 @@
+# Every Rumi object lives in this namespace, apart from the cluster's own (metrics-server).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rumi
