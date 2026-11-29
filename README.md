@@ -22,10 +22,23 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **Paper chat:** ask about any paper; the answer streams in, about the paper or about your own research.
 - **Account pages:** change sources, topics and email preferences, or delete everything.
 - **Gemini invites:** Gemini features are invite-only; an admin approves requests on `/admin`.
+- **Votes in the ranking:** past 👍/👎 reorder the front page, as tested offline on held-out researchers (NDCG@5 0.857 → 0.891).
+- **More papers, with figures:** five arXiv categories, about 327 papers a day, and each paper's first figure from arXiv.
+- **Kubernetes:** the app on a local kind cluster, with an autoscaler from 2 to 6 API pods ([`src/deployment/`](src/deployment/)).
+- **Training:** one full run of the four-step pipeline from `main`; the base model stays, as the gain on test includes 0.
 
 **Run it locally:** `make app` ([Setup](#setup)), then open http://localhost:3000. The API runs on http://localhost:9000, with every route at http://localhost:9000/docs.
 
-**Testing:** pytest for unit, integration and system tests, Playwright for the browser, Ruff and ESLint for lint. CI runs them all; every service stays above 50% coverage (the API at 93%). How to run them by hand: [`docs/testing.md`](docs/testing.md).
+**Testing:** pytest for unit, integration and system tests, Playwright for the browser, Ruff and ESLint for lint. CI runs them all; every service stays above 50% coverage (the API at 94%). How to run them by hand: [`docs/testing.md`](docs/testing.md).
+
+### Next steps for Milestone 5
+
+- **A daily cloud run** (Alexandre): ingest, process and index each day's papers in the cloud, so the front page is new every morning.
+- **More sources of context** (Alexandre): richer profiles from the user's own tools.
+- **Kubernetes in the cloud** (Rachel): the kind manifests on a cloud cluster.
+- **Automatic retraining** (Jackson): retrain when enough new votes arrive, deployed only past the model gate.
+- **A real "Must see"** (Rachel) and **the weekly email, sent** (Iris).
+- **Beta users:** their votes set the front page's cutoff ([#61](https://github.com/alexandre-bismuth/AC215_Rumi/issues/61)).
 
 ## Milestone 3
 
