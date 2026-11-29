@@ -21,6 +21,7 @@
   --color-grey: #A1A9B5; /* secondary text */
   --color-blue: #A9BCFF; /* only the next action and focus rings; text on it is ground */
   --color-red: #FFB4A9; /* error text */
+  --color-paper: #FFFFFF; /* figure plates: the white paper figures are drawn on */
 
   --text-*: initial;
   --text-display: 48px; /* the landing page's headline (pixel) */
