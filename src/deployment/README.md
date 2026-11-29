@@ -114,6 +114,6 @@ The watch loop in a later run: during the load, 6 API pods with the CPU at 82% o
 ## Limits
 
 - **Example day only:** the cluster runs no pipeline, so no new papers arrive.
-- **No figures:** the example day holds only the `items` and `chunks` tables.
+- **Figures:** the example day has them since v2. A cluster made before keeps its old database (Postgres loads the example day only into an empty volume): run `delete-cluster.sh`, then create and deploy again.
 - **One thing stays in each pod:** the guard that stops two page loads at once from paying Gemini twice for the same paper's texts. With several pods, two could each write them. It matters only with Gemini on, which it isn't here.
 - **The load goes straight to the API** (port 9090), not through the frontend, whose 2 pods don't scale.
