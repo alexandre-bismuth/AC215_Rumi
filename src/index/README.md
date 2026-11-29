@@ -63,3 +63,15 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
 - **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
 - **Figures with a URL only**: the paper page shows images by their address, so a figure that has only a file (drawn inside the HTML, or cropped from a PDF) waits until it has one. On 2026-11-16, 2,673 of 3,028 figures had an arXiv URL, covering 385 of the 442 papers. A figure's `number` is stored so the API can show a paper's first figures in order (Figure 10 after Figure 3).
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.
+
+## Tests
+
+Unit tests only (`tests/`), with no network, database or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login. `uv run pytest --cov` reports **98%** of `main.py`.
+
+- **Tested:**
+  - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number;
+  - calling `embed`: at most 256 chunks per request, in order; retried when Cloud Run is briefly unavailable or unreachable, and stopped after 3 failures; a fresh token on every request, from a teammate's own login or from a service account (for `embed`'s address); refusing an `embed` that serves another model; the model read from `EMBED_MODEL`;
+  - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
+  - `run_day` end to end: the schema first, then the day's `DELETE` and the inserts of papers, chunks (each with its vector) and figures in one transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version).
+- **Not tested here: the SQL on a real Postgres** (the schema, `ON DELETE CASCADE`, the column types). The fake connection checks which statements run, with which values and in which order, not that Postgres accepts them. What checks it instead: every pipeline run (`make run`) loads a real day into Postgres.
+- **Also not tested:** the `if __name__ == "__main__":` lines (logging setup, reading `RUMI_DAY`).
