@@ -18,12 +18,12 @@ def ndcg5(gain_low: float, fine_tuned: float) -> dict:
     }
 
 
-def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", test=(0.5, 0.9)):
-    """evaluate's metrics.json: val decides; test (the top-level "metrics") is only reported."""
+def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", val=(0.5, 0.9)):
+    """evaluate's metrics.json: test (the top-level "metrics") decides; val is only reported."""
     return {
         "data": data,
-        "metrics": ndcg5(*test),
-        "splits": {"val": {"all": {"metrics": ndcg5(gain_low, fine_tuned)}}},
+        "metrics": ndcg5(gain_low, fine_tuned),
+        "splits": {"val": {"all": {"metrics": ndcg5(*val)}}},
     }
 
 
@@ -93,12 +93,11 @@ def test_gain_that_could_be_noise_is_recorded_not_promoted(run):
     assert not upload["is_default_version"] and upload["version_aliases"] is None
 
 
-def test_decides_on_val_never_on_test(run):
-    # A clear gain on test can't promote a model whose val gain could be noise.
-    decision = run(metrics(gain_low=-0.01, fine_tuned=0.40, test=(0.2, 0.9)))
+def test_decides_on_test_not_val(run):
+    # Version 3's case: a clear gain on val can't promote a model whose test gain could be noise.
+    decision = run(metrics(gain_low=-0.0053, fine_tuned=0.88, val=(0.002, 0.88)))
     assert not decision["promoted"]
-    assert decision["test_ndcg@5"] == 0.9  # reported only
-    assert "test NDCG@5 0.9" in FakeModel.uploads[0]["description"]
+    assert FakeModel.uploads[0]["description"] == decision["reason"]
 
 
 def test_must_beat_the_champion(run):
@@ -114,17 +113,10 @@ def test_champion_on_another_snapshot_blocks_promotion(run):
     assert not decision["promoted"] and "evaluate it" in decision["reason"]
 
 
-def test_champion_without_val_scores_blocks_promotion_but_is_recorded(run):
-    # A champion evaluated before val was scored, or with no metrics.json: compare nothing.
-    old = metrics(0.01, 0.42)
-    del old["splits"]
-    assert run(metrics(0.01, 0.45), champion_result=old)["promoted"] is False
-    assert len(FakeModel.uploads) == 1
-
-
-def test_champion_without_metrics_file_blocks_promotion(run):
+def test_champion_without_metrics_file_blocks_promotion_but_is_recorded(run):
     decision = run(metrics(0.01, 0.45), champion=True)
     assert not decision["promoted"] and decision["version"] == "2"
+    assert len(FakeModel.uploads) == 1
 
 
 def test_beats_the_champion_is_promoted(run):

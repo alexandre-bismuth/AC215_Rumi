@@ -28,7 +28,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **Hacker News discussions:** a new pipeline step, [`src/ingest_hn/`](src/ingest_hn/), reads each day's Hacker News stories and links them to our papers by URL, arXiv id or title. On the 112 papers of 10/09, 3 were discussed, and all 7 links were right; the paper page shows them once the API serves the links.
 - **Load test:** [Locust](src/loadtest/) plays one researcher's day (searches, the front page, papers, votes) against the local app. With `embed` on the CPU of one 4-vCPU machine, 20 users got p95 of 3.7 s for `/search` (CPU embedding; 0.2–0.7 s on the GPU) and 160 ms or less for every other route, with no errors. The cost is about $0.003 per user per day at 100 users, mostly the database's fixed cost.
 - **Kubernetes:** the app on a local kind cluster, with an autoscaler from 2 to 6 API pods ([`src/deployment/`](src/deployment/)).
-- **Training:** one full run of the four-step pipeline from `main`. Version 3 is registered, not promoted by the rule in its image (the test interval includes 0); the gate now decides on validation, where it would pass.
+- **Training:** one full run of the four-step pipeline from `main`. Version 3 is registered, not promoted: its NDCG@5 gain on test could be 0 (+0.006, interval from −0.005), so the base model stays.
 
 **Run it locally:** `make app` ([Setup](#setup)), then open http://localhost:3000. The API runs on http://localhost:9000, with every route at http://localhost:9000/docs.
 
