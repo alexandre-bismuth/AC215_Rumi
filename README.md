@@ -26,7 +26,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 - **Votes in the ranking:** past 👍/👎 reorder the front page, as tested offline on held-out researchers (NDCG@5 0.857 → 0.891).
 - **More papers, with figures:** ingest fetches five arXiv categories, about 327 papers a day (the live site keeps the 112 papers of 10/09 until the daily run), and each paper shows its first figure from arXiv.
 - **Hacker News discussions:** a new pipeline step, [`src/ingest_hn/`](src/ingest_hn/), reads each day's Hacker News stories and links them to our papers by URL, arXiv id or title. On the 112 papers of 10/09, 3 were discussed, and all 7 links were right; the paper page shows them once the API serves the links.
-- **Load test:** [Locust](src/loadtest/) plays one researcher's day (searches, the front page, papers, votes) against the local app. With `embed` on the CPU of one 4-vCPU machine, 20 users got p95 of 3.7 s for `/search` (CPU embedding; 0.2–0.7 s on the GPU) and 160 ms or less for every other route, with no errors. The cost is about $0.003 per user per day at 100 users, mostly the database's fixed cost.
+- **Load test:** [Locust](src/loadtest/) plays one researcher's day (searches, the front page, papers, votes) against the local app. With `embed` on the CPU of one 4-vCPU machine, 20 users got p95 of 3.7 s for `/search` (CPU embedding; 0.2–0.7 s on the GPU) and 160 ms or less for every other route, with no errors. Counting only the GPU seconds each search uses, the cost is at least $0.003 per user per day at 100 users. `embed`'s GPU is billed while its instance is up, up to 10 minutes after its last request (about $1.05 an hour), so that time sets the real figure: at most $0.25 per user if one instance stays up all day.
 - **Kubernetes:** the app on a local kind cluster, with an autoscaler from 2 to 6 API pods ([`src/deployment/`](src/deployment/)).
 - **Training:** one full run of the four-step pipeline from `main`. Version 3 is registered, not promoted: its NDCG@5 gain on test could be 0 (+0.006, interval from −0.005), so the base model stays.
 
@@ -38,6 +38,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
 - **A daily cloud run:** ingest, process and index each day's papers in the cloud, so the front page is new every morning.
 - **More sources of context:** richer profiles from the user's own tools.
+- **Discussions on the paper page:** the API serves the Hacker News links, and the daily run fetches them.
 - **Kubernetes in the cloud:** the kind manifests on a cloud cluster.
 - **Automatic retraining:** retrain when enough new votes arrive, deployed only past the model gate.
 - **A real "Must see"** and **the weekly email, sent**.
@@ -157,6 +158,7 @@ Makefile               make app, make run, make setup, make test, make test-syst
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
   ingest_papers/       arXiv → raw downloads + normalized items
+  ingest_hn/           Hacker News stories → links to the papers they discuss
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search), or on the CPU in make app without the GPU key
@@ -165,6 +167,8 @@ src/
   pipeline/            Vertex AI training pipeline: prepare data → train → evaluate → register
   train/               fine-tunes the embedding model on researchers' 👍/👎 and evaluates it (the pipeline's train and evaluate steps)
   monitoring/          Cloud Monitoring dashboard and alerts, applied from code
+  deployment/          the app on a local Kubernetes cluster (kind)
+  loadtest/            Locust load test: p95 latency and cost per user per day
 tests/
   system/              system tests: the running app, called over HTTP (make test-system)
 templates/

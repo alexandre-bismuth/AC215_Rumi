@@ -63,14 +63,14 @@ The deploys run the same jobs first, and deploy only if they pass.
 
 ## Coverage
 
-`make test` fails if any service's tests cover less than 50% of its code. Measured on commit `f151c23`:
+`make test` fails if any service's tests cover less than 50% of its code. Measured on `main` on 11/29 (the API with Postgres, as in CI):
 
 | Service | Coverage |
 |---|---|
 | `api` | 94% |
 | `common` | 99% |
 | `ingest_papers` | 89% |
-| `ingest_hn` | 95% (measured on PR #101's branch) |
+| `ingest_hn` | 95% |
 | `process_papers` | 85% |
 | `index` | 98% |
 | `embed` | 84% |
@@ -78,4 +78,4 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `train` | 89% |
 | `pipeline` | 71% |
 | `monitoring` | 75% |
-| `loadtest` | 98% (its report and cost formula; measured on PR #102's branch) |
+| `loadtest` | 98% (its report and cost formula) |

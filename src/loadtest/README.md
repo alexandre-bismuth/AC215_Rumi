@@ -81,7 +81,7 @@ cost = API time + frontend time + GPU time + Cloud SQL's daily share + Gemini
 - **Cloud Run's request-based billing:** a service is billed only while it handles requests. Adding up each request's own time is an upper bound, since requests that overlap on one instance share its time.
 - **Request seconds** come from the load test: each route's mean latency × how often a typical day uses it (`report.py`, `TYPICAL_DAY`): 2 front pages, 4 papers, 3 votes, 2 searches.
 - **GPU time** is per text, at the L4's warm speed, not this CPU's. Cold starts (41–47 s, also billed) are left out.
-- **Prices** (`cost.py`, `Prices`): Cloud SQL is what we're billed (about $9 a month). Cloud Run's per-second prices are Google's list prices for us-east4; check them against [the pricing page](https://cloud.google.com/run/pricing), which couldn't be read when this was written.
+- **Prices** (`cost.py`, `Prices`): Cloud SQL is what we're billed (about $9 a month). Cloud Run's per-second prices are Google's list prices for us-east4, checked against [the pricing page](https://cloud.google.com/run/pricing) on 11/29.
 
 For the typical day above, with the latencies measured here (`./run.sh 20 3m`) and 100 users sharing Cloud SQL:
 
@@ -94,7 +94,8 @@ For the typical day above, with the latencies measured here (`./run.sh 20 3m`) a
 | Gemini | 0 (not in this test) |
 | **Total** | **≈ $0.0032** (about 10 cents a month) |
 
-- **Cloud SQL dominates** until there are many users: it costs the same with 1 user or 1,000. With 1,000 users the total falls to about $0.0005.
+- **A floor, not the bill:** GPUs need instance-based billing, so `embed`'s L4, 4 vCPUs and 16 GiB (about $1.05 an hour) are billed while an instance is up, up to 10 minutes after its last request. One instance up all day costs about $25, or $0.25 per user at 100 users. The formula counts only the 0.3 s each text uses.
+- **Cloud SQL** costs the same with 1 user or 1,000.
 - **The API part is an upper bound:** it uses this CPU's `/search` time (1.9 s on average), most of which is waiting for the CPU embedding; on the GPU a search takes well under a second.
 
 ## Code
