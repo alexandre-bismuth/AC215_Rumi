@@ -18,8 +18,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Prices:
-    """US dollars. Cloud Run's list prices in us-east4 (request-based billing): check them against
-    https://cloud.google.com/run/pricing, which couldn't be read when this was written."""
+    """US dollars. Cloud Run's list prices in us-east4 (request-based billing), checked against
+    https://cloud.google.com/run/pricing on 11/29."""
 
     vcpu_second: float = 0.000024
     gib_second: float = 0.0000025
