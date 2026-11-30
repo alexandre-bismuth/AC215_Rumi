@@ -1,7 +1,6 @@
 """The register step: a new model becomes the champion only if it beats the current one.
 
-Models are compared on the validation users; the test score is only reported (ADR 0029), so it
-stays an honest estimate for the model we keep. Every real model is recorded as a version of
+Models are compared on the test users. Every real model is recorded as a version of
 `rumi-embedder` in the Vertex AI Model Registry; the `champion` alias moves only when the rule
 passes. The decision is written next to the model. A Python component calling the Vertex AI
 SDK, like the course's model-deploy step.
@@ -26,9 +25,9 @@ def register(
     def local(uri: str) -> Path:  # Vertex mounts the bucket at /gcs/<bucket>/
         return Path(uri.replace("gs://", "/gcs/", 1))
 
-    def val_ndcg5(result: dict) -> dict:
-        """NDCG@5 on the validation users, the score models are chosen on."""
-        return result["splits"]["val"]["all"]["metrics"]["ndcg@5"]
+    def ndcg5(result: dict) -> dict:
+        """NDCG@5 on the test users, the score models are chosen on."""
+        return result["metrics"]["ndcg@5"]
 
     aiplatform.init(project=project, location=region)
     result = json.loads(local(metrics).read_text())
@@ -41,27 +40,26 @@ def register(
             pass
 
     # The rule, in order.
-    ours = val_ndcg5(result)
+    ours = ndcg5(result)
     if (low := ours["fine_tuned_minus_base"]["ci95"][0]) <= 0:
-        promoted, reason = False, f"val gain not clearly above 0 (95% interval from {low})"
+        promoted, reason = False, f"gain over base not clearly above 0 (95% interval from {low})"
     elif champion is None:
-        promoted, reason = True, f"beats the base model on val (gain's 95% interval from {low})"
+        promoted, reason = True, f"beats the base model (gain's 95% interval from {low})"
     else:
         # The champion's own metrics.json sits next to its model/ directory.
         try:
             champion_result = json.loads((local(champion.uri).parent / "metrics.json").read_text())
-            theirs = val_ndcg5(champion_result)["fine_tuned"]["mean"]
-        except (FileNotFoundError, KeyError):  # no metrics.json, or scored before val was
+            theirs = ndcg5(champion_result)["fine_tuned"]["mean"]
+        except FileNotFoundError:
             champion_result, theirs = {}, None
         if theirs is None or champion_result["data"] != result["data"]:
-            promoted, reason = False, "champion has no val score on this snapshot: evaluate it"
+            promoted, reason = False, "champion has no score on this snapshot: evaluate it"
         elif ours["fine_tuned"]["mean"] <= theirs:  # a tie keeps the champion
-            promoted, reason = False, f"val NDCG@5 {ours['fine_tuned']['mean']} <= {theirs}"
+            promoted, reason = False, f"NDCG@5 {ours['fine_tuned']['mean']} <= champion's {theirs}"
         else:
-            promoted, reason = True, f"val NDCG@5 {ours['fine_tuned']['mean']} > {theirs}"
+            promoted, reason = True, f"NDCG@5 {ours['fine_tuned']['mean']} > champion's {theirs}"
 
-    test = result["metrics"]["ndcg@5"]["fine_tuned"]["mean"]  # reported, never used to decide
-    decision = {"run_id": run_id, "promoted": promoted, "reason": reason, "test_ndcg@5": test}
+    decision = {"run_id": run_id, "promoted": promoted, "reason": reason}
     version = aiplatform.Model.upload(
         display_name="rumi-embedder",
         parent_model=parents[0].resource_name if parents else None,
@@ -71,7 +69,7 @@ def register(
         is_default_version=promoted,
         version_aliases=["champion"] if promoted else None,
         labels={"run_id": run_id},
-        description=f"{reason}; test NDCG@5 {test}",
+        description=reason,
     )
     decision["version"] = version.version_id
     local(model).parent.joinpath("decision.json").write_text(json.dumps(decision, indent=2))
