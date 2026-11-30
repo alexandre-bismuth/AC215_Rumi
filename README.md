@@ -38,6 +38,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
 - **A daily cloud run:** ingest, process and index each day's papers in the cloud, so the front page is new every morning.
 - **More sources of context:** richer profiles from the user's own tools.
+- **Discussions on the paper page:** the API serves the Hacker News links, and the daily run fetches them.
 - **Kubernetes in the cloud:** the kind manifests on a cloud cluster.
 - **Automatic retraining:** retrain when enough new votes arrive, deployed only past the model gate.
 - **A real "Must see"** and **the weekly email, sent**.
@@ -157,6 +158,7 @@ Makefile               make app, make run, make setup, make test, make test-syst
 src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
   ingest_papers/       arXiv → raw downloads + normalized items
+  ingest_hn/           Hacker News stories → links to the papers they discuss
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search), or on the CPU in make app without the GPU key
@@ -165,6 +167,8 @@ src/
   pipeline/            Vertex AI training pipeline: prepare data → train → evaluate → register
   train/               fine-tunes the embedding model on researchers' 👍/👎 and evaluates it (the pipeline's train and evaluate steps)
   monitoring/          Cloud Monitoring dashboard and alerts, applied from code
+  deployment/          the app on a local Kubernetes cluster (kind)
+  loadtest/            Locust load test: p95 latency and cost per user per day
 tests/
   system/              system tests: the running app, called over HTTP (make test-system)
 templates/

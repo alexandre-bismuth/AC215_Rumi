@@ -5,8 +5,8 @@ Finds the Hacker News stories that discuss papers, so a paper's page can show it
 ## Run
 
 ```bash
-docker compose run --rm --no-deps ingest_hn   # in Docker, once its block is in docker-compose.yml
-cd src/ingest_hn && uv run pytest --cov      # tests, no network
+docker compose run --rm ingest_hn         # in Docker (not part of make run)
+cd src/ingest_hn && uv run pytest --cov   # tests, no network
 # Outside Docker, after ingest_papers has written the days it should match:
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-12 uv run python main.py
 ```
