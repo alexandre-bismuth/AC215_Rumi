@@ -47,8 +47,11 @@ log = logging.getLogger("ingest_papers")
 # NLP and machine learning, plus retrieval and statistical ML, which add few papers since most
 # are cross-listed in cs.LG. About 330 papers a day, at most 442 (2026-11-12 to 11-18).
 CATEGORIES = ["cs.CL", "cs.LG", "cs.AI", "cs.IR", "stat.ML"]
-# A paper in one of the editions of the last 21 days isn't taken again, e.g. when it is later
-# cross-listed into a second of our categories. 21 days: as long as its passages are kept.
+# A paper in one of the 21 editions before isn't taken again, e.g. when it is later cross-listed
+# into a second of our categories. 21 bounds how many earlier editions the step reads each
+# morning: a paper cross-listed again later than that is taken again, and moves to the new
+# edition. On 12/03, 1 of 473 papers was already in our categories and cross-listed again, 16
+# months after it was submitted (one edition's measure).
 EARLIER_EDITIONS = 21
 # Papers the feed lists but the API doesn't return. 0 of 473 on 12/03; a few can be withdrawn
 # between their announcement and the run. More than this means the API is behind: the step

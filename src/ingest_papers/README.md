@@ -27,7 +27,7 @@ For arXiv, an edition is the batch announced in its window:
 - **No batch, no papers.** arXiv announces nothing on Friday and Saturday evenings, so Saturday's and Sunday's editions are empty: the step writes an empty items file and succeeds, then and on any re-run.
 - **A weekday fails** if the feed doesn't hold its batch (an arXiv holiday) or lists no new paper. The feed isn't kept then, so a re-run asks for it again.
 - **Missing papers:** if the API doesn't return more than 5 of the papers the feed lists, the step fails before writing the edition (0 of 473 on 12/03). The ids it misses are in the manifest.
-- **A paper is taken once.** A paper already in one of the 21 editions before (for example, cross-listed into a second of our categories a few days later) is left out.
+- **A paper is taken once.** A paper already in one of the 21 editions before (for example, cross-listed into a second of our categories a few days later) is left out. 21 bounds how many earlier editions each run reads; a paper cross-listed again later than that moves to the new edition. On 12/03 one paper of 473 was cross-listed again, 16 months after submission.
 - `published_at` stays the paper's submission time.
 
 ## Configuration
