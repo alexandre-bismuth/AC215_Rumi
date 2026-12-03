@@ -79,3 +79,20 @@ class Site:
 def count(text: str) -> int:
     """A stand-in for the embedding model's tokenizer: one token per word."""
     return len(text.split())
+
+
+class Typist:
+    """A stand-in for Gemini: a title with "story" in it is a customer story, "down" fails."""
+
+    def __init__(self):
+        self.calls, self.seconds, self.tokens = 0, 0.0, {"input": 0, "output": 0, "thinking": 0}
+        self.asked: list[tuple[str, str]] = []
+
+    def type_of(self, title: str, summary: str) -> str:
+        from classify import Unavailable
+
+        self.asked.append((title, summary))
+        if "down" in title.lower():
+            raise Unavailable("Gemini failed: ServiceUnavailable")
+        self.calls += 1
+        return "customer_story" if "story" in title.lower() else "research"

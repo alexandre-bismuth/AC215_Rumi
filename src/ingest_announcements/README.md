@@ -1,31 +1,45 @@
 # ingest_announcements
 
-Brings the AI labs' announcements into Rumi. For one **day**, it reads what nine AI labs published, keeps only actual announcements (a release, a research result, a policy or safety statement), and writes each one as an `Item` of kind `announcement`, with its text cut into chunks. `index` then loads them like papers, so they are ranked, searched and chatted about.
+Brings the AI labs' announcements into Rumi. For one **day**, it reads what eight labs published, keeps only actual announcements (a release, a research result, a policy or safety statement), and writes each one as an `Item` of kind `announcement`, with its text cut into chunks. `index` then loads them like papers, so they are ranked, searched and chatted about.
 
 ## Run
 
 ```bash
 docker build -f src/ingest_announcements/Dockerfile src   # the image, from the repository root
 cd src/ingest_announcements && uv run pytest --cov   # tests, no network
-RUMI_DATA_DIR=../../data RUMI_DAY=2026-12-02 uv run python main.py   # outside Docker
+# Outside Docker, with the Gemini key in ../secrets (see "Which posts are kept"):
+LLM_KEY_FILE=../../../secrets/llm-service-account.json RUMI_DATA_DIR=../../data RUMI_DAY=2026-12-02 uv run python main.py
 ```
 
 A re-run reads the saved feeds and pages instead of asking again; `--refresh` asks again.
 
 ## The labs
 
-One line each in [`labs.py`](labs.py): adding a lab is one line.
+One line each in [`labs.py`](labs.py): adding a lab is one line, and `on=False` keeps a lab's line without reading it.
 
-| Source | Read from | Text from |
-|---|---|---|
-| `openai` | its RSS feed | the post's page |
-| `deepmind`, `googleresearch`, `amazonscience`, `huggingface`, `mistral` | their RSS feeds | the post's page (Amazon's feed carries the text, but flattened: no paragraphs, headings run into sentences) |
-| `microsoftresearch`, `nvidia` | their RSS feeds | the feed itself (`content:encoded`): no page is fetched |
-| `anthropic` | its sitemap (it has no feed): the `/news/` and `/research/` pages changed since the window began | the post's page, which also gives its date and category |
+**The rule:** a lab is read only if (1) its robots file allows the paths we read, and (2) the terms that govern its news or research site don't forbid automated reading of it. A published feed is read as an invitation to automated readers, for what the feed holds. Some labs' product terms (for their chatbot or API) also cover "associated websites" and ban scraping. We note those, but don't read them as a ban on reading a public newsroom whose robots file allows it. **That reading is our judgment, not a fact.** Alexandre decided the list on 12/03: every lab but Apple. Amazon's terms answered only later that day and forbid robots too, so it is off pending his word.
 
-**Apple Machine Learning Research is left out:** apple.com's site terms, which its pages link to, forbid any "robot" or "spider". Adding it back is one line (in `labs.py`'s comment), plus its name in the API's `SOURCE_NAMES`.
+Read on 12/03; each robots file is at the site's `/robots.txt`.
 
-**A polite reader:** one request at a time, at least 1 s between two requests to a site (10 s for Amazon Science, as its robots file asks), each site's robots file obeyed, and a generic client name (`web.py`). All nine robots files allowed this on 12/03.
+| Lab | Read from | Robots file | Terms that govern the site | What they say (our words) | Basis |
+|---|---|---|---|---|---|
+| `openai` | RSS feed, then the post's page | allows all | [Terms of Use](https://openai.com/policies/terms-of-use/) | product terms covering "associated websites"; no automated extraction of data | kept: **product terms mention websites**; a public feed and an open robots file |
+| `deepmind` | RSS feed, then the page | allows all | [Google Terms](https://policies.google.com/terms) | automated access banned only against the site's robots instructions | kept |
+| `googleresearch` | RSS feed, then the page | allows all | [Google Terms](https://policies.google.com/terms) | as DeepMind | kept |
+| `microsoftresearch` | RSS feed (the full post) | allows the blog | [Terms of Use](https://www.microsoft.com/en-us/legal/terms-of-use) | no ban on reading public pages; copies for personal, non-commercial use | kept |
+| `nvidia` | RSS feed (the full post) | allows all, with `Content-Signal: ai-train=yes, search=yes, ai-input=yes` (updated 10/20) | [Terms of Service](https://www.nvidia.com/en-us/about-nvidia/terms-of-service/) | bans robots and scrapers on its sites | kept: the blog's own robots signal is newer and more specific |
+| `huggingface` | RSS feed, then the page | allows all | [Terms of Service](https://huggingface.co/terms-of-service) | nothing on automated reading | kept |
+| `mistral` | RSS feed, then the page | allows all | [Consumer terms](https://legal.mistral.ai/terms) | product terms; no extraction from "Mistral AI Products" | kept: **product terms mention websites** |
+| `anthropic` | its sitemap (no feed): `/news/` and `/research/` pages changed since the window began; the page gives its date and category | allows all | [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) | product terms covering "associated websites"; no crawling, scraping or bot access | kept: **product terms mention websites** |
+| `amazonscience` | (RSS feed, then the page) | allows all, 10 s crawl delay | [Conditions of Use](https://www.amazon.com/gp/help/customer/display.html?nodeId=508088), linked from its footer | the license excludes robots and data-gathering tools | **off**: the terms name robots; nothing more specific allows them |
+| `apple` | (RSS feed) | allows all | [Site terms](https://www.apple.com/legal/internet-services/terms/site.html), linked from its footer | no robot, spider or page-scraping access | **off** (Alexandre, 12/03) |
+
+**A polite reader:** one request at a time, at least 1 s between two requests to a site (more if its robots file asks), each site's robots file obeyed, and a generic client name (`web.py`).
+
+**What Rumi keeps and shows from an announcement:**
+- **Shown on every card and page:** its title, its lead, its lab's name, its date and a link to the post. The lead is the lab's own summary from its feed, or the post's first sentences, at most 600 characters.
+- **In the database:** the post's text in passages, for search and for the chat. The chat quotes a passage with a link to the post. The database keeps passages for the last 4 editions only.
+- **In the bucket, unchanged and for good:** the feeds and pages as read, in `raw/`.
 
 ## Inputs and outputs
 
@@ -37,67 +51,94 @@ One line each in [`labs.py`](labs.py): adding a lab is one line.
 | Writes | `normalized/items/<lab>/<day>.jsonl` | one `Item` per announcement: id `<lab>:<slug>`, its `url`, its lead as `text`, `published_at` from the feed, no `details` |
 | Writes | `derived/chunks/<lab>/<day>.jsonl` | its text in chunks, each with a section path (its headings, or the title before the first heading) |
 | Writes | `derived/figures/<lab>/<day>.jsonl` | empty for now |
-| Writes | `manifests/ingest_announcements/<run_id>.json` | per lab: posts seen, kept, left out by reason, chunks, seconds; the labs that failed |
+| Writes | `manifests/ingest_announcements/<run_id>.json` | per lab: posts seen, kept, left out by reason, chunks, seconds, each announcement's type; Gemini's calls, tokens and seconds |
 
-**Empty is not failed.** A lab that answered and had nothing writes its three files, empty. A lab whose site failed writes nothing for the day and keeps the files of an earlier run; the other labs are written, and the step exits 1 at the end. A site has failed when its feed is missing or disallowed, when a page is unreachable after 3 tries, or when it refuses us (401, 403): a site that starts refusing is noticed, not read as a quiet day. A page that is gone (404, 410) or that robots disallows is skipped and counted.
+**Empty is not failed.** A lab that answered and had nothing writes its three files, empty.
+
+A lab whose site failed writes nothing for the day, and keeps the files of an earlier run. A site has failed when:
+- its feed is missing or disallowed;
+- a page is unreachable after 3 tries;
+- it refuses us (401, 403). A site that starts refusing is noticed, not read as a quiet day.
+
+The other labs are written, and the step exits 1 at the end. A page that is gone (404, 410), or that robots disallows, is skipped and counted.
+
+A post Gemini could not type is left out and counted; the lab's other posts are written, and the step exits 1. A customer story shown as news is worse than an announcement that arrives with a later run. The next run looks again (see below).
 
 ## Which day
 
-The posts published in the day's window (`rumi_common/days.py`: a UTC day, or the daily run's edition), **and in the window before**, unless the day before already wrote them. Feeds date some posts before they appear: Anthropic gives only a date (read as midnight UTC), and OpenAI rounds to the hour. Without the window before, a post dated 00:00 on the day of the run but put online after it would fall between two editions. It also catches up a lab that failed the day before. Run the days in order.
+The posts published in the day's window (`rumi_common/days.py`: a UTC day, or the daily run's edition), **and in the window before**, unless the day before already wrote them.
+- **Late posts:** feeds date some posts before they appear. Anthropic gives only a date (read as midnight UTC), and OpenAI rounds to the hour. Without the window before, a post dated 00:00 on the day of the run but put online after it would fall between two editions.
+- **Catching up:** it also picks up a lab that failed the day before, and a post Gemini could not type.
+- **Run the days in order.**
 
 ## Which posts are kept
 
-Customer stories, partnerships and deals, interviews and podcasts, event recaps, people news (hires, awards, funding, offices) and guides are left out, before any page is fetched. **A customer story shown as news is worse than a missed minor post,** so every rule leaves out rather than keeps.
+Customer stories, partnerships and deals, interviews and podcasts, event recaps, people news (hires, awards, funding, offices) and guides are left out, before any page is fetched. **A customer story shown as news is worse than a missed minor post.**
 
-1. **The lab's own rules** (`labs.py`): addresses (`openai.com/business/`, Microsoft's podcasts, Amazon's `/news/`) and the categories the lab gives the post (OpenAI's, NVIDIA's, Anthropic's).
+1. **The lab's own rules** (`labs.py`): addresses (`openai.com/business/`, Microsoft's podcasts) and the categories the lab gives the post (OpenAI's, NVIDIA's, Anthropic's).
 2. **The same rules for every lab** (`rules.py`): the title ("NVIDIA's Ian Buck: …" interviews, "recap", "appoints", "partnership", "acquires", "how to", …) and partnership verbs in the feed's own summary ("partners with", "Google and AIM launched").
+3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
+   - **Not asked for Anthropic:** it has no feed summary, and its own categories give the type (Models and Product: release; Policy, Security and Safeguards: policy; `/research/`: research).
 
-Measured on posts labelled by hand. Groups: announcements (a release, a result, a statement); "C/I/E": customer stories, partnerships, interviews, events; "other": people news, guides, essays without a statement.
+**Measured on posts labelled by hand.** "C/I/E" means customer stories, partnerships, interviews and events. "Other" means people news, guides, and essays without a statement.
+- **The bar,** written before the held-out labels: C/I/E at most 3% of the posts kept, and at least 75% of announcements kept.
+- **The prompt** was written once, on the development data, and never tuned. March–May was run once, with the prompt frozen at the commit before.
 
-| Set | Posts | Announcements kept | C/I/E kept | Other kept | C/I/E among the kept |
-|---|---|---|---|---|---|
-| Development: Sep–Dec 2026, nine feeds, and Jun–Aug 2026, five feeds | 744 | 413/473 (87%) | 6/181 | 35/90 | 1.3% |
-| Anthropic, 143 posts of its category pages | 143 | 94/101 (93%) | 1/24 | 4/18 | 1.0% |
-| **Held out:** Mar–May 2026, five feeds, labelled before the rules ran | 272 | 149/163 (91%) | 13/54 | 11/55 | **7.5%** |
+| Set | Posts | Step | Announcements kept | C/I/E kept | Other kept | C/I/E among the kept |
+|---|---|---|---|---|---|---|
+| Sep–Dec 2026, nine feeds (rules made here) | 462 | rules | 260/283 (92%) | 3/133 | 13/46 | 1.1% |
+| | | + Gemini | 239/283 (84%) | 0/133 | 9/46 | 0.0% |
+| Jun–Aug 2026, five feeds (rules fixed here) | 282 | rules | 153/190 (81%) | 3/48 | 22/44 | 1.7% |
+| | | + Gemini | 145/190 (76%) | 2/48 | 11/44 | 1.3% |
+| **Held out: Mar–May 2026, five feeds** | 272 | rules | 149/163 (91%) | 13/54 | 11/55 | **7.5%** |
+| | | **+ Gemini** | **143/163 (88%)** | **2/54** | 5/55 | **1.3%** |
+| Anthropic: 143 posts of its category pages (titles from the addresses, no summary) | 143 | rules | 94/101 (93%) | 1/24 | 4/18 | 1.0% |
+| | | + Gemini on the title alone (not used) | 73/101 (72%) | 1/24 | 1/18 | 1.3% |
 
-- **The held-out set misses the bar we set** (at most 3% C/I/E among the kept). Each season brings a new kind the feeds don't mark: in March to May, DeepMind's posts on scientists using Co-Scientist (6), a WeatherNext user story, and "Google Research at I/O" and "at The Check Up".
-- **The miss rests on one label choice:** counted as research results, the six Co-Scientist posts bring it to 4.0%; with the four leaks I marked unclear set aside too, to 1.8% (3 of 163 kept).
-- **What is missed** is mostly OpenAI's policy essays filed under "Company" and "Global Affairs", which also hold its partnerships and country deals.
-- **Not measured on held-out data:** NVIDIA (18 posts, one GTC week), Microsoft Research (10), Amazon Science (16), Anthropic.
+- **Rules alone miss the bar out of sample.** Each season brings a kind the feeds don't mark. In March–May: DeepMind's posts on scientists using Co-Scientist (6), a WeatherNext user story, and "Google Research at I/O" and "at The Check Up". With Gemini, 2 leak in March–May: an event post and one customer story.
+- **What Gemini costs:**
+  - **Announcements:** it drops some research applied with partners (Google Research's GenFocal climate work, health screening) and some reports ("State of Open Source").
+  - **Calls:** about 440 input tokens and 12 output tokens each (no thinking), 0.7 s per call. About 5 calls a day, about $0.001 a day at list price.
+- **Not measured on held-out data:** NVIDIA (18 posts, one GTC week), Microsoft Research (10), Anthropic.
 
 ## Measured: the editions of 27 November to 3 December 2026
 
-The nine labs, run on 12/03, editions in order:
+Run on 12/03 with rules only, editions in order, before Amazon was turned off. The run with Gemini reused the saved pages.
 
 | | |
 |---|---|
 | Posts | 59 distinct posts; 105 sightings, since a post can be read in its own window and again in the next edition's window before |
-| Kept | 40 announcements: 0 to 13 a day |
-| Left out (sightings) | 30 already shown the day before, 19 by category, 10 by address, 4 interviews, 2 under 500 characters (Anthropic's one-paragraph joint statement, read twice; OpenAI's copy of it is kept) |
+| Kept, rules only | 40 announcements: 0 to 13 a day |
+| Kept, with Gemini | 36. It dropped NVIDIA's partner roundup and a Hugging Face tutorial (right), and Google Research's GenFocal and Hugging Face's open-source report (wrong). 38 calls in 7 days |
+| Left out (sightings, rules) | 30 already shown the day before, 19 by category, 10 by address, 4 interviews, 2 under 500 characters (Anthropic's one-paragraph joint statement, read twice; OpenAI's copy of it is kept) |
 | Chunks | 411: about 10 per announcement, median 263 tokens, at most 498 |
-| Time | 62 to 79 s per edition; Anthropic takes 50 s of it (its sitemap's changed pages); Amazon Science's 10 s delay adds 10 s per post |
+| Time | 62 to 79 s per edition, 50 s of it Anthropic's changed pages |
 | Failures | none |
 
 `index` loaded 12/02 (12 announcements from six labs, 136 chunks) with no change, and their pages open in the app, with related items from the same day.
 
 ## Design choices
 
-- **Rules before any model call:** they cost nothing, never change between runs, and say why a post was left out.
+- **Rules before Gemini:** they cost nothing, never change between runs, and say why a post was left out. Gemini sees only the posts they keep, so about 5 calls a day.
 - **The feed's summary as the lead** when it has one (80 characters or more): it is the lab's own sentences. Otherwise the post's first paragraphs that end a sentence (not a byline or a caption), cut to whole sentences, at most 600 characters.
-- **One extractor for every lab:** the post is the smallest element of the page holding 85% of its long paragraphs' text, so a new lab needs no extractor of its own. A heading such as "Acknowledgements" or "Keep reading" ends the post once most of it has been read; before that ("Quick links" under a title), only its own box is left out.
+- **One extractor for every lab:** the post is the smallest element of the page holding 85% of its long paragraphs' text, so a new lab needs no extractor of its own. A heading such as "Acknowledgements" or "Keep reading" ends the post once most of it has been read. Before that ("Quick links" under a title), only its own box is left out.
 - **Chunks like a paper's:** at most 512 tokens of the embedding model's own tokenizer, prefix included, as `process_papers` does; the token counts are the same.
 - **Under 500 characters, no item:** the page didn't load, or holds no post.
-- **Ids from the address:** the post's path without the prefix most of the lab's posts share (`id_root`: `openai.com/index/gpt-6` is `openai:gpt-6`), with `/` written `.` (`huggingface:allenai.molmo3`, `anthropic:research.honeytokens`). Two addresses never share an id; on OpenAI's feed, last segments alone collide three times. Letters, digits, `.`, `_`, `-`; cut to 100 characters with a hash of the address when longer.
+- **Ids from the address:**
+  - The post's path, without the prefix most of the lab's posts share (`id_root`), with `/` written `.`: `openai.com/index/gpt-6` is `openai:gpt-6`; others give `huggingface:allenai.molmo3` and `anthropic:research.honeytokens`.
+  - Two addresses never share an id: on OpenAI's feed, last segments alone collide three times.
+  - Letters, digits, `.`, `_` and `-`; cut to 100 characters, with a hash of the address, when longer.
 
 ## Code
 
 | File | What it does |
 |---|---|
-| `main.py` | `run_day()`: each lab in turn: posts of the window → rules → text → Items and chunks → files and manifest |
-| `labs.py` | the nine labs and their own rules |
-| `rules.py` | which posts are not announcements |
+| `main.py` | `run_day()`: each lab in turn: posts of the window → rules → Gemini → text → Items and chunks → files and manifest |
+| `labs.py` | the labs and their own rules |
+| `rules.py` | which posts are not announcements, by address, category, title and summary |
+| `classify.py` | the type Gemini gives a post, from its title and summary |
 | `web.py` | the only code that reads the sites: robots, delays, retries, saved answers |
 | `feeds.py` | RSS feeds, the sitemap, a page's own date and category |
 | `extract.py` | a post's sections and its lead |
 | `chunking.py` | sections → chunks within the token budget |
-| `tests/unit/` | a made-up web of labs: a whole day, a failed lab, the day before, the rules, the extractor, the chunker, the reader |
+| `tests/unit/` | a made-up web of labs and a stand-in for Gemini: a whole day, a failed lab, the day before, a lab that is off, Gemini's answers and failures, the rules, the extractor, the chunker, the reader |

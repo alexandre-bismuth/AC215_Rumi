@@ -1,4 +1,5 @@
-"""The labs whose announcements Rumi shows: one line each.
+"""The labs whose announcements Rumi reads: one line each; `on=False` keeps a lab's line but
+never reads it (README, "The labs": what each site's robots file and terms say).
 
 A lab is read from its RSS feed or, with no feed, from its sitemap. Its rules say which posts are
 never announcements, by what the lab itself says about each one: where the post lives (its
@@ -26,6 +27,11 @@ class Lab:
     sitemap_paths: tuple[str, ...] = ()
     # The post's text is in the feed itself (content:encoded): no page to fetch.
     body_in_feed: bool = False
+    # After the rules, Gemini reads each post's title and the feed's summary (classify.py). A lab
+    # with no feed has no summary to send: its own categories give the type instead.
+    ask_model: bool = True
+    type_by_category: tuple[tuple[str, str], ...] = ()  # (category, type) for such a lab
+    on: bool = True  # False: not read (the reason is in a comment and the README)
     # The address prefix most of its posts share, left out of their ids: "/index/" makes
     # openai.com/index/gpt-6 "openai:gpt-6". The rest of the path is kept, so two addresses
     # never share an id (/index/nvidia/chatgpt-work: "openai:nvidia.chatgpt-work").
@@ -40,9 +46,10 @@ LABS = [
         id_root="/index/"),
     Lab("deepmind", "https://deepmind.google/blog/rss.xml", id_root="/blog/"),
     Lab("googleresearch", "https://research.google/blog/rss/", id_root="/blog/"),
-    # Its feed's text is flattened (no paragraphs; headings run into sentences): read the page.
+    # Off: the Conditions of Use its pages link to exclude robots (read 12/03). When on, it reads
+    # pages: its feed's text is flattened (no paragraphs; headings run into sentences).
     Lab("amazonscience", "https://www.amazon.science/index.rss", drop_paths=("/news/",),
-        id_root="/blog/"),
+        id_root="/blog/", on=False),
     Lab("microsoftresearch", "https://www.microsoft.com/en-us/research/feed/",
         drop_paths=("/en-us/research/podcast/",), body_in_feed=True,
         id_root="/en-us/research/blog/"),
@@ -51,11 +58,14 @@ LABS = [
         id_root="/blog/"),
     Lab("huggingface", "https://huggingface.co/blog/feed.xml", id_root="/blog/"),
     Lab("mistral", "https://mistral.ai/news/rss", id_root="/news/"),
-    # Apple (machinelearning.apple.com, RSS) is left out: apple.com's site terms forbid any
-    # robot. Adding it back is one line: Lab("apple", ".../rss.xml", id_root="/research/").
+    # Off: apple.com's site terms forbid any robot (Alexandre, 12/03: every lab but Apple).
+    Lab("apple", "https://machinelearning.apple.com/rss.xml", id_root="/research/", on=False),
+    # Its pages under /research/ carry no category: they are research.
     Lab("anthropic", "https://www.anthropic.com/sitemap.xml",
         sitemap_paths=("/news/", "/research/"), drop_paths=("/research/team/",),
         any_category_paths=("/research/",),
         keep_categories=frozenset({"Product", "Models", "Policy", "Security", "Safeguards"}),
-        id_root="/news/"),
+        id_root="/news/", ask_model=False,
+        type_by_category=(("Product", "release"), ("Models", "release"), ("Policy", "policy"),
+                          ("Security", "policy"), ("Safeguards", "policy"))),
 ]  # fmt: skip

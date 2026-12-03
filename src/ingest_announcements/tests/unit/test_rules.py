@@ -8,7 +8,8 @@ PLAIN = Lab("plain", "https://lab.example.test/feed")
 
 def test_every_lab_is_one_line_with_a_lowercase_source():
     sources = [lab.source for lab in LABS]
-    assert len(sources) == len(set(sources)) == 9  # Apple left out: its terms forbid robots
+    assert len(sources) == len(set(sources)) == 10
+    assert {lab.source for lab in LABS if not lab.on} == {"amazonscience", "apple"}  # terms
     assert all(source.isalpha() and source.islower() for source in sources)
 
 

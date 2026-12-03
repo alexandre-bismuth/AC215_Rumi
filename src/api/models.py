@@ -25,6 +25,7 @@ SOURCE_NAMES = {
     "nvidia": "NVIDIA",
     "huggingface": "Hugging Face",
     "mistral": "Mistral AI",
+    "apple": "Apple Machine Learning Research",
     "anthropic": "Anthropic",
 }
 

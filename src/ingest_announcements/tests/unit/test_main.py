@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 
 import main
 import pytest
-from fake import Site, count, page, rss, sitemap
+from fake import Site, Typist, count, page, rss, sitemap
 from labs import Lab
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl
@@ -16,7 +16,8 @@ FEED = Lab("alpha", "https://alpha.example.test/feed.xml", drop_paths=("/custome
 OWNERS = Lab("beta", "https://beta.example.test/feed.xml", body_in_feed=True, id_root="/blog/")
 SITEMAP = Lab("gamma", "https://gamma.example.test/sitemap.xml", sitemap_paths=("/news/",),
               drop_paths=("/news/team/",), keep_categories=frozenset({"Models"}),
-              id_root="/news/")  # fmt: skip
+              id_root="/news/", ask_model=False,
+              type_by_category=(("Models", "release"),))  # fmt: skip
 QUIET = Lab("delta", "https://delta.example.test/feed.xml")
 
 
@@ -78,8 +79,8 @@ def items(source, day=DAY):
 
 
 def test_a_day_of_labs(data):
-    site = web_of_labs()
-    failed = main.run_day(DAY, site.web(), count, [FEED, OWNERS, SITEMAP, QUIET])
+    site, typist = web_of_labs(), Typist()
+    failed = main.run_day(DAY, site.web(), count, [FEED, OWNERS, SITEMAP, QUIET], classifier=typist)
     assert failed == []
 
     [model] = items("alpha")
@@ -110,9 +111,15 @@ def test_a_day_of_labs(data):
     labs = json.loads(manifest.read_text())["params"]["labs"]
     assert labs["alpha"] | {"seconds": 0} == {"seen": 4, "kept": 1, "path": 1, "gone": 1,
                                               "under 500 characters": 1, "chunks": len(chunks),
-                                              "seconds": 0}  # fmt: skip
+                                              "seconds": 0,
+                                              "types": {"alpha:new-model": "research"}}  # fmt: skip
     assert labs["beta"]["guide"] == 1
     assert labs["gamma"]["category"] == 1 and labs["gamma"]["not a post"] == 1
+    assert labs["gamma"]["types"] == {"gamma:model-x": "release"}  # its category, not Gemini
+    asked = [title for title, _ in typist.asked]
+    assert "Model X" not in asked and "Acme uses it" not in asked  # Gemini only after the rules
+    assert ("A new model", model.text) in typist.asked  # the title and the feed's summary only
+    assert json.loads(manifest.read_text())["params"]["gemini"]["calls"] == typist.calls
 
 
 def test_a_failed_lab_writes_nothing_keeps_its_old_files_and_fails_the_step(data):
@@ -121,7 +128,7 @@ def test_a_failed_lab_writes_nothing_keeps_its_old_files_and_fails_the_step(data
     old.write_text("kept from an earlier run\n")
     site = web_of_labs()
     site.pages["https://alpha.example.test/blog/new-model"] = (503, "down")
-    failed = main.run_day(DAY, site.web(), count, [FEED, QUIET])
+    failed = main.run_day(DAY, site.web(), count, [FEED, QUIET], classifier=Typist())
     assert failed == ["alpha"]
     assert old.read_text() == "kept from an earlier run\n"
     assert not paths.chunks_file("alpha", DAY).exists()
@@ -135,7 +142,7 @@ def test_a_lab_whose_feed_is_down_or_disallowed_fails(data):
     del site.pages[OWNERS.url]  # 404
     site.pages[SITEMAP.url] = "<urlset><url><loc>https://gamma.example.test/news/x</loc>"
     site.pages[SITEMAP.url] += "<lastmod>yesterday</lastmod></url></urlset>"  # read, never fetched
-    assert main.run_day(DAY, site.web(), count, [FEED, QUIET, OWNERS, SITEMAP]) == [
+    assert main.run_day(DAY, site.web(), count, [FEED, QUIET, OWNERS, SITEMAP], classifier=Typist()) == [
         "alpha", "delta", "beta"]  # fmt: skip
     assert items("gamma") == []
 
@@ -143,16 +150,16 @@ def test_a_lab_whose_feed_is_down_or_disallowed_fails(data):
 def test_a_lab_our_code_cannot_read_fails_alone(data, monkeypatch):
     site = web_of_labs()
     monkeypatch.setattr(main.feeds, "rss_entries", lambda xml: 1 / 0)
-    assert main.run_day(DAY, site.web(), count, [FEED, SITEMAP]) == ["alpha"]
+    assert main.run_day(DAY, site.web(), count, [FEED, SITEMAP], classifier=Typist()) == ["alpha"]
     assert [i.item_id for i in items("gamma")] == ["gamma:model-x"]
 
 
 def test_what_the_day_before_showed_is_not_shown_again(data):
-    main.run_day(date(2026, 12, 1), web_of_labs().web(), count, [FEED])
+    main.run_day(date(2026, 12, 1), web_of_labs().web(), count, [FEED], classifier=Typist())
     assert [i.item_id for i in items("alpha", date(2026, 12, 1))] == []  # noon of 12/02: later
-    main.run_day(DAY, web_of_labs().web(), count, [FEED])
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
     assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]
-    main.run_day(date(2026, 12, 3), web_of_labs().web(), count, [FEED])
+    main.run_day(date(2026, 12, 3), web_of_labs().web(), count, [FEED], classifier=Typist())
     assert items("alpha", date(2026, 12, 3)) == []  # in its lookback, but shown on 12/02
 
 
@@ -172,4 +179,29 @@ def test_item_ids_are_unique_safe_and_short():
 def test_a_site_that_refuses_us_fails_the_lab(data):
     site = web_of_labs()
     site.pages["https://alpha.example.test/blog/new-model"] = (403, "no")
-    assert main.run_day(DAY, site.web(), count, [FEED, QUIET]) == ["alpha"]
+    assert main.run_day(DAY, site.web(), count, [FEED, QUIET], classifier=Typist()) == ["alpha"]
+
+
+def test_gemini_leaves_out_stories_and_a_failure_fails_the_step(data):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([
+        {"url": "https://alpha.example.test/blog/a-story", "title": "A customer story",
+         "date": NOON},
+        {"url": "https://alpha.example.test/blog/down", "title": "Gemini is down", "date": NOON},
+        {"url": "https://alpha.example.test/blog/new-model", "title": "A new model", "date": NOON},
+    ])  # fmt: skip
+    for slug in ("a-story", "down"):
+        site.pages[f"https://alpha.example.test/blog/{slug}"] = page("X")
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == ["alpha: Gemini"]
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]  # the others are written
+    assert "https://alpha.example.test/blog/a-story" not in site.asked  # no page fetched
+    [manifest] = (data / "manifests/ingest_announcements").glob("*.json")
+    counts = json.loads(manifest.read_text())["params"]["labs"]["alpha"]
+    assert counts["Gemini: customer_story"] == 1 and counts["Gemini unavailable"] == 1
+
+
+def test_a_lab_that_is_off_is_not_read(data):
+    site = web_of_labs()
+    off = Lab("alpha", FEED.url, on=False)
+    assert main.run_day(DAY, site.web(), count, [off], classifier=Typist()) == []
+    assert site.asked == [] and not paths.items_file("alpha", DAY).exists()

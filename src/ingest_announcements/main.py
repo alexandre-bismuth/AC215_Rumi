@@ -10,11 +10,15 @@ For each lab, one at a time:
 1. its feed (or sitemap): the posts published in the day's window (rumi_common/days.py) or in
    the window before, unless the day before already has them (LOOKBACK)
 2. leave out what is not an announcement (rules.py), before fetching anything more
-3. its text, from the feed or its page; a post under MIN_CHARS characters is left out
-4. one Item (kind "announcement": its lead as text, no details) and its chunks
+3. Gemini reads the title and the feed's summary of each post kept, and answers its type
+   (classify.py); only a release, a research result or a policy statement goes on
+4. its text, from the feed or its page; a post under MIN_CHARS characters is left out
+5. one Item (kind "announcement": its lead as text, no details) and its chunks
 
 A lab that had nothing writes three empty files. A lab whose site failed writes nothing for the
 day (its files of an earlier run stay), the others are written, and the step exits 1 at the end.
+A post Gemini could not type is left out and counted, and the step exits 1 too: a customer story
+shown as news is worse than an announcement that arrives with a later run.
 """
 
 import argparse
@@ -28,9 +32,11 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlparse
 
+import classify
 import extract
 import feeds
 from chunking import Tokenizer, chunk_post
+from classify import ANNOUNCEMENT_TYPES, Classifier, Unavailable
 from labs import LABS, Lab
 from rules import left_out
 from rumi_common import paths
@@ -108,15 +114,36 @@ def fetch(web: Web, url: str, raw, counts: Counter, refresh: bool) -> bytes | No
     return None
 
 
-def run_lab(lab: Lab, web: Web, day: date, count, run_id: str, refresh: bool,
-            counts: Counter) -> tuple[list[Item], list[Chunk]]:  # fmt: skip
-    """The lab's announcements of the day and their chunks. Raises LabFailed."""
+def type_of(lab: Lab, entry: feeds.Entry, classifier: Classifier, counts: Counter) -> str | None:
+    """The post's type if it is an announcement (release, research, policy), else None
+    (counted). Gemini's answer, or the lab's own category for a lab it isn't asked about."""
+    if not lab.ask_model:
+        path = urlparse(entry.url).path
+        if lab.any_category_paths and path.startswith(lab.any_category_paths):
+            return "research"
+        types = dict(lab.type_by_category)
+        return next((types[c] for c in entry.categories if c in types), "release")
+    try:
+        kind = classifier.type_of(entry.title, entry.description)
+    except Unavailable as error:
+        log.error("%s: %s", lab.source, error)
+        counts["Gemini unavailable"] += 1
+        return None
+    if kind not in ANNOUNCEMENT_TYPES:
+        counts[f"Gemini: {kind}"] += 1
+        return None
+    return kind
+
+
+def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id: str,
+            refresh: bool, counts: Counter) -> tuple[list[Item], list[Chunk], dict]:  # fmt: skip
+    """The lab's announcements of the day, their chunks and their types. Raises LabFailed."""
     start, end = day_window(day - LOOKBACK)[0], day_window(day)[1]
     raw = paths.raw_dir(lab.source, day)
     try:
         posts = entries(lab, web, day, start, end, counts, refresh)
         before = shown_before(lab, day)
-        items, chunks, ingested_at = [], [], datetime.now(UTC)
+        items, chunks, types, ingested_at = [], [], {}, datetime.now(UTC)
         for entry in sorted(posts, key=lambda e: e.published_at):
             counts["seen"] += 1
             iid = item_id(lab, entry.url)
@@ -126,6 +153,9 @@ def run_lab(lab: Lab, web: Web, day: date, count, run_id: str, refresh: bool,
             )
             if reason:
                 counts[reason] += 1
+                continue
+            kind = type_of(lab, entry, classifier, counts)
+            if kind is None:
                 continue
             body = entry.body_html if lab.body_in_feed else None
             html = body or fetch(web, entry.url, raw, counts, refresh)
@@ -141,24 +171,28 @@ def run_lab(lab: Lab, web: Web, day: date, count, run_id: str, refresh: bool,
                         run_id=run_id)  # fmt: skip
             items.append(item)
             chunks.extend(chunk_post(item, parts, count, run_id))
+            types[iid] = kind
             counts["kept"] += 1
     except (Unreachable, Disallowed, Gone) as error:  # its feed or a page: the lab's site failed
         raise LabFailed(str(error)) from error
-    return items, chunks
+    return items, chunks, types
 
 
 def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LABS,
-            refresh: bool = False) -> list[str]:  # fmt: skip
-    """Every lab's day, one lab at a time. Returns the labs that failed."""
+            refresh: bool = False, classifier: Classifier | None = None) -> list[str]:  # fmt: skip
+    """Every lab's day, one lab at a time. Returns what went wrong: the labs that failed, and
+    "<lab>: Gemini" for a lab with posts Gemini could not type."""
     run = Run("ingest_announcements", params={"day": day.isoformat(), "labs": {},
               "min_chars": MIN_CHARS, "lookback_days": LOOKBACK.days})  # fmt: skip
     web = web or Web()
     count = count or Tokenizer().count
+    classifier = classifier or Classifier()
     failed = []
-    for lab in labs:
+    for lab in (lab for lab in labs if lab.on):
         counts, started = Counter(), time.monotonic()
         try:
-            items, chunks = run_lab(lab, web, day, count, run.run_id, refresh, counts)
+            items, chunks, types = run_lab(lab, web, day, count, classifier, run.run_id, refresh,
+                                           counts)  # fmt: skip
         except Exception as error:  # its site, or a page our code can't read: this lab only
             log.exception("%s failed, nothing written for %s", lab.source, day)
             failed.append(lab.source)
@@ -173,9 +207,15 @@ def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LAB
         if raw.exists():
             run.add_output(raw)
         seconds = round(time.monotonic() - started, 1)
-        run.params["labs"][lab.source] = {**counts, "chunks": len(chunks), "seconds": seconds}
+        run.params["labs"][lab.source] = {**counts, "chunks": len(chunks), "seconds": seconds,
+                                          "types": types}  # fmt: skip
         log.info("%s: %s, %d chunks, %.1f s", lab.source, dict(counts), len(chunks), seconds)
+        if counts["Gemini unavailable"]:
+            failed.append(f"{lab.source}: Gemini")
     web.close()
+    run.params["gemini"] = {"model": classify.MODEL, "calls": classifier.calls,
+                            "seconds": round(classifier.seconds, 1), **classifier.tokens}  # fmt: skip
+    log.info("Gemini: %s", run.params["gemini"])
     log.info("wrote %s", run.save())
     return failed
 
