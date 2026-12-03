@@ -1,0 +1,113 @@
+# Retrain when the training code or data changes on main (or by hand), once CI passes on that
+# commit: build the training images from the commit, then start the Vertex AI pipeline
+# (src/pipeline/: prepare data -> train -> evaluate -> register). register decides whether the
+# new model replaces the current one; a rejected model changes nothing.
+#
+# What a push starts (src/pipeline/trigger.py):
+#   src/prepare_data/**           a new snapshot, then train on it
+#   training-data/<snapshot>.dvc  train on that snapshot (new data, versioned with DVC)
+#   src/train/**                  train on the default snapshot (trigger.py's SNAPSHOT)
+# Docs and tests don't change the model, so they start nothing. Put "[skip train]" in the commit
+# message to push any other such change without a run.
+#
+# It submits the run and stops: a full run takes ~8 h, longer than a GitHub job may last. Follow
+# the run in Vertex AI > Pipelines (link in the job summary); a failed run emails the team.
+name: ML pipeline
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/train/**", "src/prepare_data/**", "training-data/*.dvc", "!**/*.md", "!**/tests/**"]
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: Training-data snapshot to train on (empty = make a new one with prepare-data)
+        type: string
+        default: "20261106-200" # 200 users: ~30 min of L4, under $1
+
+concurrency: ml-pipeline # one submission at a time; a newer push waits for the running one
+
+jobs:
+  # The same checks as on every pull request (ci.yml): nothing is trained unless they pass.
+  ci:
+    if: ${{ !contains(github.event.head_commit.message, '[skip train]') }}
+    uses: ./.github/workflows/ci.yml
+
+  run:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # building the images takes most of it (~15-25 min)
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    env:
+      REPO: us-east4-docker.pkg.dev/rumi-ac215/rumi
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the push's earlier commits, to list what it changed
+      - uses: astral-sh/setup-uv@v10.3.0 # this action publishes exact tags only
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      # Which run, if any. Text from the push or the form is passed through variables, never
+      # pasted into the command, and trigger.py accepts only plain snapshot names.
+      - name: Which run
+        id: which
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+        run: |
+          cd src/pipeline
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            args=$(uv run --no-dev python trigger.py --snapshot "$SNAPSHOT")
+          else
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
+            args=$(uv run --no-dev python trigger.py --changed "$RUNNER_TEMP/changed.txt")
+          fi
+          echo "Run: ${args:-a new snapshot}"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+      # Workload Identity Federation: GCP only trusts this repository's main branch.
+      - if: steps.which.outputs.args != 'skip'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - if: steps.which.outputs.args != 'skip'
+        uses: google-github-actions/setup-gcloud@v3.0.1
+      - if: steps.which.outputs.args != 'skip'
+        run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      # PyTorch with CUDA takes most of the runner's free disk. These preinstalled toolchains
+      # aren't ours: ~20 GB back, as in ci.yml.
+      - if: steps.which.outputs.args != 'skip'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      # The pipeline runs the code inside these images, so they are built from this commit and
+      # tagged with it. prepare-data's only when it runs (a new snapshot).
+      - name: Build and push the images
+        if: steps.which.outputs.args != 'skip'
+        env:
+          ARGS: ${{ steps.which.outputs.args }}
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          docker build -f src/train/Dockerfile --build-arg GIT_COMMIT=$SHA -t $REPO/train:$SHA src
+          docker push $REPO/train:$SHA
+          IMAGES="--train-image $REPO/train:$SHA"
+          if [[ -z "$ARGS" ]]; then
+            docker build -f src/prepare_data/Dockerfile --build-arg GIT_COMMIT=$SHA \
+              -t $REPO/prepare-data:$SHA src
+            docker push $REPO/prepare-data:$SHA
+            IMAGES="$IMAGES --prepare-image $REPO/prepare-data:$SHA"
+          fi
+          echo "IMAGES=$IMAGES" >> "$GITHUB_ENV"
+      # Flex-start: Vertex waits up to a day for a free L4 instead of failing after ~30 min.
+      - name: Start the pipeline
+        if: steps.which.outputs.args != 'skip'
+        env:
+          ARGS: ${{ steps.which.outputs.args }}
+        run: |
+          set -o pipefail # a failed submission fails the step, despite tee
+          cd src/pipeline
+          uv run --no-dev python pipeline.py --run --flex-start $ARGS $IMAGES 2>&1 | tee "$RUNNER_TEMP/out.txt"
+          RUN=$(grep -o 'https://console.cloud.google.com/vertex-ai/[^ ]*' "$RUNNER_TEMP/out.txt" | head -1)
+          echo "Training run started: $RUN" >> "$GITHUB_STEP_SUMMARY"

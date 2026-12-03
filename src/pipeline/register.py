@@ -1,6 +1,8 @@
 """The register step: a new model becomes the champion only if it beats the current one.
 
-Models are compared on the test users. Every real model is recorded as a version of
+Models are compared on val2, one half of the validation users: evaluate's other half (val1) is
+for choosing between training settings, and test is only reported, so the users that decide here
+never helped choose the model. Every real model is recorded as a version of
 `rumi-embedder` in the Vertex AI Model Registry; the `champion` alias moves only when the rule
 passes. The decision is written next to the model. A Python component calling the Vertex AI
 SDK, like the course's model-deploy step.
@@ -26,11 +28,13 @@ def register(
         return Path(uri.replace("gs://", "/gcs/", 1))
 
     def ndcg5(result: dict) -> dict:
-        """NDCG@5 on the test users, the score models are chosen on."""
-        return result["metrics"]["ndcg@5"]
+        """NDCG@5 on the val2 users, the score models are chosen on."""
+        return result["splits"]["val2"]["all"]["metrics"]["ndcg@5"]
 
     aiplatform.init(project=project, location=region)
     result = json.loads(local(metrics).read_text())
+    if "val2" not in result.get("splits", {}):  # written by an evaluate older than the split
+        raise ValueError(f"{metrics} has no val2 scores: run evaluate from a newer train image")
     parents = aiplatform.Model.list(filter='display_name="rumi-embedder"')
     champion = None
     if parents:
@@ -50,7 +54,7 @@ def register(
         try:
             champion_result = json.loads((local(champion.uri).parent / "metrics.json").read_text())
             theirs = ndcg5(champion_result)["fine_tuned"]["mean"]
-        except FileNotFoundError:
+        except (FileNotFoundError, KeyError):  # no file, or scored before val2 existed
             champion_result, theirs = {}, None
         if theirs is None or champion_result["data"] != result["data"]:
             promoted, reason = False, "champion has no score on this snapshot: evaluate it"

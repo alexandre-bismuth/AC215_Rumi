@@ -6,7 +6,14 @@ Reads:  <data>/test.jsonl and val.jsonl: users who never trained, with the paper
 Writes: <out> (metrics.json): NDCG@5 and @10 per system with 95% bootstrap intervals, and the
         fine-tuned model's gain over the base model with its own interval. For each split: on
         every rating, on fresh papers only (arXiv month at or after the cutoff), and per month
-        rated (to see drift). Runs are compared on val; test is reported.
+        rated (to see drift).
+
+Three splits, each with one job. The validation users are cut in two:
+    val1  compares training settings with each other (runs made by hand, not registered)
+    val2  decides whether the chosen model replaces the current one (the register step)
+    test  is only reported: nothing is chosen on it, so it stays an honest estimate
+A set that picks the best of several runs favours that run's luck, so the set that judges it must
+be a different one.
 
     python evaluate.py --data <dir> --model <run dir>/model/ --out <run dir>/metrics.json
     python evaluate.py --data <dir> --model base --out base.json   # base model and baselines only
@@ -16,6 +23,7 @@ high when the 👍 papers come first.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import math
@@ -35,6 +43,21 @@ log = logging.getLogger("evaluate")
 
 CUTOFFS = (5, 10)  # NDCG@5: roughly a digest's length; @10: a longer one
 RANDOM_ROUNDS = 100  # shuffles averaged per user for the random baseline
+SPLITS = ("test", "val1", "val2")  # val1 and val2 are the two halves of val.jsonl
+
+
+def val_half(profile_id: str) -> str:
+    """Which half of the validation users this one is in: a fixed hash of the profile id
+    (SHA-256: Python's hash() of a string changes between runs). prepare_data split val from test
+    with a hash of the bare user id, a different string, so the halves don't follow that split."""
+    return "val1" if int(hashlib.sha256(profile_id.encode()).hexdigest(), 16) % 2 == 0 else "val2"
+
+
+def read_split(data, split: str) -> list[dict]:
+    """The rows of one split: test.jsonl, or one half of val.jsonl."""
+    if split == "test":
+        return read_jsonl(data / "test.jsonl")
+    return [row for row in read_jsonl(data / "val.jsonl") if val_half(row["profile_id"]) == split]
 
 
 def group_users(rows: list[dict]) -> tuple[list[dict], int]:
@@ -196,14 +219,14 @@ def main() -> None:
     cutoff = json.loads(manifest.read_text())["params"]["cutoff"][:7] if manifest.exists() else ""
     gpu = pick_device(args.device) == "cuda"
     users_by_split = {}
-    for split in ("test", "val"):
-        users, dropped = group_users(read_jsonl(data / f"{split}.jsonl"))
+    for split in SPLITS:
+        users, dropped = group_users(read_split(data, split))
         if not users:
             raise SystemExit(f"no {split} user with both a 👍 and a 👎 in {args.data}")
         log.info("%s: %d users (%d dropped: no 👍 or no 👎)", split, len(users), dropped)
         users_by_split[split] = users, dropped
 
-    # Every system's score for every candidate of every user. Each model is loaded once for both
+    # Every system's score for every candidate of every user. Each model is loaded once for all
     # splits, and freed before the next one is loaded.
     scores_by_split = {split: {"bm25": bm25_scores(u)} for split, (u, _) in users_by_split.items()}
     models = {"base": (args.base_model, args.base_revision)}
@@ -233,7 +256,7 @@ def main() -> None:
         for name, value in splits[split]["all"]["metrics"].items():
             log.info("%s %s %s", split, name, {s: v["mean"] for s, v in value.items()})
 
-    metrics = splits["test"]["all"]["metrics"]  # reported; register decides on splits["val"]
+    metrics = splits["test"]["all"]["metrics"]  # reported only; register decides on "val2"
     out = local_path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     result = {
