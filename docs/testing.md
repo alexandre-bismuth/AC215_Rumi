@@ -72,7 +72,7 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `ingest_papers` | 89% |
 | `ingest_hn` | 95% |
 | `process_papers` | 85% |
-| `index` | 98% |
+| `index` | 94% (with Postgres) |
 | `embed` | 84% |
 | `prepare_data` | 86% |
 | `train` | 89% |

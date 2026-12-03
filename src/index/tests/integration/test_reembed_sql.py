@@ -1,0 +1,202 @@
+"""Tests for changing the model (--reembed, then --switch) on a real Postgres with pgvector.
+
+They need a database: CI starts one (.github/workflows/ci.yml). Locally, they are skipped unless
+TEST_DATABASE_URL is set, e.g. with a throwaway container:
+    docker run --rm -d --name rumi-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:5433:5432 \\
+        pgvector/pgvector:0.8.5-pg17
+    TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/postgres uv run pytest
+Everything is created in its own schema, dropped at the end.
+"""
+
+import json
+import os
+from datetime import UTC, date, datetime
+
+import main
+import numpy as np
+import psycopg
+import pytest
+from pgvector.psycopg import register_vector
+from rumi_common import paths
+from rumi_common.jsonl import write_jsonl
+from rumi_common.schemas import Chunk, Item
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+REAL_CONNECT = psycopg.connect  # main's is replaced below, and it is the same module
+pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set")
+
+DAY = date(2026, 10, 9)
+BASE = main.LABEL
+NEW = "rumi-embedder@20261203-test"
+
+
+def unit(axis: int) -> np.ndarray:
+    """A vector pointing along one axis: base vectors along 0, the new model's along 1."""
+    vector = np.zeros(main.DIMENSIONS, dtype=np.float32)
+    vector[axis] = 1
+    return vector
+
+
+def connect(url=None, password=None) -> psycopg.Connection:
+    """main's connection, pointed at the test schema."""
+    return REAL_CONNECT(TEST_DATABASE_URL, options="-c search_path=reembed_test,public")
+
+
+@pytest.fixture
+def database(tmp_path, monkeypatch):
+    """One day indexed with the base model: 1 paper, 5 chunks, vectors along axis 0."""
+    with REAL_CONNECT(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")  # in public, before the schema
+        conn.execute("DROP SCHEMA IF EXISTS reembed_test CASCADE")
+        conn.execute("CREATE SCHEMA reembed_test")
+    monkeypatch.setattr(main.psycopg, "connect", connect)
+    monkeypatch.setenv("RUMI_DATA_DIR", str(tmp_path))
+    (tmp_path / "postgres_password").write_text("unused\n")
+    monkeypatch.setattr(main, "PASSWORD_FILE", str(tmp_path / "postgres_password"))
+    monkeypatch.setattr(main, "EMBED_URL", "")
+
+    item = Item(item_id="arxiv:2610.13672", kind="paper", source="arxiv", title="A title",
+                text="An abstract", url="https://arxiv.org/abs/2610.13672",
+                published_at=datetime(2026, 10, 9, tzinfo=UTC),
+                ingested_at=datetime(2026, 10, 13, tzinfo=UTC), run_id="ingest-x")  # fmt: skip
+    chunks = [Chunk(chunk_id=f"arxiv:2610.13672#c{n:04d}", item_id=item.item_id, ord=n,
+                    section_path=["Intro"], text=f"text {n}", text_for_embedding=f"text {n}",
+                    n_tokens=2, run_id="process-x") for n in range(5)]  # fmt: skip
+    write_jsonl(paths.items_file("arxiv", DAY), [item])
+    write_jsonl(paths.chunks_file(DAY), chunks)
+    write_jsonl(paths.figures_file(DAY), [])
+    monkeypatch.setattr(main, "embed", lambda chunks: [unit(0) for _ in chunks])
+    main.run_day(DAY)
+    yield
+    with REAL_CONNECT(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA reembed_test CASCADE")
+
+
+class NewModel:
+    """Stands in for the new model on CPU: vectors along axis 1. Fails on call `fail_on`."""
+
+    def __init__(self, fail_on: int | None = None):
+        self.texts, self.calls, self.fail_on = [], 0, fail_on
+
+    def encode(self, texts, **options):
+        self.calls += 1
+        if self.calls == self.fail_on:
+            raise RuntimeError("embed went away")
+        self.texts += texts
+        return np.stack([unit(1) for _ in texts])
+
+
+def vectors(column: str) -> list:
+    with connect() as conn:
+        register_vector(conn)  # vectors come back as pgvector Vectors, not text
+        query = f"SELECT {column} FROM chunks ORDER BY chunk_id"
+        return [None if v is None else int(np.argmax(v.to_numpy())) for (v,) in conn.execute(query)]
+
+
+def labels() -> tuple:
+    with connect() as conn:
+        return main.column_model(conn, "embedding"), main.column_model(conn, "embedding_next")
+
+
+def has_hnsw_on_embedding() -> bool:
+    with connect() as conn:
+        (definition,) = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE indexname = 'chunks_embedding'"
+        ).fetchone()
+    return "hnsw (embedding vector_cosine_ops)" in definition
+
+
+def test_the_first_day_names_the_live_model(database):
+    assert labels() == (BASE, None)
+
+
+def test_reembed_fills_the_second_column_and_leaves_the_live_one_alone(database, monkeypatch):
+    model = NewModel()
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "cpu_model", lambda: model)
+    main.reembed()
+    assert vectors("embedding") == [0] * 5
+    assert vectors("embedding_next") == [1] * 5
+    assert labels() == (BASE, NEW)
+
+
+def test_a_stopped_reembed_resumes_where_it_was(database, monkeypatch):
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "REQUEST_SIZE", 2)
+    monkeypatch.setattr(main, "cpu_model", lambda: NewModel(fail_on=2))
+    with pytest.raises(RuntimeError, match="embed went away"):
+        main.reembed()
+    assert vectors("embedding_next") == [1, 1, None, None, None]  # the first batch was kept
+    model = NewModel()
+    monkeypatch.setattr(main, "cpu_model", lambda: model)
+    main.reembed()
+    assert model.texts == ["text 2", "text 3", "text 4"]  # only what was missing
+    assert vectors("embedding_next") == [1] * 5
+
+
+def test_switch_puts_the_new_vectors_live_and_again_goes_back(database, monkeypatch):
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "cpu_model", lambda: NewModel())
+    main.reembed()
+    main.switch()
+    assert vectors("embedding") == [1] * 5 and vectors("embedding_next") == [0] * 5
+    assert labels() == (NEW, BASE)  # the names moved with their columns
+    assert has_hnsw_on_embedding()
+    # A day indexed now must use the new model.
+    monkeypatch.setattr(main, "LABEL", BASE)
+    with pytest.raises(RuntimeError, match=f"come from {NEW}"):
+        main.run_day(DAY)
+    main.switch()  # rollback
+    assert vectors("embedding") == [0] * 5 and labels() == (BASE, NEW)
+    assert has_hnsw_on_embedding()
+
+
+def test_switch_refuses_while_chunks_lack_a_new_vector(database, monkeypatch):
+    with pytest.raises(RuntimeError, match="run --reembed first"):
+        main.switch()
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "REQUEST_SIZE", 2)
+    monkeypatch.setattr(main, "cpu_model", lambda: NewModel(fail_on=2))
+    with pytest.raises(RuntimeError):
+        main.reembed()
+    with pytest.raises(RuntimeError, match="3 chunks have no .* vector yet"):
+        main.switch()
+    assert vectors("embedding") == [0] * 5  # nothing changed
+    assert has_hnsw_on_embedding()
+
+
+def test_reembed_with_another_model_starts_over(database, monkeypatch):
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "cpu_model", lambda: NewModel())
+    main.reembed()
+    model = NewModel()
+    monkeypatch.setattr(main, "LABEL", "rumi-embedder@20261204-other")
+    monkeypatch.setattr(main, "cpu_model", lambda: model)
+    main.reembed()  # NEW's vectors are not the other model's: all five again
+    assert len(model.texts) == 5
+    assert labels() == (BASE, "rumi-embedder@20261204-other")
+
+
+def test_reembed_through_embeds_next_revision_records_it_in_the_manifest(
+    database, tmp_path, monkeypatch
+):
+    # In promote.yml the new model is served by a Cloud Run revision with no traffic.
+    health = {"device": "cuda", "gpu": "NVIDIA L4", "git_commit": "927c0c0"}
+    requests = []
+
+    def call(client, method, path, json):
+        requests.append(json)
+        return {"vectors": [unit(1).tolist() for _ in json["texts"]]}
+
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "EMBED_URL", "https://next---embed.test")
+    monkeypatch.setattr(main, "check_embed", lambda client: health)
+    monkeypatch.setattr(main, "call", call)
+    main.reembed()
+    assert vectors("embedding_next") == [1] * 5
+    assert [r["kind"] for r in requests] == ["document"]
+    manifests = [json.loads(p.read_text()) for p in (tmp_path / "manifests" / "index").glob("*")]
+    (manifest,) = [m for m in manifests if m["params"].get("mode") == "reembed"]
+    assert manifest["params"]["embedder"] == {"url": "https://next---embed.test", "device": "cuda",
+                                              "gpu": "NVIDIA L4", "code_version": "927c0c0"}  # fmt: skip
+    assert manifest["outputs"] == [{"table": "chunks", "column": "embedding_next", "records": 5}]

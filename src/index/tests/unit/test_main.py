@@ -232,10 +232,12 @@ def paper(item_id: str) -> Item:
 
 class FakeConnection:
     """The parts of a psycopg connection run_day uses. Records each statement with its
-    parameters (or rows), and whether it ran inside the transaction."""
+    parameters (or rows), and whether it ran inside the transaction. Answers the query for a
+    column's model from `labels`."""
 
-    def __init__(self, password: str):
+    def __init__(self, password: str, labels: dict | None = None):
         self.password, self.statements, self.in_transaction = password, [], False
+        self.labels = labels or {}
 
     def __enter__(self):
         return self
@@ -245,6 +247,11 @@ class FakeConnection:
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params, self.in_transaction))
+        return self
+
+    def fetchone(self):
+        sql, params, _ = self.statements[-1]
+        return (self.labels.get(params[0]),) if sql == main.COLUMN_LABEL else None
 
     def executemany(self, sql, rows):
         self.statements.append((sql, rows, self.in_transaction))
@@ -305,8 +312,11 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = day_on_disk
     assert conn.password == "secret"  # read from the file, without its newline
-    schema, delete, items, chunks, figures = conn.statements
+    schema, label, name_label, delete, items, chunks, figures = conn.statements
     assert schema == (main.SCHEMA, None, False)
+    # A new database: the first day names the live vectors' model.
+    assert label == (main.COLUMN_LABEL, ("embedding",), False)
+    assert isinstance(name_label[0], main.sql.Composed)
     # The rest in one transaction: readers see the old day or the new one, never half of it.
     assert all(inside for _, _, inside in (delete, items, chunks, figures))
     # A re-run replaces the day, and any of its papers loaded under another day.
@@ -346,3 +356,13 @@ def test_a_day_embedded_by_the_embed_service_records_which_one_in_its_manifest(
     assert params["embedder"] == {"url": "https://embed.test", "device": "cuda",
                                   "gpu": "NVIDIA L4", "code_version": "927c0c0"}  # fmt: skip
     assert params["dtype"] == "bfloat16"
+
+
+def test_a_day_is_not_indexed_into_another_models_vectors():
+    # After a switch to a fine-tuned model, an index still set to base must stop, not mix them.
+    conn = FakeConnection("secret", labels={"embedding": "rumi-embedder@20261126-v3"})
+    with pytest.raises(RuntimeError, match="come from rumi-embedder@20261126-v3"):
+        main.check_live_model(conn)
+    conn = FakeConnection("secret", labels={"embedding": main.LABEL})
+    main.check_live_model(conn)
+    assert len(conn.statements) == 1  # read, nothing written
