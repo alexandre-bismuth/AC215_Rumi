@@ -230,7 +230,8 @@ def main() -> None:  # pragma: no cover - the harness, run by hand
         print(f"{rank:2}. {h:5.2f} {day} {i} {counted[i]}\n    {title[:100]}")
     if args.profile:
         print("\nFront page:")
-        for rank, (item, rel, h) in enumerate(search_client.front(args.profile, as_of=args.day), 1):
+        _, found = search_client.front(args.profile, as_of=args.day)
+        for rank, (item, rel, h) in enumerate(found, 1):
             print(f"{rank:2}. rel {rel:.3f} hot {h:4.2f} {item.day} {item.id} {item.title[:80]}")
 
 
