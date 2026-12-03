@@ -497,7 +497,7 @@ The API returns the papers with their reasons and cited passages, the trace of t
 
 ## Data and versions
 
-All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every paper submitted on `RUMI_DAY` in `ingest_papers`' categories (about 330 a day; the run documented here was cs.CL only, 112 papers on 2026-10-09), so re-running a day rewrites the same files.
+All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every paper submitted on `RUMI_DAY` in `ingest_papers`' categories (about 330 a day; the run documented here was cs.CL only, 112 papers on 2026-10-09), so re-running a day rewrites the same files. That day is a calendar day in UTC; the daily run sets `RUMI_DAY_KIND=edition` instead, for what arrived between two daily runs (`src/common/rumi_common/days.py`).
 
 | Layer | Path | Contents |
 |---|---|---|

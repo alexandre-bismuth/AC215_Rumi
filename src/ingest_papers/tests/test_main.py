@@ -34,7 +34,7 @@ def saved_day(tmp_path, monkeypatch):
 
 
 def test_a_run_from_saved_files_writes_items_and_a_manifest(saved_day):
-    main.run_day(date(2026, 10, 9), ["cs.CL"], listing="submission-day")
+    main.run_day(date(2026, 10, 9), ["cs.CL"])
 
     items = read_jsonl(saved_day / "normalized/items/arxiv/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["arxiv:2610.13912", "arxiv:2610.13910"]
@@ -47,7 +47,7 @@ def test_a_run_from_saved_files_writes_items_and_a_manifest(saved_day):
 
 
 def test_max_papers_keeps_the_newest(saved_day):
-    main.run_day(date(2026, 10, 9), ["cs.CL"], max_papers=1, listing="submission-day")
+    main.run_day(date(2026, 10, 9), ["cs.CL"], max_papers=1)
 
     items = read_jsonl(saved_day / "normalized/items/arxiv/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["arxiv:2610.13912"]  # the listing's first (newest)
@@ -69,7 +69,7 @@ def test_max_papers_keeps_the_newest_across_categories(saved_day):
     (raw / "listing" / "cs.LG_00000.xml").write_text(listing)
     shutil.copy(FIXTURES / "page.html", raw / "html" / "2610.13999.html")
 
-    main.run_day(date(2026, 10, 9), ["cs.CL", "cs.LG"], max_papers=2, listing="submission-day")
+    main.run_day(date(2026, 10, 9), ["cs.CL", "cs.LG"], max_papers=2)
 
     items = read_jsonl(saved_day / "normalized/items/arxiv/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["arxiv:2610.13999", "arxiv:2610.13912"]
@@ -81,7 +81,13 @@ EDITION = date(2026, 10, 9)
 
 
 @pytest.fixture
-def saved_edition(saved_day):
+def editions(monkeypatch):
+    """The daily run's kind of day (rumi_common/days.py)."""
+    monkeypatch.setenv("RUMI_DAY_KIND", "edition")
+
+
+@pytest.fixture
+def saved_edition(saved_day, editions):
     """What an earlier run of the edition saved: the feed, the API's answer for its two papers
     (the same two as the listing fixture) and both papers' HTML."""
     raw = saved_day / "raw" / "arxiv" / "2026-10-09"
@@ -98,7 +104,7 @@ def test_an_edition_from_saved_files_takes_its_new_and_cross_listed_papers(saved
     assert [i.item_id for i in items] == ["arxiv:2610.13912", "arxiv:2610.13910"]
     (manifest,) = saved_edition.glob("manifests/ingest_papers/*.json")
     params = json.loads(manifest.read_text())["params"]
-    assert params["listing"] == "edition" and params["announced"] == "2026-10-09T00:00:00-04:00"
+    assert params["day_kind"] == "edition" and params["announced"] == "2026-10-09T00:00:00-04:00"
     assert params["feed_papers"] == 2 and params["already_taken"] == 0
 
 
@@ -106,7 +112,9 @@ def test_a_paper_in_an_earlier_edition_is_not_taken_again(saved_edition, monkeyp
     earlier = saved_edition / "normalized/items/arxiv/2026-10-02.jsonl"
     earlier.parent.mkdir(parents=True)
     earlier.write_text(_item_line("arxiv:2610.13910"))
-    monkeypatch.setattr(main, "download_by_id", lambda client, ids, out, refresh: _papers(ids))
+    monkeypatch.setattr(
+        main, "download_by_id", lambda client, ids, out, refresh: (_papers(ids), set())
+    )
 
     main.run_day(EDITION, ["cs.CL"])
 
@@ -126,7 +134,7 @@ class FakeFeed:
         return httpx.Response(200, content=self.feed, request=httpx.Request("GET", url))
 
 
-def test_an_edition_with_no_new_batch_is_empty(saved_day, monkeypatch):
+def test_an_edition_with_no_new_batch_is_empty(saved_day, editions, monkeypatch):
     """Saturday's run: the feed still holds Friday's batch (announced Thursday evening)."""
     arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
     monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
@@ -136,20 +144,22 @@ def test_an_edition_with_no_new_batch_is_empty(saved_day, monkeypatch):
     assert (saved_day / "normalized/items/arxiv/2026-10-10.jsonl").read_text() == ""
     assert (saved_day / "raw/arxiv/2026-10-10/feed.xml").exists()  # why it is empty
     main.run_day(date(2026, 10, 10), ["cs.CL"])
-    assert arxiv.asked == 2  # a feed without the edition's batch is asked again on a re-run
+    assert arxiv.asked == 1  # a weekend edition's saved feed is final: not asked again
 
 
-def test_a_weekday_edition_whose_batch_is_not_in_the_feed_yet_fails(saved_day, monkeypatch):
+def test_a_weekday_edition_whose_batch_is_not_in_the_feed_yet_fails(
+    saved_day, editions, monkeypatch
+):
     """Monday's run before arXiv rebuilt its feed: it still holds Friday's batch."""
     arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
     monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
 
-    with pytest.raises(SystemExit, match="no batch for the edition of 2026-10-12 yet"):
+    with pytest.raises(SystemExit, match="no batch for the edition of 2026-10-12"):
         main.run_day(date(2026, 10, 12), ["cs.CL"])
     assert not (saved_day / "normalized/items/arxiv/2026-10-12.jsonl").exists()
 
 
-def test_a_weekend_feed_without_a_date_is_an_empty_edition(saved_day, monkeypatch):
+def test_a_weekend_feed_without_a_date_is_an_empty_edition(saved_day, editions, monkeypatch):
     feed = (FIXTURES / "feed.xml").read_text()
     feed = feed.replace(
         "    <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>\n    <skip", "    <skip"
@@ -163,7 +173,7 @@ def test_a_weekend_feed_without_a_date_is_an_empty_edition(saved_day, monkeypatc
     assert (saved_day / "normalized/items/arxiv/2026-10-11.jsonl").read_text() == ""
 
 
-def test_a_past_edition_without_its_saved_feed_fails(saved_day, monkeypatch):
+def test_a_past_edition_without_its_saved_feed_fails(saved_day, editions, monkeypatch):
     """The feed has moved on to the 10/09 batch: the 10/08 edition can't be listed from it."""
     arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
     monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
@@ -190,3 +200,65 @@ def _item_line(item_id: str) -> str:
              "authors": ["X"], "primary_category": "cs.CL", "categories": ["cs.CL"],
              "published": "2026-10-01T00:00:00Z", "updated": "2026-10-01T00:00:00Z"}  # fmt: skip
     return to_item(paper, None, None, "run", datetime.now(UTC)).model_dump_json() + "\n"
+
+
+def test_a_weekday_feed_listing_no_new_paper_fails_and_is_not_kept(
+    saved_day, editions, monkeypatch
+):
+    feed = (
+        (FIXTURES / "feed.xml")
+        .read_text()
+        .replace(">new<", ">replace<")
+        .replace(">cross<", ">replace<")
+    )
+    arxiv = FakeFeed(feed.encode())
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+
+    with pytest.raises(SystemExit, match="lists no new paper"):
+        main.run_day(EDITION, ["cs.CL"])
+    assert not (saved_day / "raw/arxiv/2026-10-09/feed.xml").exists()  # asked again next time
+
+
+def test_a_past_weekend_edition_is_empty_whatever_the_feed_holds_now(
+    saved_day, editions, monkeypatch
+):
+    """Re-running Saturday 10/03 once the feed has moved on: still empty, not an error."""
+    arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())  # the batch of 10/09
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+
+    main.run_day(date(2026, 10, 3), ["cs.CL"])
+
+    assert (saved_day / "normalized/items/arxiv/2026-10-03.jsonl").read_text() == ""
+    assert not (saved_day / "raw/arxiv/2026-10-03/feed.xml").exists()  # not that edition's feed
+
+
+def test_a_weekend_edition_reuses_its_saved_feed(saved_day, editions, monkeypatch):
+    raw = saved_day / "raw/arxiv/2026-10-10"
+    raw.mkdir(parents=True)
+    shutil.copy(FIXTURES / "feed.xml", raw / "feed.xml")  # Saturday's run saved Friday's feed
+
+    main.run_day(date(2026, 10, 10), ["cs.CL"])
+
+    assert (saved_day / "normalized/items/arxiv/2026-10-10.jsonl").read_text() == ""
+
+
+def test_an_edition_fails_when_the_api_misses_more_than_a_few_papers(
+    saved_day, editions, monkeypatch
+):
+    arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+    missing = {f"2610.0000{n}v1" for n in range(main.MAX_MISSING + 1)}
+    monkeypatch.setattr(main, "download_by_id", lambda client, ids, out, refresh: ([], missing))
+
+    with pytest.raises(SystemExit, match="did not return 6"):
+        main.run_day(EDITION, ["cs.CL"])
+    assert not (saved_day / "normalized/items/arxiv/2026-10-09.jsonl").exists()
+
+
+def test_main_reads_the_day_and_the_cap_from_the_environment(monkeypatch):
+    seen = {}
+    monkeypatch.setenv("RUMI_DAY", "2026-10-09")
+    monkeypatch.setenv("RUMI_MAX_PAPERS", "20")
+    monkeypatch.setattr(main, "run_day", lambda *args: seen.update(args=args))
+    main.main(["--categories", "cs.CL", "--refresh-listing"])
+    assert seen["args"] == (date(2026, 10, 9), ["cs.CL"], 20, True)

@@ -73,3 +73,16 @@ def test_parse_feed_keeps_new_and_cross_listed_papers_only():
     announced, ids = parse_feed((FIXTURES / "feed.xml").read_bytes())
     assert announced == datetime(2026, 10, 9, 4, 0, tzinfo=UTC)  # midnight Eastern (EDT)
     assert ids == ["2610.13912v1", "2610.13910v1"]  # not the replace and replace-cross ones
+
+
+def test_a_feed_dated_minus_0000_is_read_as_utc():
+    feed = (
+        (FIXTURES / "feed.xml")
+        .read_bytes()
+        .replace(
+            b"<pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>\n    <skip",
+            b"<pubDate>Fri, 09 Oct 2026 04:00:00 -0000</pubDate>\n    <skip",
+        )
+    )
+    announced, _ = parse_feed(feed)
+    assert announced == datetime(2026, 10, 9, 4, 0, tzinfo=UTC)
