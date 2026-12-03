@@ -44,14 +44,16 @@ def parse_listing(xml_bytes: bytes) -> tuple[int, list[dict]]:
 EDITION_TYPES = {"new", "cross"}
 
 
-def parse_feed(xml_bytes: bytes) -> tuple[datetime, list[str]]:
+def parse_feed(xml_bytes: bytes) -> tuple[datetime | None, list[str]]:
     """Return (when the feed's batch was announced, its new and cross-listed papers).
 
     Papers are versioned ids ("2612.02458v1"), as in the feed's <guid>. The batch's time is the
-    channel's <pubDate>, midnight Eastern on the day after the announcement.
+    channel's <pubDate>, midnight Eastern on the day after the announcement; None if the feed
+    has none (a feed with no batch may lack it).
     """
     channel = required(ET.fromstring(xml_bytes).find("channel"), "<channel>")
-    announced = parsedate_to_datetime(required(channel.find("pubDate"), "<pubDate>").text or "")
+    pub_date = channel.findtext("pubDate")
+    announced = parsedate_to_datetime(pub_date) if pub_date else None
     ids = []
     for item in channel.findall("item"):
         if item.findtext("arxiv:announce_type", "", NS) in EDITION_TYPES:

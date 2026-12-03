@@ -14,8 +14,9 @@ Steps:
 
 <day> is an edition (RUMI_DAY): what arrived from 9:30 am Eastern the day before to 9:30 am
 Eastern on <day> (rumi_common/days.py). The feed holds only arXiv's latest batch, so an
-edition is listed on its day, and a re-run reuses the saved feed. No batch in the window (arXiv
-announces nothing on Friday and Saturday evenings): an empty edition. ARXIV_LISTING=
+edition is listed on its day, and a re-run reuses the saved feed. Saturday's and Sunday's
+editions are empty (arXiv announces nothing on Friday and Saturday evenings); a weekday with no
+batch in its window fails, since the feed isn't rebuilt yet. ARXIV_LISTING=
 submission-day lists a UTC submission day from the API instead, as the example day and the
 benchmark days were made. Re-running reuses the same folder and skips what is already
 downloaded. RUMI_MAX_PAPERS keeps only the N newest papers (empty: the whole edition).
@@ -54,17 +55,21 @@ def list_edition(
     client: ArxivClient, day: date, categories: list[str], raw: Path, refresh: bool, run: Run
 ) -> list[dict]:
     """The papers arXiv announced in the edition, new or newly cross-listed into our categories,
-    as the API describes them. Empty if arXiv announced no batch in its window."""
+    as the API describes them. Empty on Saturday and Sunday, when arXiv has no batch."""
     start, end = edition_window(day)
+
+    def in_window(announced: datetime | None) -> bool:
+        return announced is not None and start <= announced < end
+
     feed = raw / "feed.xml"
     xml_bytes = feed.read_bytes() if feed.exists() and not refresh else None
     # A saved feed counts only if it holds this edition's batch: one saved before arXiv rebuilt
     # the feed is asked again.
-    if xml_bytes is None or not start <= parse_feed(xml_bytes)[0] < end:
+    if xml_bytes is None or not in_window(parse_feed(xml_bytes)[0]):
         xml_bytes = fetch_feed(client, categories)
     announced, ids = parse_feed(xml_bytes)  # an unreadable feed raises here, before it is kept
-    run.params["announced"] = announced.isoformat()
-    if announced >= end:
+    run.params["announced"] = announced.isoformat() if announced else None
+    if announced and announced >= end:
         # Writing an empty edition here would let index empty a day that had papers.
         raise SystemExit(
             f"arXiv's feed holds the batch of {announced}, after the edition of {day}: a past "
@@ -73,8 +78,16 @@ def list_edition(
         )
     with atomic(feed) as tmp:
         tmp.write_bytes(xml_bytes)  # raw layer: exactly what arXiv sent
-    if announced < start:
-        log.info("no batch since %s: the feed still holds the batch of %s", start, announced)
+    if not in_window(announced):
+        # arXiv announces nothing on Friday and Saturday evenings: Saturday's and Sunday's
+        # editions are empty. On another day the feed isn't rebuilt yet (or it's an arXiv
+        # holiday): fail, so the run shows it, rather than an empty edition nobody retries.
+        if day.weekday() < 5:
+            raise SystemExit(
+                f"arXiv's feed has no batch for the edition of {day} yet (it holds the batch of "
+                f"{announced}): run the paper steps again once arXiv rebuilds it (~00:20 ET)"
+            )
+        log.info("no batch on a %s: the feed holds the batch of %s", f"{day:%A}", announced)
         return []
     earlier = recent_papers(day - timedelta(days=1), EARLIER_EDITIONS - 1, run)
     fresh = [i for i in ids if f"arxiv:{i.rsplit('v', 1)[0]}" not in earlier]
