@@ -12,8 +12,7 @@ from rumi_common.schemas import Item, ItemLink
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 DAY = date(2026, 10, 9)
-DAY_START = 1791460800  # 2026-10-08 8:00 am EDT, when the edition of 10/09 starts
-DAY_END = 1791547200  # 2026-10-09 8:00 am EDT
+DAY_START = 1791504000  # 2026-10-09 00:00 UTC
 
 
 class NoNetwork:
@@ -33,7 +32,9 @@ def saved_day(tmp_path, monkeypatch):
     shutil.copy(FIXTURES / "papers.jsonl", papers)
     raw = tmp_path / "raw/hn/2026-10-09"
     raw.mkdir(parents=True)
-    shutil.copy(FIXTURES / "stories_day.json", raw / f"stories_{DAY_START}_{DAY_END}.json")
+    shutil.copy(
+        FIXTURES / "stories_day.json", raw / f"stories_{DAY_START}_{DAY_START + 86400}.json"
+    )
     return tmp_path
 
 
@@ -88,3 +89,18 @@ def test_papers_older_than_the_window_are_not_matched(saved_day):
     main.run_day(DAY, client=NoNetwork())
     items = read_jsonl(saved_day / "normalized/items/hn/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["hn:45000002"]  # only the popular one is left
+
+
+def test_an_edition_reads_the_stories_of_its_window(saved_day, monkeypatch):
+    """With RUMI_DAY_KIND=edition, 8:00 am to 8:00 am Eastern: another saved page."""
+    monkeypatch.setenv("RUMI_DAY_KIND", "edition")
+    asked = []
+
+    class Recorder(NoNetwork):
+        def get(self, params):
+            asked.append(params["numericFilters"])
+            return {"nbHits": 0, "hits": []}
+
+    main.run_day(DAY, client=Recorder())
+    # 2026-10-08 8:00 am EDT to 2026-10-09 8:00 am EDT
+    assert asked == ["created_at_i>=1791460800,created_at_i<1791547200"]

@@ -1,6 +1,6 @@
 """download.py parts that need no network."""
 
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -16,6 +16,7 @@ from download import (
 from test_normalize import ERROR_FEED
 
 FIXTURES = Path(__file__).parent / "fixtures"
+DAY_10_09 = (datetime(2026, 10, 9, tzinfo=UTC), datetime(2026, 10, 10, tzinfo=UTC))
 
 
 class NoHtmlArxiv:
@@ -74,10 +75,10 @@ class Listing:
 
 def test_a_listing_is_kept_only_once_it_parses(tmp_path):
     with pytest.raises(ValueError, match="arXiv API error"):
-        download_listing(Listing(ERROR_FEED), "cs.CL", date(2026, 10, 9), tmp_path, refresh=False)
+        download_listing(Listing(ERROR_FEED), "cs.CL", DAY_10_09, tmp_path, refresh=False)
     assert list(tmp_path.iterdir()) == []  # nothing saved: the next run asks again
     listing = (FIXTURES / "listing.xml").read_bytes()
-    papers = download_listing(Listing(listing), "cs.CL", date(2026, 10, 9), tmp_path, False)
+    papers = download_listing(Listing(listing), "cs.CL", DAY_10_09, tmp_path, False)
     assert len(papers) == 2
     assert (tmp_path / "cs.CL_00000.xml").read_bytes() == listing
 
@@ -102,8 +103,8 @@ class ById:
 def test_papers_by_id_are_saved_then_reused(tmp_path):
     client = ById()
     ids = ["2610.13912v1", "2610.13910v1"]
-    papers = download_by_id(client, ids, tmp_path, refresh=False)
-    assert [versioned(p) for p in papers] == ids
+    papers, missing = download_by_id(client, ids, tmp_path, refresh=False)
+    assert [versioned(p) for p in papers] == ids and missing == set()
     assert client.asked == ["2610.13912v1,2610.13910v1"]
     download_by_id(client, ids, tmp_path, refresh=False)
     assert len(client.asked) == 1  # the saved answer holds both papers: not asked again
@@ -113,10 +114,10 @@ def test_a_saved_answer_for_other_papers_is_asked_again(tmp_path, caplog):
     client = ById()
     download_by_id(client, ["2610.13912v1", "2610.13910v1"], tmp_path, refresh=False)
     # The edition now lists a third paper, which the API doesn't return: logged, not fatal.
-    papers = download_by_id(
+    papers, missing = download_by_id(
         client, ["2610.13912v1", "2610.13910v1", "2610.00003v1"], tmp_path, refresh=False
     )
-    assert len(client.asked) == 2 and len(papers) == 2
+    assert len(client.asked) == 2 and len(papers) == 2 and missing == {"2610.00003v1"}
     assert "did not return 1 papers: ['2610.00003v1']" in caplog.text
 
 
@@ -129,3 +130,16 @@ def test_the_feed_is_read_from_rss_arxiv_org():
     client = Feed()
     assert fetch_feed(client, ["cs.CL", "cs.LG"]) == b"<rss/>"
     assert client.url == "https://rss.arxiv.org/rss/cs.CL+cs.LG"
+
+
+def test_a_utc_day_is_asked_as_the_api_s_minutes_both_included(tmp_path):
+    """The same query as before days.py: a UTC day is [YYYYMMDD0000 TO YYYYMMDD2359]."""
+
+    class Asked(Listing):
+        def get(self, url, params=None):
+            self.query = params["search_query"]
+            return super().get(url, params)
+
+    client = Asked((FIXTURES / "listing.xml").read_bytes())
+    download_listing(client, "cs.CL", DAY_10_09, tmp_path, refresh=False)
+    assert client.query == "cat:cs.CL AND submittedDate:[202610090000 TO 202610092359]"

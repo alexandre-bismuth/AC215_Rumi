@@ -5,7 +5,7 @@ on saved files (tests/) and can be re-run without re-downloading.
 """
 
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 from bs4 import BeautifulSoup
@@ -54,6 +54,9 @@ def parse_feed(xml_bytes: bytes) -> tuple[datetime | None, list[str]]:
     channel = required(ET.fromstring(xml_bytes).find("channel"), "<channel>")
     pub_date = channel.findtext("pubDate")
     announced = parsedate_to_datetime(pub_date) if pub_date else None
+    if announced and announced.tzinfo is None:
+        # "-0000" (RFC 2822: UTC, local zone unknown) gives a time without a zone.
+        announced = announced.replace(tzinfo=UTC)
     ids = []
     for item in channel.findall("item"):
         if item.findtext("arxiv:announce_type", "", NS) in EDITION_TYPES:
