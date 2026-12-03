@@ -78,8 +78,9 @@ SELECT item_id, sum(likes)::int AS likes, sum(replies)::int AS replies,
 FROM (SELECT l.dst_item AS item_id, p.source,
              sum(coalesce((p.details ->> 'points')::int, 0)) AS likes,
              sum(coalesce((p.details ->> 'comments')::int, 0)) AS replies
-      FROM item_links l JOIN posts p ON p.post_id = l.src_item
-      WHERE l.dst_item = ANY(%(ids)s) AND p.day <= coalesce(%(as_of)s::date, 'infinity')
+      FROM (SELECT DISTINCT src_item, dst_item FROM item_links WHERE dst_item = ANY(%(ids)s)) l
+      JOIN posts p ON p.post_id = l.src_item  -- once per post, whatever its relations
+      WHERE p.day <= coalesce(%(as_of)s::date, 'infinity')
       GROUP BY 1, 2) AS per_source
 GROUP BY item_id
 """
