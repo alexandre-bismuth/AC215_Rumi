@@ -12,8 +12,8 @@ from rumi_common.schemas import Item, ItemLink
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 DAY = date(2026, 10, 9)
-DAY_START = 1791466200  # 2026-10-08 9:30 am EDT, when the edition of 10/09 starts
-DAY_END = 1791552600  # 2026-10-09 9:30 am EDT
+DAY_START = 1791460800  # 2026-10-08 8:00 am EDT, when the edition of 10/09 starts
+DAY_END = 1791547200  # 2026-10-09 8:00 am EDT
 
 
 class NoNetwork:

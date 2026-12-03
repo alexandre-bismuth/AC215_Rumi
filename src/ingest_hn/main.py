@@ -6,8 +6,8 @@ Writes: raw/hn/<day>/ (the API's answers), normalized/items/hn/<day>.jsonl,
         derived/links/hn/<day>.jsonl, plus a run manifest
 
 Steps:
-1. every story posted in the edition <day>: from 9:30 am Eastern the day before to 9:30 am
-   Eastern on <day> (rumi_common/days.py), about 940 a day
+1. every story posted in the edition <day>: from the daily run's hour the day before to that
+   hour on <day> (rumi_common/days.py), about 940 a day
 2. link each one to papers (rumi_common/links.py): by URL, by an id in its text, then by title
 3. keep a story if it is about one of our papers, or if it links to any paper and has
    MIN_POINTS points or more; one Item per story kept, one ItemLink per paper it's about
@@ -82,7 +82,7 @@ def run_day(day: date, client: HNClient | None = None, refresh: bool = False) ->
     papers = recent_papers(day, PAPER_DAYS, run)
     raw = paths.raw_dir("hn", day)
 
-    # 1. The edition's stories, 9:30 am to 9:30 am Eastern.
+    # 1. The edition's stories, from the run's hour the day before to the run's hour.
     start, end = (int(moment.timestamp()) for moment in edition_window(day))
     client = client or HNClient()
     day_stories = stories(client, start, end, raw, refresh)
