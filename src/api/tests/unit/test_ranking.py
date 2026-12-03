@@ -93,3 +93,9 @@ def test_a_big_thread_days_ago_beats_a_trace_today():
     """Added after looking at the week of 11/17 to 11/23 (not part of the check written before):
     a 494-point Hacker News thread from 5 days ago beats one like and one reply today."""
     assert hot(Signals(likes=494, replies=147, sources=1), 5) > hot(Signals(likes=1, replies=1), 0)
+
+
+def test_the_threshold_is_the_least_discussion_at_the_windows_oldest_age():
+    """HOT_MIN: ENGAGED likes on one site, WINDOW_DAYS - 1 days old (Friday's paper on Monday)."""
+    least = hot(Signals(likes=ranking.ENGAGED, sources=1), ranking.WINDOW_DAYS - 1)
+    assert ranking.HOT_MIN == round(least, 1)

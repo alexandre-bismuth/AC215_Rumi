@@ -58,12 +58,13 @@ TYPE_PRIOR: dict[str, float] = {}
 # of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
 GRAVITY = 1.0
 
-# The front page: an item older than today stays only with this much hot; once on the page, its
-# relevance is multiplied by 1 + HOT_BOOST * hot. Choices: at 1, Friday's paper is on Monday's
-# page with about 20 likes on one site; at 0.05, a hot of 2 is worth a 10% closer passage. On the
-# week above, of 2,100 papers before Monday, 2 had a hot of 1 or more on Monday, and no older item
-# reached the pages of three profiles written beforehand, so these two are barely tested there.
-HOT_MIN = 1.0
+# The front page: an item older than today stays only with this much hot: the least that counts as
+# a discussion (ENGAGED likes on one site) at the window's oldest age, Friday's paper on Monday:
+# (ln 6 + 1) / 4. On the week above, 1 (about 20 likes on one site, chosen for a 7-day window)
+# kept none of Friday's papers on Monday; the best had 6 likes and a reply.
+HOT_MIN = 0.7
+# Once on the page, an item's relevance is multiplied by 1 + HOT_BOOST * hot. A choice: a hot of 2
+# is worth a 10% closer passage. Barely tested: few older items reach a page on that week.
 HOT_BOOST = 0.05
 
 
