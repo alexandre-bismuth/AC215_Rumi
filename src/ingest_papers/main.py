@@ -12,8 +12,8 @@ Steps:
 3. normalize: one Item per paper
 4. manifest: what this run wrote
 
-<day> is an edition (RUMI_DAY): what arrived from 9:30 am Eastern the day before to 9:30 am
-Eastern on <day> (rumi_common/days.py). The feed holds only arXiv's latest batch, so an
+<day> is an edition (RUMI_DAY): what arrived from the daily run's hour the day before to that
+hour on <day> (rumi_common/days.py). The feed holds only arXiv's latest batch, so an
 edition is listed on its day, and a re-run reuses the saved feed. Saturday's and Sunday's
 editions are empty (arXiv announces nothing on Friday and Saturday evenings); a weekday with no
 batch in its window fails, since the feed isn't rebuilt yet. ARXIV_LISTING=

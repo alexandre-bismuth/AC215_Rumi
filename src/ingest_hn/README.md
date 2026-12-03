@@ -1,6 +1,6 @@
 # ingest_hn
 
-Finds the Hacker News stories that discuss papers, so a paper's page can show its discussion. For one **edition** (a day, from 9:30 am Eastern the day before to 9:30 am Eastern), it reads every story posted on HN in it (about 1,000), links each one to the papers it is about, and writes the stories as `Item`s (kind `post`) and the links as `ItemLink`s (relation `discusses`).
+Finds the Hacker News stories that discuss papers, so a paper's page can show its discussion. For one **edition** (a day, from the daily run's hour the day before to that hour, `rumi_common/days.py`), it reads every story posted on HN in it (about 1,000), links each one to the papers it is about, and writes the stories as `Item`s (kind `post`) and the links as `ItemLink`s (relation `discusses`).
 
 ## Run
 
@@ -17,7 +17,7 @@ Points are read once, then saved: the daily run reads the edition before again w
 
 | Setting | Value | Why |
 |---|---|---|
-| `RUMI_DAY` (in `.env`) | the edition whose stories to read: from 9:30 am Eastern the day before to 9:30 am Eastern on that day | |
+| `RUMI_DAY` (in `.env`) | the edition whose stories to read: from the daily run's hour (8:00 am Eastern) the day before to that hour on that day | |
 | `--refresh` | ask the API again even if the day is saved | |
 | `MIN_POINTS` | 10 | A story linking to a paper we don't have is kept only with 10 points or more: the top 10% of research stories, about 1 a day, and where the odds of reaching HN's front page jump |
 | `PAPER_DAYS` | 7 | A story is matched against the papers of its day and the 7 days before: papers are discussed in the days after they come out |

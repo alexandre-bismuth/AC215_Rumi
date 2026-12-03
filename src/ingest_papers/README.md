@@ -14,7 +14,7 @@ RUMI_DATA_DIR=../../data RUMI_DAY=$(TZ=America/New_York date +%F) RUMI_MAX_PAPER
 
 ## What an edition is
 
-An edition is what arrived from 9:30 am Eastern the day before to 9:30 am Eastern on the day it is named after (`rumi_common/days.py`), when the daily run starts. For arXiv, it is the batch announced in that window:
+An edition is what arrived from the daily run's hour the day before (8:00 am Eastern, `RUN_TIME` in `rumi_common/days.py`) to that hour on the day it is named after. For arXiv, it is the batch announced in that window:
 
 - **Listed from arXiv's nightly feed** (`rss.arxiv.org/rss/cs.CL+cs.LG+cs.AI+cs.IR+stat.ML`), rebuilt soon after midnight Eastern with the batch announced that evening. We keep the papers announced as `new` or `cross` (newly cross-listed into our categories), and ignore new versions of earlier papers (`replace`, `replace-cross`). On 12/03: 291 new, 182 cross-listed, 298 new versions.
 - **Then each paper is read from the API by id,** at the version the feed lists, so the rest of the step is the same as for a submission day.

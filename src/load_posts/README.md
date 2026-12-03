@@ -19,14 +19,16 @@ The tests that load into Postgres are skipped unless `TEST_DATABASE_URL` is set 
 
 | | Where | Format |
 |---|---|---|
-| Reads | `normalized/items/<source>/<day>.jsonl`, for every source with a file that day | `Item` records; papers and announcements are skipped (`index` loads them) |
+| Reads | `normalized/items/<source>/<day>.jsonl`, for every source with a file that day | `Item` records; papers and announcements are skipped: they aren't posts |
 | Reads | `derived/links/<source>/<day>.jsonl`, when the source wrote one | `ItemLink` records |
 | Writes | Postgres table `posts` | one row per post: its source, kind, title, text, URL and `details` (author, points, comments, its own page; `{}` when the source gives none) |
 | Writes | Postgres table `item_links` | one row per (post, paper): the relation, and how the link was found |
 | Writes | `manifests/load_posts/<run_id>.json` | the files read, the posts per source, the sources that failed |
 
 - **Re-running a day** replaces each source's posts of that day, and their links, in one transaction per source.
-- **A source whose files are broken** (a record that doesn't fit its schema, the same link twice) keeps its old rows; the others are loaded, then the run fails so it is noticed.
+- **A source whose files are broken** (a record that doesn't fit its schema, the same link twice, a post with another source's id) keeps its old rows; the others are loaded, then the run fails so it is noticed.
+- **A source whose file is gone** keeps the rows of its last run: only a file replaces them.
+- **A day no source wrote** is an error: `RUMI_DAY` is wrong.
 - **`posts` is apart from `items`:** `items` is the one place a paper or an announcement is described; a post only points to one.
 - **To read the posts about a paper:** join `item_links` on `dst_item`. Both tables exist only once this step has run: a reader must treat a missing table as "no posts".
 
@@ -54,5 +56,5 @@ The eight days `ingest_hn` saved for the papers of 10/09, loaded into an empty d
 |---|---|
 | Posts loaded | 7, all from `hn` (0 to 2 a day) |
 | Links loaded | 7: 5 by `url`, 2 by `title` |
-| Papers with posts | 5; one has 3 stories |
+| Papers with posts | 5, of which 3 are among our 112 papers of 10/09; one has 3 stories |
 | Time | under a second a day |
