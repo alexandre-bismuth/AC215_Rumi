@@ -11,9 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1"
 
-# The kinds of item with a page of their own. Every other kind is a post: a pointer to such an
-# item (a Hacker News story about a paper), which load_posts loads. index loads the papers; no
-# step loads announcements yet.
+# The kinds of item with a page of their own, which index loads to be ranked and searched (no
+# source writes announcements yet). Every other kind is a post: a pointer to such an item (a
+# Hacker News story about a paper), which load_posts loads.
 STANDALONE_KINDS = {"paper", "announcement"}
 
 

@@ -293,12 +293,15 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
 
 def run_day(day: date) -> list[str]:
     """Load the day's items of every source. Returns the sources that couldn't be loaded."""
+    sources = paths.item_sources(day)
+    if not sources:  # even a day without papers has arXiv's (empty) file: this is a wrong RUMI_DAY
+        raise ValueError(f"no source wrote items for {day}")
     run = Run("index", params={"day": day.isoformat(), "model": MODEL,
                                "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
     # 1. Read and embed every source. A source whose files don't fit is left out here, before
     # its chunks are embedded; embed failing stops the run, since it would fail every source.
     ready, failed = {}, []
-    for source in paths.item_sources(day):
+    for source in sources:
         try:
             items, chunks, figures = read_source(source, day, run)
             figures = figure_rows(figures, run.run_id)

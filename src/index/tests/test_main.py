@@ -475,6 +475,12 @@ def test_a_figure_with_no_number_fails_its_source_only(three_sources, fake_db):
     ]  # fmt: skip
 
 
+def test_a_day_no_source_wrote_stops_the_run(fake_db):
+    with pytest.raises(ValueError, match="no source wrote items for 2026-10-09"):
+        main.run_day(DAY)
+    assert fake_db == []  # the database is left alone
+
+
 def test_a_record_that_does_not_fit_fails_its_source_only(three_sources, fake_db):
     paths.items_file("labnews", DAY).write_text('{"not": "an item"}\n')
     assert main.run_day(DAY) == ["labnews"]
