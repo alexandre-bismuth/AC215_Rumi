@@ -1,4 +1,4 @@
-"""Made-up Bluesky answers, shaped like the API's: no real account or post."""
+"""Made-up Bluesky answers, shaped like the API's: no real account, post or paper."""
 
 import httpx
 from bluesky_client import BlueskyClient
@@ -47,9 +47,12 @@ def profile(did: str, handle: str, posts: int = 300, description: str = "") -> d
     }
 
 
-def api(search, profiles: dict[str, dict] | None = None, calls: list | None = None):
-    """A fake Bluesky: `search(params)` gives (status, JSON) for a search; profiles are looked up
-    by DID. Every request is recorded in `calls` as (method, params)."""
+def api(
+    search=None, profiles: dict[str, dict] | None = None, calls: list | None = None, posts=None
+):
+    """A fake Bluesky. `search(params)` and `posts(uris)` give (status, JSON) for a search and
+    for getPosts; profiles are looked up by DID. Every request is recorded in `calls` as
+    (method, params)."""
     calls = [] if calls is None else calls
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -57,9 +60,12 @@ def api(search, profiles: dict[str, dict] | None = None, calls: list | None = No
         calls.append((method, request.url.params))
         if method == "app.bsky.feed.searchPosts":
             status, body = search(dict(request.url.params))
-            return httpx.Response(status, json=body)
-        found = [profiles[d] for d in request.url.params.get_list("actors") if d in profiles]
-        return httpx.Response(200, json={"profiles": found})
+        elif method == "app.bsky.feed.getPosts":
+            status, body = posts(request.url.params.get_list("uris"))
+        else:
+            asked = request.url.params.get_list("actors")
+            status, body = 200, {"profiles": [profiles[d] for d in asked if d in profiles]}
+        return httpx.Response(status, json=body)
 
     return BlueskyClient(transport=httpx.MockTransport(handle))
 

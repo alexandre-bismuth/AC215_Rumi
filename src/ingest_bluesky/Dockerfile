@@ -1,5 +1,5 @@
 # Image for the ingest_bluesky step. It is built from src/ so it can include common/:
-#   docker compose build ingest_bluesky
+#   docker build -f src/ingest_bluesky/Dockerfile -t ingest_bluesky src   (from the repository root)
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 
