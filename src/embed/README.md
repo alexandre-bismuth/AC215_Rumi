@@ -73,10 +73,10 @@ To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo 
    ```bash
    gcloud run services update-traffic embed --region us-east4 --to-tags next=100
    ```
-4. Give `index` the same two settings, in `.env`: `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`.
+4. Give `index` the same two settings, `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`: in `.env` for runs by hand, and as the repository variables of the same names for the daily job ([`src/daily_run/jobs.py`](../daily_run/jobs.py)).
 5. Give the API the same two settings (`deploy-app.yml`): it recomputes the profile vectors it stored with another model.
 
-To go back: move the traffic back (`--to-revisions <old revision>=100`), run `index --switch` again, and remove the two lines from `.env`.
+To go back: move the traffic back (`--to-revisions <old revision>=100`), run `index --switch` again (until the next daily load: [`index`'s README](../index/README.md#changing-the-model)), and remove the two settings.
 
 ## Measured
 

@@ -53,7 +53,7 @@ Searches compare a profile's vector with chunk vectors, so both must come from t
    - 256 chunks at a time, each batch committed: a stopped run resumes where it was. Run it again to pick up days indexed meanwhile.
    - If `embedding_next` holds another model's vectors (an earlier attempt, or the previous model after a switch), it is cleared first.
 2. **`--switch`**, at the same time as `embed`'s traffic and the API's `EMBED_MODEL` move ([`embed`'s README](../embed/README.md#serve-a-fine-tuned-model)). It swaps `embedding` and `embedding_next` in one transaction, then rebuilds the HNSW index on the new live column. It refuses if any chunk has no new vector yet.
-3. **Going back:** `--switch` again. The old vectors stay in `embedding_next` until the next `--reembed`.
+3. **Going back:** `--switch` again. The old vectors stay in `embedding_next` until the next `--reembed`. This works only until the next daily load: the passages it loads have no vector of the previous model, so `--switch` then refuses until `--reembed` has run again with the previous model.
 
 ```bash
 EMBED_URL=https://next---embed-924630456969.us-east4.run.app \
@@ -61,7 +61,7 @@ EMBED_URL=https://next---embed-924630456969.us-east4.run.app \
 uv run python main.py --switch
 ```
 
-Each vector column names its model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`), which stays with the column when it is renamed. A day is indexed only if `embedding`'s model is the one `index` is set to (checked once, before any source loads), so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it.
+Each vector column names its model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`), which stays with the column when it is renamed. A day is indexed only if `embedding`'s model is the one `index` is set to (checked before any source loads, then again in each source's transaction, which a `--switch` waits for), so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it. The daily `index` job takes its model from the repository variables `EMBED_MODEL` and `EMBED_MODEL_REVISION` ([`src/daily_run/jobs.py`](../daily_run/jobs.py)), not from `.env`.
 
 Profiles need nothing: their stored vectors carry their model and are recomputed when the API's model changes.
 
@@ -101,15 +101,15 @@ Profiles need nothing: their stored vectors carry their model and are recomputed
 - **Unit tests** (`tests/unit/`), with no network, database or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login.
 - **Tests on a real Postgres** (`tests/integration/`): the made-up day of `tests/day.py` loaded source by source, and changing the model. CI starts a throwaway database; locally they are skipped unless `TEST_DATABASE_URL` is set (the command is at the top of each file). Each test creates its own schema and drops it.
 
-`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (81% without).
+`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (80% without).
 
 - **Tested:**
   - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number;
   - calling `embed`: at most 256 chunks per request, in order; retried when Cloud Run is briefly unavailable or unreachable, and stopped after 3 failures; a fresh token on every request, from a teammate's own login or from a service account (for `embed`'s address); refusing an `embed` that serves another model; the model read from `EMBED_MODEL`;
   - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
-  - `run_day` end to end: the schema first, then the live model's check, then each source's `DELETE` and the inserts of its items, chunks (each with its vector) and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
+  - `run_day` end to end: the schema first, then the live model's check, then each source's lock on `chunks`, second check, `DELETE` and the inserts of its items, chunks (each with its vector) and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
   - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk or figure whose item is missing or whose id names another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code;
   - the `--reembed` and `--switch` flags, which run instead of the day;
   - refusing a day when the live vectors come from another model;
-  - on Postgres: the first day names the live model; `--reembed` fills `embedding_next` and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, rebuilds the HNSW index, and makes a day indexed with the old model fail; `--switch` again goes back; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing.
+  - on Postgres: the first day names the live model; `--reembed` fills `embedding_next` and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, rebuilds the HNSW index, and makes a day indexed with the old model fail; `--switch` again goes back; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing; a `--switch` while a source is being embedded fails that source, which keeps its old rows, and leaves no vector of the old model under the new one's name; a `--switch` waits while a source is being loaded.
 - **Also not tested:** the `if __name__ == "__main__":` line, which passes the command line's flags to `main()`.

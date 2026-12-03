@@ -216,7 +216,7 @@ def test_cpu_embedding_uses_the_pinned_model_in_float32_and_unit_vectors(monkeyp
 class FakeConnection:
     """The parts of a psycopg connection run_day uses. Records each statement with its
     parameters (or rows), and the transaction it ran in (0: none). Answers the query for a
-    column's model from `labels`."""
+    column's model from `labels`, which naming the live column fills."""
 
     def __init__(self, password: str, refused: str | None = None, labels: dict | None = None):
         self.password, self.refused, self.statements = password, refused, []
@@ -235,6 +235,8 @@ class FakeConnection:
     def execute(self, sql, params=None):
         self.left_open = self.left_open or not self.in_transaction
         self.statements.append((sql, params, self.in_transaction))
+        if isinstance(sql, main.sql.Composed):  # the only one: run_day naming the live column
+            self.labels["embedding"] = main.LABEL
         return self
 
     def fetchone(self):
@@ -312,13 +314,15 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    schema, label, name_label, delete, items, chunks, figures = conn.statements
+    schema, label, name_label, lock, live, delete, items, chunks, figures = conn.statements
     assert schema == (main.SCHEMA, None, 0)
     # A new database: the first day names the live vectors' model.
     assert label == (main.COLUMN_LABEL, ("embedding",), 0)
     assert isinstance(name_label[0], main.sql.Composed)
     # The rest in one transaction: readers see the old day or the new one, never half of it.
-    assert {number for _, _, number in (delete, items, chunks, figures)} == {1}
+    # It locks chunks, then checks the live model again (a --switch meanwhile: test_reembed_sql).
+    assert lock[0] == "LOCK TABLE chunks IN ROW EXCLUSIVE MODE" and live[:2] == label[:2]
+    assert {number for _, _, number in (lock, live, delete, items, chunks, figures)} == {1}
     # A re-run replaces arXiv's day, and any of its papers loaded under another day.
     assert delete[1] == (DAY, "arxiv", ["arxiv:2610.13672", "arxiv:2610.13673"])
     assert [row[0] for row in items[1]] == ["arxiv:2610.13672", "arxiv:2610.13673"]

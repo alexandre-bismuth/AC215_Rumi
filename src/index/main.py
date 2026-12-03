@@ -263,6 +263,10 @@ def name_column_model(conn, column: str, label: str) -> None:
     conn.execute(query.format(sql.Identifier(column), sql.Literal(label)))
 
 
+class OtherLiveModel(RuntimeError):
+    """The live vectors come from another model than the one index is set to."""
+
+
 def check_live_model(conn) -> None:
     """Stop before a day's vectors would join live vectors of another model. The first day
     indexed names the model (databases made before the names: the base model's day)."""
@@ -270,7 +274,7 @@ def check_live_model(conn) -> None:
     if live is None:
         name_column_model(conn, "embedding", LABEL)
     elif live != LABEL:
-        raise RuntimeError(
+        raise OtherLiveModel(
             f"the database's vectors come from {live}, index is set to {LABEL}: set EMBED_MODEL "
             "and EMBED_MODEL_REVISION to the live model (embed's README)"
         )
@@ -341,6 +345,12 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
     """Replace the source's items of the day, with their chunks and figures. One transaction:
     readers see the old ones or the new ones, never half."""
     with conn.transaction(), conn.cursor() as cur:
+        # The live model again, under a lock on chunks that --switch waits for (it renames the
+        # columns under ACCESS EXCLUSIVE): a switch since the run's first check is seen here, and
+        # none can come before the inserts. Explicit, since the DELETE below locks chunks only
+        # when it deletes rows. ROW EXCLUSIVE, as the inserts take anyway: searches don't wait.
+        cur.execute("LOCK TABLE chunks IN ROW EXCLUSIVE MODE")
+        check_live_model(conn)
         # The source's day (re-runs), and any of these items loaded under another day. Their
         # chunks and figures go with them (ON DELETE CASCADE).
         cur.execute("DELETE FROM items WHERE (day = %s AND source = %s) OR item_id = ANY(%s)",
@@ -397,6 +407,13 @@ def run_day(day: date) -> list[str]:
                     raise ValueError("embed failed earlier in this run")
                 vectors = embed_source(chunks, run) if chunks else []
                 load(conn, source, day, items, chunks, vectors, figures, run.run_id)
+            # A --switch since the run's first check (load checks again): this source keeps its
+            # old rows, and the ones after it fail the same way. Before EMBED_ERRORS, which
+            # would take it for embed failing.
+            except OtherLiveModel as error:
+                log.error("%s not loaded: %s", source, error)
+                failed.append(source)
+                continue
             # The sources loaded before stay; a source with nothing to embed still loads.
             except EMBED_ERRORS as error:
                 log.error("%s not loaded: embed failed: %s", source, error)

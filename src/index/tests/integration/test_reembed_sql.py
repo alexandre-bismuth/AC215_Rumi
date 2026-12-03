@@ -16,6 +16,7 @@ import main
 import numpy as np
 import psycopg
 import pytest
+from day import NEWS, chunk, item, paper, write_news
 from pgvector.psycopg import register_vector
 from rumi_common import paths
 from rumi_common.jsonl import write_jsonl
@@ -28,6 +29,7 @@ pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL
 DAY = date(2026, 10, 9)
 BASE = main.LABEL
 NEW = "rumi-embedder@20261203-test"
+SCHEMA_PATH = "-c search_path=reembed_test,public"
 
 
 def unit(axis: int) -> np.ndarray:
@@ -39,7 +41,7 @@ def unit(axis: int) -> np.ndarray:
 
 def connect(url=None, password=None) -> psycopg.Connection:
     """main's connection, pointed at the test schema."""
-    return REAL_CONNECT(TEST_DATABASE_URL, options="-c search_path=reembed_test,public")
+    return REAL_CONNECT(TEST_DATABASE_URL, options=SCHEMA_PATH)
 
 
 @pytest.fixture
@@ -200,3 +202,75 @@ def test_reembed_through_embeds_next_revision_records_it_in_the_manifest(
     assert manifest["params"]["embedder"] == {"url": "https://next---embed.test", "device": "cuda",
                                               "gpu": "NVIDIA L4", "code_version": "927c0c0"}  # fmt: skip
     assert manifest["outputs"] == [{"table": "chunks", "column": "embedding_next", "records": 5}]
+
+
+def connect_waiting(ms: int):
+    """main.connect for another session, which gives up waiting for a lock after `ms`: a test
+    fails rather than hangs on a lock it holds itself."""
+    return lambda: REAL_CONNECT(TEST_DATABASE_URL, options=f"{SCHEMA_PATH} -c lock_timeout={ms}")
+
+
+def rows_of(source: str) -> list:
+    """A source's chunks, with the run that loaded each."""
+    query = "SELECT chunk_id, c.run_id FROM chunks c JOIN items USING (item_id) WHERE source = %s"
+    with connect() as conn:
+        return conn.execute(query + " ORDER BY 1", (source,)).fetchall()
+
+
+def test_a_switch_while_a_source_is_embedded_fails_that_source_and_mixes_nothing(
+    database, monkeypatch, caplog
+):
+    # A second source on the same day, loaded with the base model: the rows it must keep.
+    write_news([item(NEWS, "announcement")], [chunk(n, NEWS) for n in range(2)])
+    assert main.run_day(DAY) == []
+    arxiv, news = rows_of("arxiv"), rows_of("labnews")
+
+    def embed(chunks):  # the daily run, still set to the base model
+        if chunks[0].item_id == NEWS:  # arXiv is loaded; meanwhile the new model goes live
+            with monkeypatch.context() as patch:
+                patch.setattr(main, "connect", connect_waiting(2000))
+                patch.setattr(main, "LABEL", NEW)
+                patch.setattr(main, "cpu_model", lambda: NewModel())
+                main.reembed()
+                main.switch()
+        return [unit(0) for _ in chunks]
+
+    monkeypatch.setattr(main, "embed", embed)
+    assert main.run_day(DAY) == ["labnews"]
+    assert f"labnews not loaded: the database's vectors come from {NEW}" in caplog.text
+    assert rows_of("arxiv") != arxiv  # loaded again, before the switch
+    assert rows_of("labnews") == news  # its old rows, untouched
+    assert labels() == (NEW, BASE)
+    assert set(vectors("embedding")) == {1}  # no base vector under the new model's name
+
+
+def test_a_switch_waits_while_a_source_is_being_loaded(database, monkeypatch):
+    with monkeypatch.context() as patch:  # the new model's vectors, ready to switch to
+        patch.setattr(main, "LABEL", NEW)
+        patch.setattr(main, "cpu_model", lambda: NewModel())
+        main.reembed()
+    # The next day: its DELETE finds no rows, so it would take no lock on chunks by itself.
+    next_day, paper_id = date(2026, 10, 10), "arxiv:2610.20000"
+    write_jsonl(paths.items_file("arxiv", next_day), [paper(paper_id)])
+    write_jsonl(paths.chunks_file("arxiv", next_day), [chunk(0, paper_id)])
+    write_jsonl(paths.figures_file("arxiv", next_day), [])
+    item_row, waited = main.item_row, []
+
+    def switch_meanwhile(*args):  # called in arXiv's transaction, before its inserts
+        with monkeypatch.context() as patch:
+            patch.setattr(main, "connect", connect_waiting(200))
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                main.switch()
+        waited.append(args[0].item_id)
+        return item_row(*args)
+
+    monkeypatch.setattr(main, "item_row", switch_meanwhile)
+    assert main.run_day(next_day) == []
+    assert waited == [paper_id] and labels() == (BASE, NEW)
+    # Once that transaction has ended, the switch goes through (the new passage re-embedded).
+    with monkeypatch.context() as patch:
+        patch.setattr(main, "LABEL", NEW)
+        patch.setattr(main, "cpu_model", lambda: NewModel())
+        main.reembed()
+    main.switch()
+    assert labels() == (NEW, BASE) and set(vectors("embedding")) == {1}
