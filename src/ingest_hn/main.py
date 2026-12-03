@@ -6,25 +6,27 @@ Writes: raw/hn/<day>/ (the API's answers), normalized/items/hn/<day>.jsonl,
         derived/links/hn/<day>.jsonl, plus a run manifest
 
 Steps:
-1. every story posted on <day> (UTC), about 940 a day
+1. every story posted in the edition <day>: from 9:30 am Eastern the day before to 9:30 am
+   Eastern on <day> (rumi_common/days.py), about 940 a day
 2. link each one to papers (rumi_common/links.py): by URL, by an id in its text, then by title
 3. keep a story if it is about one of our papers, or if it links to any paper and has
    MIN_POINTS points or more; one Item per story kept, one ItemLink per paper it's about
 4. manifest
 
 A paper is discussed in the days after it is submitted, so a story of <day> is matched against
-the papers of the PAPER_DAYS before it too. Run a day once its points have settled, a day or
-two later: they are read once and saved.
+the papers of the PAPER_DAYS before it too. Points are read once and saved: the daily run
+reads the edition before again with --refresh, once they have grown.
 """
 
 import argparse
 import logging
 import os
 import re
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 
 from hn_client import HNClient, stories
 from rumi_common import paths
+from rumi_common.days import edition_window
 from rumi_common.jsonl import write_jsonl
 from rumi_common.links import link_post, plain_text, recent_papers
 from rumi_common.manifest import Run
@@ -80,10 +82,10 @@ def run_day(day: date, client: HNClient | None = None, refresh: bool = False) ->
     papers = recent_papers(day, PAPER_DAYS, run)
     raw = paths.raw_dir("hn", day)
 
-    # 1. The day's stories, midnight to midnight UTC.
-    start = int(datetime.combine(day, time(), UTC).timestamp())
+    # 1. The edition's stories, 9:30 am to 9:30 am Eastern.
+    start, end = (int(moment.timestamp()) for moment in edition_window(day))
     client = client or HNClient()
-    day_stories = stories(client, start, start + 86400, raw, refresh)
+    day_stories = stories(client, start, end, raw, refresh)
     client.close()
 
     # 2-3. Link, then keep what is about a paper.

@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<rss xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0">
+  <channel>
+    <title>cs.CL updates on arXiv.org</title>
+    <link>http://rss.arxiv.org/rss/cs.CL</link>
+    <description>cs.CL updates on the arXiv.org e-print archive.</description>
+    <lastBuildDate>Fri, 09 Oct 2026 04:21:00 +0000</lastBuildDate>
+    <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>
+    <skipDays>
+      <day>Saturday</day>
+      <day>Sunday</day>
+    </skipDays>
+    <item>
+      <title>RSI-Anything: Unlocking Recursive Self-Improvement with World Models</title>
+      <link>https://arxiv.org/abs/2610.13912</link>
+      <description>arXiv:2610.13912v1 Announce Type: new
+Abstract: Recursive self-improvement ...</description>
+      <guid isPermaLink="false">oai:arXiv.org:2610.13912v1</guid>
+      <category>cs.CL</category>
+      <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+    </item>
+    <item>
+      <title>A paper first listed in another field</title>
+      <link>https://arxiv.org/abs/2610.13910</link>
+      <description>arXiv:2610.13910v1 Announce Type: cross
+Abstract: ...</description>
+      <guid isPermaLink="false">oai:arXiv.org:2610.13910v1</guid>
+      <category>cs.LG</category>
+      <category>cs.CL</category>
+      <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>
+      <arxiv:announce_type>cross</arxiv:announce_type>
+    </item>
+    <item>
+      <title>A new version of an earlier paper</title>
+      <link>https://arxiv.org/abs/2609.00001</link>
+      <description>arXiv:2609.00001v2 Announce Type: replace
+Abstract: ...</description>
+      <guid isPermaLink="false">oai:arXiv.org:2609.00001v2</guid>
+      <category>cs.CL</category>
+      <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>
+      <arxiv:announce_type>replace</arxiv:announce_type>
+    </item>
+    <item>
+      <title>A new version of an earlier cross-listed paper</title>
+      <link>https://arxiv.org/abs/2609.00002</link>
+      <description>arXiv:2609.00002v3 Announce Type: replace-cross
+Abstract: ...</description>
+      <guid isPermaLink="false">oai:arXiv.org:2609.00002v3</guid>
+      <category>cs.LG</category>
+      <category>cs.CL</category>
+      <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>
+      <arxiv:announce_type>replace-cross</arxiv:announce_type>
+    </item>
+  </channel>
+</rss>

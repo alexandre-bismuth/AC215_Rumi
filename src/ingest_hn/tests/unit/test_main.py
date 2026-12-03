@@ -12,7 +12,8 @@ from rumi_common.schemas import Item, ItemLink
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 DAY = date(2026, 10, 9)
-DAY_START = 1791504000  # 2026-10-09 00:00 UTC
+DAY_START = 1791466200  # 2026-10-08 9:30 am EDT, when the edition of 10/09 starts
+DAY_END = 1791552600  # 2026-10-09 9:30 am EDT
 
 
 class NoNetwork:
@@ -32,9 +33,7 @@ def saved_day(tmp_path, monkeypatch):
     shutil.copy(FIXTURES / "papers.jsonl", papers)
     raw = tmp_path / "raw/hn/2026-10-09"
     raw.mkdir(parents=True)
-    shutil.copy(
-        FIXTURES / "stories_day.json", raw / f"stories_{DAY_START}_{DAY_START + 86400}.json"
-    )
+    shutil.copy(FIXTURES / "stories_day.json", raw / f"stories_{DAY_START}_{DAY_END}.json")
     return tmp_path
 
 

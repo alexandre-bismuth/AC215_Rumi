@@ -1,32 +1,42 @@
-"""ingest_papers: arXiv papers of one submission day -> raw files + normalized Items.
+"""ingest_papers: arXiv papers of one edition -> raw files + normalized Items.
 
-Reads:  the arXiv API and export.arxiv.org (the only step that uses the network)
-Writes: raw/arxiv/<day>/ (listing pages, HTML or PDF),
+Reads:  arXiv's nightly feed, the arXiv API and export.arxiv.org (the only step that uses the
+        network); normalized/items/arxiv/ of the editions before, to skip papers already taken
+Writes: raw/arxiv/<day>/ (the feed, API answers, HTML or PDF),
         normalized/items/arxiv/<day>.jsonl, plus a run manifest
 
 Steps:
-1. listing: query the arXiv API per category, save each response page (raw)
+1. listing: the papers arXiv announced in this edition, new and newly cross-listed, from its
+   nightly feed (saved raw); then each one from the API by id (saved raw)
 2. full text: HTML, or the PDF if there is no HTML (HTML converts ~15x faster)
 3. normalize: one Item per paper
 4. manifest: what this run wrote
 
-<day> is the UTC submission date (RUMI_DAY in .env), so re-running the same day
-reuses the same folder and skips what is already downloaded. RUMI_MAX_PAPERS keeps
-only the N newest papers of the day, for quick tests (empty: the whole day).
+<day> is an edition (RUMI_DAY): what arrived from 9:30 am Eastern the day before to 9:30 am
+Eastern on <day> (rumi_common/days.py). The feed holds only arXiv's latest batch, so an
+edition is listed on its day, and a re-run reuses the saved feed. No batch in the window (arXiv
+announces nothing on Friday and Saturday evenings): an empty edition. ARXIV_LISTING=
+submission-day lists a UTC submission day from the API instead, as the example day and the
+benchmark days were made. Re-running reuses the same folder and skips what is already
+downloaded. RUMI_MAX_PAPERS keeps only the N newest papers (empty: the whole edition).
 """
 
 import argparse
 import logging
 import os
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import httpx
 from arxiv_client import ArxivClient
-from download import download_fulltext, download_listing
-from normalize import license_of, to_item
+from download import download_by_id, download_fulltext, download_listing, fetch_feed
+from normalize import license_of, parse_feed, to_item
 from rumi_common import paths
+from rumi_common.days import edition_window
+from rumi_common.files import atomic
 from rumi_common.jsonl import write_jsonl
+from rumi_common.links import recent_papers
 from rumi_common.manifest import Run
 
 log = logging.getLogger("ingest_papers")
@@ -34,6 +44,56 @@ log = logging.getLogger("ingest_papers")
 # NLP and machine learning, plus retrieval and statistical ML, which add few papers since most
 # are cross-listed in cs.LG. About 330 papers a day, at most 442 (2026-11-12 to 11-18).
 CATEGORIES = ["cs.CL", "cs.LG", "cs.AI", "cs.IR", "stat.ML"]
+LISTINGS = ["edition", "submission-day"]  # ARXIV_LISTING
+# A paper in one of the editions of the last 21 days isn't taken again, e.g. when it is later
+# cross-listed into a second of our categories. 21 days: as long as its passages are kept.
+EARLIER_EDITIONS = 21
+
+
+def list_edition(
+    client: ArxivClient, day: date, categories: list[str], raw: Path, refresh: bool, run: Run
+) -> list[dict]:
+    """The papers arXiv announced in the edition, new or newly cross-listed into our categories,
+    as the API describes them. Empty if arXiv announced no batch in its window."""
+    start, end = edition_window(day)
+    feed = raw / "feed.xml"
+    xml_bytes = feed.read_bytes() if feed.exists() and not refresh else None
+    # A saved feed counts only if it holds this edition's batch: one saved before arXiv rebuilt
+    # the feed is asked again.
+    if xml_bytes is None or not start <= parse_feed(xml_bytes)[0] < end:
+        xml_bytes = fetch_feed(client, categories)
+    announced, ids = parse_feed(xml_bytes)  # an unreadable feed raises here, before it is kept
+    run.params["announced"] = announced.isoformat()
+    if announced >= end:
+        # Writing an empty edition here would let index empty a day that had papers.
+        raise SystemExit(
+            f"arXiv's feed holds the batch of {announced}, after the edition of {day}: a past "
+            "edition can only be listed from its saved feed (ARXIV_LISTING=submission-day lists "
+            "a submission day instead)"
+        )
+    with atomic(feed) as tmp:
+        tmp.write_bytes(xml_bytes)  # raw layer: exactly what arXiv sent
+    if announced < start:
+        log.info("no batch since %s: the feed still holds the batch of %s", start, announced)
+        return []
+    earlier = recent_papers(day - timedelta(days=1), EARLIER_EDITIONS - 1, run)
+    fresh = [i for i in ids if f"arxiv:{i.rsplit('v', 1)[0]}" not in earlier]
+    log.info("feed of %s: %d papers, %d already in an earlier edition",
+             announced, len(ids), len(ids) - len(fresh))  # fmt: skip
+    run.params["feed_papers"], run.params["already_taken"] = len(ids), len(ids) - len(fresh)
+    return download_by_id(client, fresh, raw / "listing", refresh)
+
+
+def list_submission_day(
+    client: ArxivClient, day: date, categories: list[str], raw: Path, refresh: bool
+) -> list[dict]:
+    """The papers submitted on `day` (UTC) in our categories, from the API, one category at a
+    time. A paper can appear in several categories (cross-lists): kept once."""
+    papers: dict[str, dict] = {}
+    for category in categories:
+        for paper in download_listing(client, category, day, raw / "listing", refresh):
+            papers.setdefault(paper["id"], paper)
+    return list(papers.values())
 
 
 def run_day(
@@ -41,23 +101,25 @@ def run_day(
     categories: list[str],
     max_papers: int | None = None,
     refresh_listing: bool = False,
+    listing: str = "edition",
 ) -> None:
     run = Run(
         "ingest_papers",
-        params={"day": day.isoformat(), "categories": categories, "max_papers": max_papers},
-    )
+        params={"day": day.isoformat(), "listing": listing, "categories": categories,
+                "max_papers": max_papers},
+    )  # fmt: skip
     raw = paths.raw_dir("arxiv", day)
     client = ArxivClient()
 
-    # 1. Listing. A paper can appear in several categories (cross-lists): keep it once.
-    papers: dict[str, dict] = {}
-    for category in categories:
-        for paper in download_listing(client, category, day, raw / "listing", refresh_listing):
-            papers.setdefault(paper["id"], paper)
+    # 1. Listing.
+    if listing == "edition":
+        papers = list_edition(client, day, categories, raw, refresh_listing, run)
+    else:
+        papers = list_submission_day(client, day, categories, raw, refresh_listing)
     # Newest first across all categories: each listing is newest first, but the listings come
     # one after another, so cutting them as they are would fill RUMI_MAX_PAPERS with the first
     # category. Ties (same second) are broken by id, so the order never depends on the API.
-    newest_first = sorted(papers.values(), key=lambda p: (p["published"], p["id"]), reverse=True)
+    newest_first = sorted(papers, key=lambda p: (p["published"], p["id"]), reverse=True)
     selected = newest_first[:max_papers]
     log.info("%d unique papers, processing %d", len(papers), len(selected))
 
@@ -85,8 +147,8 @@ def run_day(
     out = paths.items_file("arxiv", day)
     write_jsonl(out, items)
 
-    # 4. Manifest. The data comes from arXiv, so there is no input file: the raw folder
-    #    (one checksum over listing pages, HTML and PDFs) pins it down.
+    # 4. Manifest. The data comes from arXiv, so there is no input file: the raw folder (one
+    #    checksum over the feed, listing pages, HTML and PDFs) pins it down.
     run.add_output(raw)
     run.add_output(out)
     log.info("Items: %d. Full text: %s. Failed: %s", len(items), dict(formats), failed or "none")
@@ -94,12 +156,14 @@ def run_day(
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Fetch one day of arXiv papers (day from RUMI_DAY).")
+    p = argparse.ArgumentParser(description="Fetch one edition of arXiv papers (RUMI_DAY).")
     p.add_argument(
         "--categories", nargs="+", default=CATEGORIES, help=f"default: {' '.join(CATEGORIES)}"
     )
     p.add_argument(
-        "--refresh-listing", action="store_true", help="re-query the API even if pages are saved"
+        "--refresh-listing",
+        action="store_true",
+        help="ask for the feed and the API pages again even if saved",
     )
     return p.parse_args()
 
@@ -109,9 +173,13 @@ if __name__ == "__main__":
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is too much
     args = parse_args()
     max_papers = os.environ.get("RUMI_MAX_PAPERS")  # from .env; empty means the whole day
+    listing = os.environ.get("ARXIV_LISTING") or "edition"  # from .env
+    if listing not in LISTINGS:
+        raise SystemExit(f"ARXIV_LISTING must be one of {LISTINGS}, not {listing!r}")
     run_day(
-        date.fromisoformat(os.environ["RUMI_DAY"]),  # the day to process, from .env
+        date.fromisoformat(os.environ["RUMI_DAY"]),  # the edition (or day) to fetch, from .env
         args.categories,
         int(max_papers) if max_papers else None,
         args.refresh_listing,
+        listing,
     )
