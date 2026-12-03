@@ -4,10 +4,11 @@ Code every service shares, so services agree on what their files contain and whe
 
 | Module | What it holds |
 |---|---|
-| `schemas.py` | The records steps exchange: `Item`, `Chunk`, `Figure` |
+| `schemas.py` | The records steps exchange: `Item`, `Chunk`, `Figure`, `ItemLink` |
 | `paths.py` | Where every file lives in the data folder |
 | `jsonl.py` | `write_jsonl` / `read_jsonl`: one record per line |
 | `manifest.py` | `Run`: a manifest per step run, recording the files it read and wrote and the code version |
+| `links.py` | Which papers a post is about (`link_post`): by URL, by an id in its text, then by title. For any site whose posts discuss papers; `ingest_hn` is the first |
 
 A model is added here only when a second service needs it; until then it stays in the one service that uses it.
 

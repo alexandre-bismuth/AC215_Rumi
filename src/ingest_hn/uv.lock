@@ -118,7 +118,6 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "httpx" },
-    { name = "rapidfuzz" },
     { name = "rumi-common" },
 ]
 
@@ -131,7 +130,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
-    { name = "rapidfuzz", specifier = ">=3.9" },
     { name = "rumi-common", editable = "../common" },
 ]
 
@@ -281,10 +279,14 @@ version = "0.1.0"
 source = { editable = "../common" }
 dependencies = [
     { name = "pydantic" },
+    { name = "rapidfuzz" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.14,<3" }]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "rapidfuzz", specifier = ">=3.9" },
+]
 
 [package.metadata.requires-dev]
 dev = [
