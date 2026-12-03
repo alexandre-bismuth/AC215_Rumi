@@ -89,3 +89,18 @@ def test_papers_older_than_the_window_are_not_matched(saved_day):
     main.run_day(DAY, client=NoNetwork())
     items = read_jsonl(saved_day / "normalized/items/hn/2026-10-09.jsonl", Item)
     assert [i.item_id for i in items] == ["hn:45000002"]  # only the popular one is left
+
+
+def test_an_edition_reads_the_stories_of_its_window(saved_day, monkeypatch):
+    """With RUMI_DAY_KIND=edition, 8:00 am to 8:00 am Eastern: another saved page."""
+    monkeypatch.setenv("RUMI_DAY_KIND", "edition")
+    asked = []
+
+    class Recorder(NoNetwork):
+        def get(self, params):
+            asked.append(params["numericFilters"])
+            return {"nbHits": 0, "hits": []}
+
+    main.run_day(DAY, client=Recorder())
+    # 2026-10-08 8:00 am EDT to 2026-10-09 8:00 am EDT
+    assert asked == ["created_at_i>=1791460800,created_at_i<1791547200"]

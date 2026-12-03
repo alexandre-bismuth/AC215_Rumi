@@ -5,7 +5,8 @@ on saved files (tests/) and can be re-run without re-downloading.
 """
 
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 from bs4 import BeautifulSoup
 from rumi_common.schemas import Item, PaperDetails
@@ -36,6 +37,32 @@ def parse_listing(xml_bytes: bytes) -> tuple[int, list[dict]]:
         required(root.find("opensearch:totalResults", NS), "<opensearch:totalResults>").text or 0
     )
     return total, [parse_entry(e) for e in root.findall("atom:entry", NS)]
+
+
+# What the nightly feed lists: new papers, papers newly cross-listed into our categories, and
+# new versions of earlier papers (replace, replace-cross), which we ignore.
+EDITION_TYPES = {"new", "cross"}
+
+
+def parse_feed(xml_bytes: bytes) -> tuple[datetime | None, list[str]]:
+    """Return (when the feed's batch was announced, its new and cross-listed papers).
+
+    Papers are versioned ids ("2612.02458v1"), as in the feed's <guid>. The batch's time is the
+    channel's <pubDate>, midnight Eastern on the day after the announcement; None if the feed
+    has none (a feed with no batch may lack it).
+    """
+    channel = required(ET.fromstring(xml_bytes).find("channel"), "<channel>")
+    pub_date = channel.findtext("pubDate")
+    announced = parsedate_to_datetime(pub_date) if pub_date else None
+    if announced and announced.tzinfo is None:
+        # "-0000" (RFC 2822: UTC, local zone unknown) gives a time without a zone.
+        announced = announced.replace(tzinfo=UTC)
+    ids = []
+    for item in channel.findall("item"):
+        if item.findtext("arxiv:announce_type", "", NS) in EDITION_TYPES:
+            # <guid> looks like oai:arXiv.org:2612.02458v1
+            ids.append(required(item.find("guid"), "<guid>").text.rsplit(":", 1)[1])
+    return announced, ids
 
 
 def parse_entry(entry: ET.Element) -> dict:

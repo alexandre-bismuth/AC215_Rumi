@@ -11,13 +11,13 @@ cd src/ingest_hn && uv run pytest --cov   # tests, no network
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-12 uv run python main.py
 ```
 
-Run a day once its points have settled, a day or two later: points are read once, then saved.
+Run a day once its points have settled, a day or two later: points are read once, then saved, until a run with `--refresh` (the daily run reads each edition again the next morning).
 
 ## Configuration
 
 | Setting | Value | Why |
 |---|---|---|
-| `RUMI_DAY` (in `.env`) | the UTC day whose stories to read | |
+| `RUMI_DAY` (in `.env`) | the UTC day whose stories to read; with `RUMI_DAY_KIND=edition`, the daily run's edition instead (`rumi_common/days.py`) | |
 | `--refresh` | ask the API again even if the day is saved | |
 | `MIN_POINTS` | 10 | A story linking to a paper we don't have is kept only with 10 points or more: the top 10% of research stories, about 1 a day, and where the odds of reaching HN's front page jump |
 | `PAPER_DAYS` | 7 | A story is matched against the papers of its day and the 7 days before: papers are discussed in the days after they come out |
