@@ -101,6 +101,18 @@ def test_papers_read_by_id_carry_them(database, monkeypatch):
     assert [f.url for f in item.figures] == [url(1), url(2), url(3)]
 
 
+def test_a_row_of_another_kind_is_left_out(database, monkeypatch):
+    # A post points to an item and has no page: a page that asks for one shows the others.
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    use_schema(monkeypatch, "figures_test")
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("INSERT INTO figures_test.items VALUES ('hn:1', 'A post', 'Text.', now(), "
+                     "'{}', 'post', 'hn', 'https://news.ycombinator.com/item?id=1')")  # fmt: skip
+        conn.execute("INSERT INTO figures_test.figures VALUES ('hn:1#fig1', 'hn:1', 1, NULL, 'u')")
+    items = search_client.get_items(["hn:1", "arxiv:2610.00001"])
+    assert [i.id for i in items] == ["arxiv:2610.00001"]
+
+
 def test_a_database_without_the_figures_table_gives_no_figures(database, monkeypatch):
     use_schema(monkeypatch, "figures_none")
     rows = search_client._paper_rows(["arxiv:2610.00001"])

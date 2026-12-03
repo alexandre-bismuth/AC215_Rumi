@@ -9,6 +9,8 @@ import pytest
 import search_client
 from fastapi.testclient import TestClient
 from main import app
+from models import Item
+from pydantic import ValidationError
 
 client = TestClient(app)
 pytestmark = pytest.mark.usefixtures("fake_accounts", "fake_home")
@@ -80,3 +82,10 @@ def test_a_live_announcement_has_no_category_or_authors():
 def test_an_unknown_source_shows_as_its_own_name():
     item = search_client.get_items([NEWS])[0].model_copy(update={"source": "deepmind"})
     assert item.source_name == "deepmind"
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "data:text/html,x", "//evil.example", ""])
+def test_an_item_links_only_to_a_web_page(url):
+    fields = search_client.get_items([NEWS])[0].model_dump(exclude={"source_name"})
+    with pytest.raises(ValidationError):
+        Item(**(fields | {"url": url}))

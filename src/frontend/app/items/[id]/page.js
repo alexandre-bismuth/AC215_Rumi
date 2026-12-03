@@ -29,7 +29,7 @@ async function idFrom(params) {
 // around its math, which a tab can't render: "Evo$^2$" shows as "Evo^2".
 export async function generateMetadata({ params }) {
   const { data: item } = await getItem(await idFrom(params));
-  return { title: item?.title.replace(/\$/g, "") ?? "Paper" };
+  return { title: item?.title.replace(/\$/g, "") ?? "Item" };
 }
 
 // "5 June 2025". UTC: the date is the source's, not the reader's.
@@ -52,7 +52,7 @@ export default async function ItemPage({ params }) {
   if (!item) {
     return (
       <Page narrow>
-        <Notice tone="error" title="This paper can't be loaded: Rumi's server isn't answering." action={
+        <Notice tone="error" title="This item can't be loaded: Rumi's server isn't answering." action={
           <Button href={itemHref(itemId)}>Try again</Button>
         }>
           It usually comes back within a minute.
@@ -126,7 +126,7 @@ export default async function ItemPage({ params }) {
 
           {related?.length > 0 && (
             <section aria-labelledby="related" className="flex flex-col">
-              <h2 id="related" className="mb-2 text-title font-semibold">Related {kind === "paper" ? "papers" : "items"} from the same day</h2>
+              <h2 id="related" className="mb-2 text-title font-semibold">Related items from the same day</h2>
               <ul className="border-b border-line">
                 {related.map((paper) => (
                   <li key={paper.id} className="border-t border-line">

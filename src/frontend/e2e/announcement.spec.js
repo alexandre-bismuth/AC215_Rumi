@@ -1,15 +1,24 @@
 // An item that isn't an arXiv paper: mock mode's example announcement (src/api/mock_items.json).
 // Its page names its source and kind, links to its own page, and can be saved, voted on and asked
-// about. The chat's calls are answered by the test, as in paper-chat.spec.js. Skipped where the
-// example doesn't exist (live mode).
+// about. The chat's calls are answered by the test, as in paper-chat.spec.js. Skipped only where
+// the API has no such item (live mode); where it has, the page must open.
 import { expect, test } from "@playwright/test";
 
-const NEWS = "/items/openai:new-embedding-models-and-api-updates";
+const API = process.env.E2E_API_URL ?? "http://localhost:9000";
+const ID = "openai:new-embedding-models-and-api-updates";
+const NEWS = `/items/${ID}`;
 const PAGE = "https://openai.com/index/new-embedding-models-and-api-updates/";
+
+// The API is asked, not the page: a page that answers 404 for an item the API has is a failure.
+test.beforeEach(async ({ request }) => {
+  const status = (await request.get(`${API}/items/${ID}`)).status();
+  test.skip(status === 404, "the example announcement is mock mode's");
+  expect(status).toBe(200);
+});
 
 async function open(page) {
   const response = await page.goto(NEWS);
-  test.skip(response.status() === 404, "the example announcement is mock mode's");
+  expect(response.status()).toBe(200);
 }
 
 // Both conversations empty, Gemini on, and an answer citing the announcement's one section.

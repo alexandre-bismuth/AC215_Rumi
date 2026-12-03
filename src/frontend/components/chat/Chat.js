@@ -87,7 +87,7 @@ export default function ChatPanel({ item }) {
 }
 
 function Chat({ item, initial }) {
-  const chat = useChat(item.id, initial);
+  const chat = useChat(item.id, initial, item.kind);
   const MODES = modes(item.kind);
   const input = useRef(null);
   const tabs = useRef([]);

@@ -11,7 +11,7 @@ export const metadata = { title: "Saved" };
 export default function SavedPage() {
   return (
     <Page>
-      <PageTitle lead="The papers you saved, last saved first.">Saved</PageTitle>
+      <PageTitle lead="The items you saved, last saved first.">Saved</PageTitle>
       <div className="mt-8">
         <Suspense fallback={<GridSkeleton />}>
           <SavedPapers />
@@ -30,7 +30,7 @@ async function SavedPapers() {
     return (
       <Notice
         tone="error"
-        title="Your saved papers can't be loaded"
+        title="Your saved items can't be loaded"
         action={<Button href="/saved" size="sm">Try again</Button>}
       >
         Rumi&apos;s server isn&apos;t answering. Try again in a minute.
@@ -40,7 +40,7 @@ async function SavedPapers() {
   if (data.items.length === 0) {
     return (
       <EmptyState title="Nothing saved yet" action={<Button href="/" size="sm">Go to your front page</Button>}>
-        Save a paper from your front page or a search, and it stays here.
+        Save an item from your front page or a search, and it stays here.
       </EmptyState>
     );
   }

@@ -504,7 +504,7 @@ def saved(user: CurrentUser) -> Papers:
 def save(item_id: str, user: CurrentUser) -> None:
     """Save a paper. Saving it again changes nothing."""
     if not search_client.get_items([item_id]):
-        raise HTTPException(status_code=404, detail="No such paper")
+        raise HTTPException(status_code=404, detail="No such item")
     save_paper(user, item_id)
 
 

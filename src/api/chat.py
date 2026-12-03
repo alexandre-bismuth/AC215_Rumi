@@ -371,7 +371,7 @@ def history(conn: psycopg.Connection, conversation_id: int) -> list[dict]:
 def find_paper(item_id: str, user: User) -> Item:
     item = search_client.get_item(item_id, user.id)
     if item is None:
-        raise HTTPException(status_code=404, detail="No such paper")
+        raise HTTPException(status_code=404, detail="No such item")
     return item
 
 

@@ -42,10 +42,12 @@ CHUNKS = retrieval.CANDIDATES
 # 0.60 and 9 at 0.55, all related, while an unrelated biology profile had 1 paper at 0.55 (11/26).
 MIN_SCORE = 0.55
 
+# Only the kinds the app shows (models.Item): another kind is a post, which points to an item, and
+# one such row must not fail a whole page.
 ITEMS_SQL = """
 SELECT item_id, kind, source, url, title, abstract, published_at, details
 FROM items
-WHERE item_id = ANY(%s)
+WHERE item_id = ANY(%s) AND kind IN ('paper', 'announcement')
 """
 
 # A paper shows 1 to 3 figures (the front page its first): the first ones by number, since
@@ -91,13 +93,14 @@ def _mock_items() -> list[Item]:
 
 
 def _paper_rows(item_ids: list[str]) -> dict[str, dict]:
-    """The items table's rows for these papers, by id, each with its first figures."""
+    """The items table's rows for these items, by id, each with its first figures. An id without a
+    row, or whose row is of another kind, is left out."""
     with retrieval.connect() as conn:
         papers = conn.execute(ITEMS_SQL, (item_ids,))
         rows = {row["item_id"]: row | {"figures": []} for row in papers}
         # index creates the figures table; a database loaded from the example day has none yet.
         if conn.execute("SELECT to_regclass('figures') AS name").fetchone()["name"]:
-            for figure in conn.execute(FIGURES_SQL, (item_ids,)):
+            for figure in conn.execute(FIGURES_SQL, (list(rows),)):
                 shown = rows[figure["item_id"]]["figures"]
                 if len(shown) < MAX_FIGURES:
                     shown.append(Figure(url=figure["url"], caption=figure["caption"]))

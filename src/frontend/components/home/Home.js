@@ -184,10 +184,10 @@ function NoPicks({ filtered }) {
   }
   return (
     <EmptyState
-      title="No paper today is close to your research"
+      title="No item today is close to your research"
       action={<Button href="/topics" size="sm">Follow more topics</Button>}
     >
-      Some days have none. New papers arrive each morning.
+      Some days have none. New items arrive each morning.
     </EmptyState>
   );
 }

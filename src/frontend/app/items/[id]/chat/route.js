@@ -12,7 +12,7 @@ async function chatPath(params) {
   const id = checkItemId((await params).id);
   return id && `/chat/${encodeURIComponent(id)}`;
 }
-const unknown = () => Response.json({ detail: "No such paper" }, { status: 404 });
+const unknown = () => Response.json({ detail: "No such item" }, { status: 404 });
 
 export async function GET(request, { params }) {
   const path = await chatPath(params);

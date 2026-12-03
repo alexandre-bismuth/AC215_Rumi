@@ -41,7 +41,9 @@ class Item(BaseModel):
     id: str  # "<source>:<slug>", e.g. "arxiv:2506.05176", "openai:new-embedding-models"
     kind: Literal["paper", "announcement"]
     source: str  # "arxiv", the start of the id
-    url: str  # its page at its source: the app links there, never to a link built from the id
+    # Its page at its source: the app links there, never to a link built from the id. http or https
+    # only, since it goes into links as it is ("javascript:..." would run on a click).
+    url: str = Field(pattern=r"^https?://")
     section: Literal["must_see", "relevant"]  # which digest section it belongs to
     category: str  # a paper's arXiv category, e.g. "cs.CL"; "" if none
     title: str
