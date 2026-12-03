@@ -9,9 +9,11 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 | `evaluate` | `models/<run_id>/metrics.json`: NDCG@5 and @10 |
 | `register` | `models/<run_id>/decision.json`: whether the model became the champion, and why |
 
-**Choosing the model** ([`register.py`](register.py)), on the **test** users. A model becomes the **champion** only if:
-- its test NDCG@5 gain over the base model is clearly above 0 (the whole 95% interval), and
-- it beats the current champion's test NDCG@5 on the same snapshot (a tie keeps the champion).
+**Choosing the model** ([`register.py`](register.py)), on **`val2`**, one half of the validation researchers. A model becomes the **champion** only if:
+- its `val2` NDCG@5 gain over the base model is clearly above 0 (the whole 95% interval), and
+- it beats the current champion's `val2` NDCG@5 on the same snapshot (a tie keeps the champion).
+
+`evaluate` cuts the validation researchers in two, and each set of researchers has one job: `val1` compares training settings with each other, `val2` decides whether the chosen model replaces the current one, and `test` is only reported. The set that picks the best of several runs favours that run's luck, so a different set judges it, and nothing is ever chosen on `test`. The cost: on the full snapshot, 284 researchers decide instead of 556 (`val1` has 272), so intervals are about 1.4 times wider. A gain like our best so far (about +0.01 NDCG@5) won't pass, which is intended: a new model means embedding the whole corpus again.
 
 Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`, with the decision's reason in the description; the champion carries the `champion` alias and is the default version, both set in the same call. Nothing is deployed automatically: to serve the champion, see [`embed`'s README](../embed/README.md#serve-a-fine-tuned-model).
 
@@ -34,7 +36,7 @@ Follow a run in the console under **Vertex AI > Pipelines** (us-central1 by defa
 
 Without `--flex-start`, a GPU step fails if no L4 frees up within ~30 minutes. With it, Vertex waits up to a day; it needs the preemptible L4 quota.
 
-**Comparing training settings.** Run each option without registering, pick the best on the validation set, then register that one alone. Choosing on validation keeps the test score an honest estimate for the model we keep.
+**Comparing training settings.** Run each option without registering, pick the best on `val1`, then register that one alone: `register` judges it on `val2`, which played no part in choosing it.
 
 ```bash
 uv run python pipeline.py --run --snapshot <snapshot> --no-register --label cap64 --per-user 64

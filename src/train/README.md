@@ -23,7 +23,7 @@ The profile gets an instruction, as Qwen3-Embedding expects for queries: `Instru
 
 ## Evaluation (`evaluate.py`)
 
-Uses `test.jsonl`: researchers who never trained, with the papers they rated after the ones their profile was written from. For each of them, every system orders the same candidates (their rated papers), and **NDCG@5 and @10** score the order: each 👍 in the top k counts, less the lower it sits (1 / log2(rank + 1)), divided by the best possible score. 1 means every 👍 came first. Researchers without both a 👍 and a 👎 are left out (every order would score the same).
+Uses `val.jsonl` and `test.jsonl`: researchers who never trained, with the papers they rated after the ones their profile was written from. For each of them, every system orders the same candidates (their rated papers), and **NDCG@5 and @10** score the order: each 👍 in the top k counts, less the lower it sits (1 / log2(rank + 1)), divided by the best possible score. 1 means every 👍 came first. Researchers without both a 👍 and a 👎 are left out (every order would score the same).
 
 | System | What it is |
 |---|---|
@@ -32,7 +32,9 @@ Uses `test.jsonl`: researchers who never trained, with the papers they rated aft
 | `base` | Qwen3-Embedding-0.6B as `embed` serves it today: cosine between the profile and each paper |
 | `fine_tuned` | The same, with the trained model |
 
-Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`, for `test` and `val`, each on all ratings, on fresh papers (on arXiv from the cutoff month on) and per month rated, to see drift. Runs are compared on `val`; `test` is only reported.
+Every number comes with a **95% interval**: the researchers are resampled with replacement 1,000 times and the mean recomputed each time (a bootstrap). The same resamples are used for every system, so the gain `fine_tuned_minus_base` gets its own interval: if it excludes 0, the gain isn't luck. Everything goes to `metrics.json`, for `test`, `val1` and `val2`, each on all ratings, on fresh papers (on arXiv from the cutoff month on) and per month rated, to see drift.
+
+**Three sets, each with one job.** `val.jsonl`'s researchers are cut in two by a fixed hash of their id: training settings are compared on `val1`, the pipeline's `register` step decides on `val2` whether the chosen model replaces the current one, and `test` is only reported. Picking the best of several runs on a set favours that run's luck on that set, so the decision is made on researchers that took no part in the choice. The results below predate the split: they were chosen on the whole of `val`.
 
 Evaluation only runs the model forward, so the full 0.6B model fits on a laptop (~2.4 GB): `--model base` measures the base model and the baselines alone.
 
