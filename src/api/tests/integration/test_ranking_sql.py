@@ -123,6 +123,14 @@ def test_today_is_the_newest_edition_with_papers(db):
     assert search_client.day() == "2026-11-23"
 
 
+def test_the_newest_edition_counts_a_day_of_posts_only(db):
+    """Saturday morning: comments loaded, no item yet. Friday's papers are then a day old."""
+    db.execute("DELETE FROM items WHERE item_id = 'lab:sat'")
+    assert ranking.days(db, SATURDAY).newest == FRIDAY
+    add_posts(db)
+    assert ranking.days(db, SATURDAY).newest == SATURDAY  # hn:1 and bluesky:feed2
+
+
 def test_without_papers_today_is_the_newest_edition(db):
     db.execute("DELETE FROM items WHERE kind = 'paper'")
     assert ranking.days(db).today == SATURDAY

@@ -31,12 +31,16 @@ from datetime import date
 WINDOW_DAYS = 7
 
 # The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
-# Hacker News ranks by points and its comments follow them; a source counts as much as e - 1 (1.7)
-# more likes; Rumi's own saves and 👍 count twice as much, since its readers are the audience.
+# Hacker News ranks by points and its comments follow them; one more site counts as much as e
+# (2.7) times the likes; Rumi's own saves and 👍 count twice as much, since its readers are the
+# audience.
 LIKES = 1.0  # a post's likes: Hacker News points, Bluesky likes
 REPLIES = 1.0  # its comments or replies
 SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and replies
-ENGAGED = 2  # so a lone post nobody liked (a feed's, or a story's 1 point) counts no source
+# Measured on a week of 2,487 papers (11/17 to 11/23): of 177 (paper, site) pairs with posts, 96
+# had no like or reply and 9 reached 5. At 2, a single like and reply made a "site", and such
+# papers outranked a 494-point Hacker News thread.
+ENGAGED = 5
 SAVES = 2.0  # Rumi's readers who saved it
 UPVOTES = 2.0  # Rumi's readers who gave it 👍 ("More like this")
 # An announcement's type, once announcements have one ("release": 1.0): added to its score.
@@ -62,9 +66,11 @@ def today_sql(as_of: str = "NULL") -> str:
 TODAY = today_sql()  # what /search, /context-search and the front page call today
 
 # Today, the newest edition and the window's days with items, newest first, on or before as_of.
+# The newest edition is the newest day anything was loaded for: a Saturday may have posts only.
+NEWEST_SQL = "(SELECT max(day) FROM {table} WHERE day <= coalesce(%(as_of)s::date, 'infinity'))"
 DAYS_SQL = f"""
 SELECT {today_sql("%(as_of)s")} AS today,
-       (SELECT max(day) FROM items WHERE day <= coalesce(%(as_of)s::date, 'infinity')) AS newest,
+       greatest({{newest}}) AS newest,
        ARRAY(SELECT DISTINCT day FROM items
              WHERE day >= {today_sql("%(as_of)s")} - %(back)s
                AND day <= coalesce(%(as_of)s::date, 'infinity')
@@ -136,7 +142,10 @@ class Days:
 
 def days(conn, as_of: date | None = None) -> Days:
     """The front page's days, as on as_of (None: now)."""
-    row = conn.execute(DAYS_SQL, {"as_of": as_of, "back": WINDOW_DAYS - 1}).fetchone()
+    tables = ["items", "posts"] if _exists(conn, "posts") else ["items"]
+    newest = ", ".join(NEWEST_SQL.format(table=t) for t in tables)
+    sql = DAYS_SQL.replace("{newest}", newest)
+    row = conn.execute(sql, {"as_of": as_of, "back": WINDOW_DAYS - 1}).fetchone()
     return Days(row["today"], row["newest"], row["days"])
 
 
