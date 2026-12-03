@@ -1,12 +1,21 @@
-"""index: embed a day's chunks and load them, with their papers, into Postgres + pgvector.
+"""index: embed a day's chunks and load them, with their items, into Postgres + pgvector.
 
-Reads:  normalized/items/arxiv/<day>.jsonl, derived/chunks/<day>.jsonl,
-        derived/figures/<day>.jsonl
+Reads:  normalized/items/<source>/<day>.jsonl, derived/chunks/<source>/<day>.jsonl and
+        derived/figures/<source>/<day>.jsonl, for every source that wrote items that day
 Writes: the items, chunks and figures tables in Postgres, plus a run manifest
+
+The items here are the ones with their own page (STANDALONE_KINDS): papers, announcements. A new
+source needs no change here: it writes the three files (chunks and figures if it has any), and
+this step loads them. Posts about these items are load_posts's.
+
+Re-running a day replaces each source's items of that day, with their chunks and figures, in one
+transaction. One source's bad file doesn't keep the others out: the run loads the rest, then
+fails.
 """
 
 import logging
 import os
+import sys
 import time
 from datetime import date
 from pathlib import Path
@@ -24,7 +33,7 @@ from psycopg.types.json import Jsonb
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl
 from rumi_common.manifest import Run
-from rumi_common.schemas import Chunk, Figure, Item
+from rumi_common.schemas import STANDALONE_KINDS, Chunk, Figure, Item, PaperDetails
 from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("index")
@@ -48,7 +57,7 @@ PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_pass
 SCHEMA = f"""
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- One row per paper: what the API shows (title, authors, abstract) and filters on.
+-- One row per paper or announcement: what the API shows (title, authors, abstract) and filters on.
 CREATE TABLE IF NOT EXISTS items (
     item_id      text PRIMARY KEY,         -- "arxiv:2610.13672"
     day          date NOT NULL,            -- the pipeline day it came from; a re-run replaces it
@@ -58,7 +67,7 @@ CREATE TABLE IF NOT EXISTS items (
     abstract     text NOT NULL,
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
-    categories   text[] NOT NULL,          -- for "any of these categories" filters
+    categories   text[] NOT NULL,          -- a paper's, for category filters; {{}} if none
     details      jsonb NOT NULL,           -- authors, license, ... as in the Item record; {{}} if none
     run_id       text NOT NULL
 );
@@ -103,7 +112,8 @@ CREATE INDEX IF NOT EXISTS figures_item ON figures (item_id);
 
 def item_row(item: Item, day: date, run_id: str) -> tuple:
     details = item.details.model_dump(mode="json") if item.details else {}
-    categories = item.details.categories if item.details else []
+    # Paper fields come from a paper's details only: an announcement has none.
+    categories = item.details.categories if isinstance(item.details, PaperDetails) else []
     return (item.item_id, day, item.source, item.kind, item.title, item.text, item.url,
             item.published_at, categories, Jsonb(details), run_id)  # fmt: skip
 
@@ -111,11 +121,14 @@ def item_row(item: Item, day: date, run_id: str) -> tuple:
 def figure_rows(figures: list[Figure], run_id: str) -> list[tuple]:
     """The figures table's rows: only figures with a URL, since the page can show only those.
     Figures drawn inside the HTML or cropped from a PDF have only a file for now."""
-    return [
-        (f.figure_id, f.item_id, int(f.figure_id.rsplit("#fig", 1)[1]), f.caption, f.url, run_id)
-        for f in figures
-        if f.url
-    ]
+    rows = []
+    for f in figures:
+        number = f.figure_id.removeprefix(f"{f.item_id}#fig")  # "<item_id>#fig3": 3
+        if not number.isdigit():
+            raise ValueError(f"figure {f.figure_id} isn't named <item_id>#fig<number>")
+        if f.url:
+            rows.append((f.figure_id, f.item_id, int(number), f.caption, f.url, run_id))
+    return rows
 
 
 def embed_token() -> str:
@@ -204,21 +217,40 @@ def embed(chunks: list[Chunk]) -> list:
     return list(vectors)
 
 
-def run_day(day: date) -> None:
-    run = Run("index", params={"day": day.isoformat(), "model": MODEL,
-                               "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
-    items_path, chunks_path = paths.items_file("arxiv", day), paths.chunks_file(day)
-    figures_path = paths.figures_file(day)
-    items = read_jsonl(items_path, Item)
-    chunks = read_jsonl(chunks_path, Chunk)
-    figures = figure_rows(read_jsonl(figures_path, Figure), run.run_id)
-    run.add_input(items_path)
-    run.add_input(chunks_path)
-    run.add_input(figures_path)
-    log.info("read %d items, %d chunks and %d figures with a URL for %s",
-             len(items), len(chunks), len(figures), day)  # fmt: skip
+def connect() -> psycopg.Connection:
+    return psycopg.connect(DATABASE_URL, password=Path(PASSWORD_FILE).read_text().strip())
 
-    # Slow, so done before opening the database transaction.
+
+def read_source(source: str, day: date, run: Run) -> tuple[list[Item], list[Chunk], list[Figure]]:
+    """One source's items of the day with their own page, and their chunks and figures, from
+    the files that exist: a source may have neither. Posts are left out (load_posts loads them)."""
+    items_file = paths.items_file(source, day)
+    run.add_input(items_file)
+    items = [item for item in read_jsonl(items_file, Item) if item.kind in STANDALONE_KINDS]
+    # A re-run finds a source's old rows by its folder's name, and ids must not cross sources.
+    if any(item.source != source or not item.item_id.startswith(f"{source}:") for item in items):
+        raise ValueError(f"{items_file} holds items of another source than {source}")
+    if not items:
+        return [], [], []
+    records = {}
+    for name, file, model in [("chunks", paths.chunks_file(source, day), Chunk),
+                              ("figures", paths.figures_file(source, day), Figure)]:  # fmt: skip
+        records[name] = []
+        if not file.exists():
+            log.warning("%s: no %s file for %s", source, name, day)
+            continue
+        run.add_input(file)
+        records[name] = read_jsonl(file, model)
+        # Checked here rather than by the foreign key, so a broken file costs no embedding.
+        missing = {r.item_id for r in records[name]} - {item.item_id for item in items}
+        if missing:
+            raise ValueError(f"{file} has {name} of items not in {items_file}: {sorted(missing)}")
+    return items, records["chunks"], records["figures"]
+
+
+def embed_source(chunks: list[Chunk], run: Run) -> list:
+    """One vector per chunk, from the embed service or on this machine's CPU. Slow, so done
+    before opening the database transaction."""
     if EMBED_URL:
         with httpx.Client(base_url=EMBED_URL, auth=add_token, timeout=600) as client:
             vectors, health = embed_remote(chunks, client)
@@ -229,45 +261,90 @@ def run_day(day: date) -> None:
         vectors = embed(chunks)
         run.params["embedder"] = {"device": "cpu"}
         run.params["dtype"] = "float32"
+    return vectors
 
-    password = Path(PASSWORD_FILE).read_text().strip()
-    with psycopg.connect(DATABASE_URL, password=password) as conn:
+
+def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
+         chunks: list[Chunk], vectors: list, figures: list[tuple], run_id: str) -> None:  # fmt: skip
+    """Replace the source's items of the day, with their chunks and figures. One transaction:
+    readers see the old ones or the new ones, never half."""
+    with conn.transaction(), conn.cursor() as cur:
+        # The source's day (re-runs), and any of these items loaded under another day. Their
+        # chunks and figures go with them (ON DELETE CASCADE).
+        cur.execute("DELETE FROM items WHERE (day = %s AND source = %s) OR item_id = ANY(%s)",
+                    (day, source, [i.item_id for i in items]))  # fmt: skip
+        cur.executemany(
+            "INSERT INTO items (item_id, day, source, kind, title, abstract, url, published_at,"
+            " categories, details, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [item_row(i, day, run_id) for i in items],
+        )
+        cur.executemany(
+            "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text,"
+            " text_for_embedding, embedding, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, c.text_for_embedding, v,
+              run_id) for c, v in zip(chunks, vectors, strict=True)],
+        )  # fmt: skip
+        cur.executemany(
+            "INSERT INTO figures (figure_id, item_id, number, caption, url, run_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            figures,
+        )
+
+
+def run_day(day: date) -> list[str]:
+    """Load the day's items of every source. Returns the sources that couldn't be loaded."""
+    run = Run("index", params={"day": day.isoformat(), "model": MODEL,
+                               "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
+    # 1. Read and embed every source. A source whose files don't fit is left out here, before
+    # its chunks are embedded; embed failing stops the run, since it would fail every source.
+    ready, failed = {}, []
+    for source in paths.item_sources(day):
+        try:
+            items, chunks, figures = read_source(source, day, run)
+            figures = figure_rows(figures, run.run_id)
+        # A record that doesn't fit its schema (pydantic's error is a ValueError), a chunk or
+        # figure whose item is missing, a figure with no number. The source's old rows stay.
+        except ValueError as error:
+            log.error("%s not loaded: %s", source, error)
+            failed.append(source)
+            continue
+        log.info("%s: read %d items, %d chunks and %d figures with a URL for %s",
+                 source, len(items), len(chunks), len(figures), day)  # fmt: skip
+        vectors = embed_source(chunks, run) if chunks else []
+        ready[source] = (items, chunks, vectors, figures)
+
+    # 2. Load each source in its own transaction.
+    loaded, totals = {}, {"items": 0, "chunks": 0, "figures": 0}
+    with connect() as conn:
         conn.execute(SCHEMA)
         conn.commit()
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values
-        # One transaction: readers see the old day or the new day, never half of it.
-        with conn.transaction(), conn.cursor() as cur:
-            # Replace the day (re-runs), and any of its papers loaded under another day.
-            cur.execute("DELETE FROM items WHERE day = %s OR item_id = ANY(%s)",
-                        (day, [i.item_id for i in items]))  # fmt: skip
-            cur.executemany(
-                "INSERT INTO items (item_id, day, source, kind, title, abstract, url, published_at,"
-                " categories, details, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [item_row(i, day, run.run_id) for i in items],
-            )
-            cur.executemany(
-                "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text,"
-                " text_for_embedding, embedding, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, c.text_for_embedding, v,
-                  run.run_id) for c, v in zip(chunks, vectors, strict=True)],
-            )  # fmt: skip
-            # The day's old figures went with their items (ON DELETE CASCADE).
-            cur.executemany(
-                "INSERT INTO figures (figure_id, item_id, number, caption, url, run_id)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                figures,
-            )
+        for source, (items, chunks, vectors, figures) in ready.items():
+            try:
+                load(conn, source, day, items, chunks, vectors, figures, run.run_id)
+            # Rows the database refuses, e.g. the same chunk twice. The source's old rows stay.
+            except psycopg.Error as error:
+                log.error("%s not loaded: %s", source, error)
+                failed.append(source)
+                continue
+            if items:
+                loaded[source] = len(items)
+            for table, rows in [("items", items), ("chunks", chunks), ("figures", figures)]:
+                totals[table] += len(rows)
 
+    run.params["items_by_source"], run.params["failed"] = loaded, failed
     # The outputs are database rows, not files: each row carries this run's run_id.
-    run.outputs.append({"table": "items", "records": len(items)})
-    run.outputs.append({"table": "chunks", "records": len(chunks)})
-    run.outputs.append({"table": "figures", "records": len(figures)})
+    for table, records in totals.items():
+        run.outputs.append({"table": table, "records": records})
     log.info("loaded %d items, %d chunks and %d figures into Postgres",
-             len(items), len(chunks), len(figures))  # fmt: skip
+             totals["items"], totals["chunks"], totals["figures"])  # fmt: skip
     log.info("wrote %s", run.save())
+    return failed
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
-    run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day to process, from .env
+    not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
+    if not_loaded:
+        sys.exit(f"not loaded: {', '.join(not_loaded)}")  # exit code 1, so the run shows as failed

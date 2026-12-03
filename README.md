@@ -136,7 +136,7 @@ flowchart LR
 |---|---|---|---|---|
 | | `db` | Postgres 17 with pgvector: stores the papers and their embedded chunks. Keeps running | | Docker volume `pgdata` |
 | 1 | [`ingest_papers`](src/ingest_papers/) | Lists the day's NLP and machine learning papers on arXiv (cs.CL, cs.LG, cs.AI, cs.IR, stat.ML), then downloads each paper's HTML, or its PDF if it has no HTML | arXiv (`export.arxiv.org`) | `raw/arxiv/<day>/`, `normalized/items/arxiv/<day>.jsonl` |
-| 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` |
+| 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/arxiv/<day>.jsonl`, `derived/figures/arxiv/<day>.jsonl` |
 | 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers, chunks and figures into `db` | The items (step 1), chunks and figures (step 2) | Tables `items`, `chunks` and `figures` in `db` |
 
 Each container's README, linked above, gives its settings, design choices and known limits.
@@ -503,8 +503,10 @@ All pipeline data lives in `data/`, mounted at `/data` in every container. A run
 |---|---|---|
 | raw | `raw/<source>/<day>/` | Downloads exactly as received (API responses, HTML, PDF) |
 | normalized | `normalized/items/<source>/<day>.jsonl` | One `Item` per line (title, abstract, authors, …) |
-| derived | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` | Chunks to embed; figures (caption, and the image's arXiv address or a file path) |
+| derived | `derived/chunks/<source>/<day>.jsonl`, `derived/figures/<source>/<day>.jsonl` | Chunks to embed; figures (caption, and the image's arXiv address or a file path). One file per source, like the items |
 | manifests | `manifests/<step>/<run_id>.json` | One per step run |
+
+Chunks and figures used to be one file per day (`derived/chunks/<day>.jsonl`). To index such a day again, move its two files under `arxiv/` first ([`index`'s README](src/index/README.md#inputs-and-outputs)).
 
 The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
 
