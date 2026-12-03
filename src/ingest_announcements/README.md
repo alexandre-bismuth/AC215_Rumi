@@ -82,7 +82,7 @@ Customer stories, partnerships and deals, interviews and podcasts, event recaps,
 
 **Measured on posts labelled by hand.** "C/I/E" means customer stories, partnerships, interviews and events. "Other" means people news, guides, and essays without a statement.
 - **The bar,** written before the held-out labels: C/I/E at most 3% of the posts kept, and at least 75% of announcements kept.
-- **The prompt** was written once, on the development data, and never tuned. March–May was run once, with the prompt frozen at the commit before.
+- **The prompt** was written once, never tuned, and run on March–May once. But I wrote it after seeing March–May's leaks: its customer-story line names their kind. So March–May is development data for the prompt. The held-out check is **December–February**, labelled before anything ran on it, then run once with the rules and the prompt frozen.
 
 | Set | Posts | Step | Announcements kept | C/I/E kept | Other kept | C/I/E among the kept |
 |---|---|---|---|---|---|---|
@@ -90,14 +90,18 @@ Customer stories, partnerships and deals, interviews and podcasts, event recaps,
 | | | + Gemini | 239/283 (84%) | 0/133 | 9/46 | 0.0% |
 | Jun–Aug 2026, five feeds (rules fixed here) | 282 | rules | 153/190 (81%) | 3/48 | 22/44 | 1.7% |
 | | | + Gemini | 145/190 (76%) | 2/48 | 11/44 | 1.3% |
-| **Held out: Mar–May 2026, five feeds** | 272 | rules | 149/163 (91%) | 13/54 | 11/55 | **7.5%** |
-| | | **+ Gemini** | **143/163 (88%)** | **2/54** | 5/55 | **1.3%** |
+| Mar–May 2026, five feeds (held out for the rules; seen before the prompt was written) | 272 | rules | 149/163 (91%) | 13/54 | 11/55 | **7.5%** |
+| | | + Gemini | 143/163 (88%) | 2/54 | 5/55 | 1.3% |
+| **Held out: Dec 2025–Feb 2026, five feeds** | 189 | rules | 105/123 (85%) | 3/36 | 9/30 | **2.6%** |
+| | | **+ Gemini** | **97/123 (79%)** | **0/36** | 3/30 | **0.0%** |
 | Anthropic: 143 posts of its category pages (titles from the addresses, no summary) | 143 | rules | 94/101 (93%) | 1/24 | 4/18 | 1.0% |
 | | | + Gemini on the title alone (not used) | 73/101 (72%) | 1/24 | 1/18 | 1.3% |
 
-- **Rules alone miss the bar out of sample.** Each season brings a kind the feeds don't mark. In March–May: DeepMind's posts on scientists using Co-Scientist (6), a WeatherNext user story, and "Google Research at I/O" and "at The Check Up". With Gemini, 2 leak in March–May: an event post and one customer story.
+- **Rules alone pass in one season and fail in another.** December–February: 2.6%. March–May: 7.5%, from a kind the feeds don't mark: DeepMind's posts on scientists using Co-Scientist (6), a WeatherNext user story, and "Google Research at I/O" and "at The Check Up". Gemini keeps every set under the bar.
+- **Recall is the price, close to the bar:** 79% on December–February and 76% on June–August, against at least 75%.
 - **What Gemini costs:**
-  - **Announcements:** it drops some research applied with partners (Google Research's GenFocal climate work, health screening) and some reports ("State of Open Source").
+  - **Announcements:** it types some research done with partners as a customer story (Google Research's GenFocal, health screening, the bird-sound model), and some of OpenAI's engineering posts about its own teams ("Scaling PostgreSQL", "How we used Codex to ship Sora"). It also drops some reports ("State of Open Source").
+  - **One line of the prompt decides most of this:** "including scientists using a lab's tool in their own work" makes such posts customer stories. Whether they are is Alexandre's call. Without that line, more announcements would be kept and the Co-Scientist kind would come back; that is not measured.
   - **Calls:** about 440 input tokens and 12 output tokens each (no thinking), 0.7 s per call. About 5 calls a day, about $0.001 a day at list price.
 - **Not measured on held-out data:** NVIDIA (18 posts, one GTC week), Microsoft Research (10), Anthropic.
 
