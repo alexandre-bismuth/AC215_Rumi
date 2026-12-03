@@ -19,7 +19,7 @@ An edition is what arrived from 9:30 am Eastern the day before to 9:30 am Easter
 - **Listed from arXiv's nightly feed** (`rss.arxiv.org/rss/cs.CL+cs.LG+cs.AI+cs.IR+stat.ML`), rebuilt soon after midnight Eastern with the batch announced that evening. We keep the papers announced as `new` or `cross` (newly cross-listed into our categories), and ignore new versions of earlier papers (`replace`, `replace-cross`). On 12/03: 291 new, 182 cross-listed, 298 new versions.
 - **Then each paper is read from the API by id,** at the version the feed lists, so the rest of the step is the same as for a submission day.
 - **The feed holds only the latest batch.** An edition is listed on its day; a re-run reuses the feed saved in `raw/`. A past edition without its saved feed fails rather than writing an empty file.
-- **No batch, no papers.** arXiv announces nothing on Friday and Saturday evenings, so Saturday's and Sunday's editions are empty: the step writes an empty items file and succeeds.
+- **No batch, no papers.** arXiv announces nothing on Friday and Saturday evenings, so Saturday's and Sunday's editions are empty: the step writes an empty items file and succeeds. On a weekday, a feed without the edition's batch fails the step: the feed isn't rebuilt yet (or it's an arXiv holiday), and a re-run asks for it again.
 - **A paper is taken once.** A paper already in one of the 21 editions before (for example, cross-listed into a second of our categories a few days later) is left out.
 - `published_at` stays the paper's submission time.
 
@@ -88,6 +88,6 @@ Data paths, the `Item` schema, JSONL writing and the run manifest come from `rum
 ## Known limits
 
 - By submission day: arXiv announces papers 1 to 3 days after submission (longer over weekends), and the API only contains announced papers. Fetching a day too early gives an incomplete listing; re-run later with `--refresh-listing`.
-- By edition: a run before arXiv rebuilds its feed (about 00:20 Eastern) sees no batch and writes an empty edition; a re-run the same day asks the feed again.
+- By edition: a weekday run before arXiv rebuilds its feed (about 00:20 Eastern) fails; a re-run the same day asks the feed again. An arXiv holiday fails the same way.
 - The license of PDF-only papers needs arXiv's OAI-PMH interface (not done yet).
 - A whole day takes about 12 minutes: 12 min 25 s for the 442 papers of 2026-11-16 (the busiest day of the week we counted; 417 HTML, 23 PDF, 2 with neither, no 429). Each 429 arXiv sends for a paper without HTML costs up to 45 s of waiting (112 cs.CL papers of 2026-10-09 took 2 to 8 minutes for that reason). Runs are meant to be done once per day and cached.

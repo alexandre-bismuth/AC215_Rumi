@@ -139,6 +139,30 @@ def test_an_edition_with_no_new_batch_is_empty(saved_day, monkeypatch):
     assert arxiv.asked == 2  # a feed without the edition's batch is asked again on a re-run
 
 
+def test_a_weekday_edition_whose_batch_is_not_in_the_feed_yet_fails(saved_day, monkeypatch):
+    """Monday's run before arXiv rebuilt its feed: it still holds Friday's batch."""
+    arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+
+    with pytest.raises(SystemExit, match="no batch for the edition of 2026-10-12 yet"):
+        main.run_day(date(2026, 10, 12), ["cs.CL"])
+    assert not (saved_day / "normalized/items/arxiv/2026-10-12.jsonl").exists()
+
+
+def test_a_weekend_feed_without_a_date_is_an_empty_edition(saved_day, monkeypatch):
+    feed = (FIXTURES / "feed.xml").read_text()
+    feed = feed.replace(
+        "    <pubDate>Fri, 09 Oct 2026 00:00:00 -0400</pubDate>\n    <skip", "    <skip"
+    )
+    assert "pubDate" not in feed.split("<item>")[0]  # the channel has no date
+    arxiv = FakeFeed(feed.encode())
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+
+    main.run_day(date(2026, 10, 11), ["cs.CL"])  # a Sunday
+
+    assert (saved_day / "normalized/items/arxiv/2026-10-11.jsonl").read_text() == ""
+
+
 def test_a_past_edition_without_its_saved_feed_fails(saved_day, monkeypatch):
     """The feed has moved on to the 10/09 batch: the 10/08 edition can't be listed from it."""
     arxiv = FakeFeed((FIXTURES / "feed.xml").read_bytes())
