@@ -70,9 +70,10 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `api` | 94% |
 | `common` | 99% |
 | `ingest_papers` | 89% |
-| `ingest_hn` | 95% |
+| `ingest_hn` | 93% (12/03) |
+| `load_posts` | 97% (12/03) |
 | `process_papers` | 85% |
-| `index` | 94% (with Postgres) |
+| `index` | 99% (12/03, with Postgres) |
 | `embed` | 84% |
 | `prepare_data` | 86% |
 | `train` | 89% |

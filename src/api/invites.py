@@ -11,6 +11,8 @@
 - Locally (SIGN_IN=optional: make app, CI, the tests) every user counts as approved, with the same
   credit, so the app works with no setup. GEMINI_INVITES=required turns that off, to try the
   invite flow on a laptop.
+- What every reader shares, a paper's headline and summary (home.py), is charged to the platform
+  instead (PLATFORM), whoever's page asked first: at most GEMINI_PLATFORM_DAILY dollars a day.
 Spend rows hold token counts and dollars, never text.
 """
 
@@ -64,6 +66,14 @@ CREATE TABLE IF NOT EXISTS gemini_spend (
     spent_at        timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS gemini_spend_user ON gemini_spend (user_id);
+"""
+
+# Who pays for the texts every reader shares. Not a Firebase uid, so no user can be it.
+PLATFORM = "platform"
+# What the platform has spent since midnight (the database's day, UTC).
+PLATFORM_SPENT = """
+SELECT coalesce(sum(dollars), 0) AS spent FROM gemini_spend
+WHERE user_id = %s AND spent_at >= date_trunc('day', now())
 """
 
 ACCESS = """
@@ -128,6 +138,12 @@ def credit() -> Decimal:
     return Decimal(os.environ.get("GEMINI_CREDIT") or "10")
 
 
+def platform_daily() -> Decimal:
+    """The dollars the platform may spend a day on shared texts (GEMINI_PLATFORM_DAILY, $3 by
+    default: a whole day's papers, all read, cost less)."""
+    return Decimal(os.environ.get("GEMINI_PLATFORM_DAILY") or "3")
+
+
 def admins() -> set[str]:
     """The admins' Firebase uids (ADMIN_UIDS)."""
     return {uid.strip() for uid in os.environ.get("ADMIN_UIDS", "").split(",") if uid.strip()}
@@ -143,6 +159,10 @@ def access(user_id: str, conn: psycopg.Connection | None = None) -> Access:
     if conn is None:
         with search.connect() as own:
             return access(user_id, own)
+    if user_id == PLATFORM:  # no request, no approval: only its limit for the day
+        spent = conn.execute(PLATFORM_SPENT, (PLATFORM,)).fetchone()["spent"]
+        left = max(platform_daily() - spent, Decimal(0))
+        return Access(state="on" if left > 0 else "used_up", credit=platform_daily(), left=left)
     row = conn.execute(ACCESS, {"user": user_id}).fetchone()
     status, granted = row["status"], row["credit"]
     if everyone_approved():

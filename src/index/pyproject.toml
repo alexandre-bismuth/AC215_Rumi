@@ -30,7 +30,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true  # used only for torch, never for other packages
 
 [tool.pytest.ini_options]
-pythonpath = ["."]  # lets tests import main.py
+pythonpath = [".", "tests"]  # lets tests import main.py, and tests/day.py
 
 # make test's coverage (docs/testing.md): of this service's own code, not of its tests.
 [tool.coverage.run]

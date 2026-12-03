@@ -11,28 +11,28 @@ cd src/ingest_hn && uv run pytest --cov   # tests, no network
 RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-12 uv run python main.py
 ```
 
-Run a day once its points have settled, a day or two later: points are read once, then saved.
+Run a day once its points have settled, a day or two later: points are read once, then saved, until a run with `--refresh` (the daily run reads each edition again the next morning).
 
 ## Configuration
 
 | Setting | Value | Why |
 |---|---|---|
-| `RUMI_DAY` (in `.env`) | the UTC day whose stories to read | |
+| `RUMI_DAY` (in `.env`) | the UTC day whose stories to read; with `RUMI_DAY_KIND=edition`, the daily run's edition instead (`rumi_common/days.py`) | |
 | `--refresh` | ask the API again even if the day is saved | |
 | `MIN_POINTS` | 10 | A story linking to a paper we don't have is kept only with 10 points or more: the top 10% of research stories, about 1 a day, and where the odds of reaching HN's front page jump |
 | `PAPER_DAYS` | 7 | A story is matched against the papers of its day and the 7 days before: papers are discussed in the days after they come out |
 
 Stories about one of our papers are always kept, whatever their points.
 
-## How a story is linked to a paper (`links.py`)
+## How a story is linked to a paper
 
-Tried in this order; a story can link to several papers, and each link records its method:
+The rules are in [`rumi_common/links.py`](../common/rumi_common/links.py), shared with any other site whose posts discuss papers. Tried in this order; a story can link to several papers, and each link records its method:
 
 | Method | Rule | Confidence |
 |---|---|---|
 | `url` | The story, or a link in its text, points to a paper page: `arxiv.org/abs|pdf|html/<id>` (any version), `alphaxiv.org/abs|overview/<id>`, `huggingface.co/papers/<id>` | 1 |
 | `id_in_text` | Its title or text names the id: `arXiv:2610.13252`, or a bare `2610.13252` when it is one of our papers (a bare number could be anything) | 1 |
-| `title` | Its title matches one of our papers' titles: lowercase, without LaTeX, brackets (`[pdf]`), punctuation or "Show HN:", then a [rapidfuzz](https://github.com/rapidfuzz/RapidFuzz) ratio of 95 or more. Only for titles of 5 words or more: short titles ("Scaling Laws") match unrelated papers | the ratio ÷ 100 |
+| `title` | Its title matches one of our papers' titles: lowercase, without LaTeX, brackets (`[pdf]`) or punctuation, and without "Show HN:" (removed here, in `main.py`), then a [rapidfuzz](https://github.com/rapidfuzz/RapidFuzz) ratio of 95 or more. Only for titles of 5 words or more: short titles ("Scaling Laws") match unrelated papers | the ratio ÷ 100 |
 
 A `url` or `id_in_text` link can point to a paper we don't have (another day or field); a `title` link only finds our papers.
 
@@ -67,7 +67,6 @@ Run on the stories of 10/09 to 10/16 against the 112 papers of 10/09 (Hacker New
 
 | File | What it does |
 |---|---|
-| `main.py` | `run_day()`: stories → links → Items, ItemLinks → manifest |
+| `main.py` | `run_day()`: stories → links → Items, ItemLinks → manifest. `link_story()` gives a story to the shared linker |
 | `hn_client.py` | The only code that calls HN: one request per day (or half day), retries on 429 and 5xx, saves each answer |
-| `links.py` | URL, id and title matching (no network) |
-| `tests/unit/` | The linker's rules, the client against a fake API (saving, reuse, splitting, retries), and a whole run from a saved day that fails on any request |
+| `tests/unit/` | A story through the linker, the client against a fake API (saving, reuse, splitting, retries), and a whole run from a saved day that fails on any request |

@@ -1,7 +1,8 @@
 """Where every file lives in the data folder. Only this module builds data paths.
 
-Dates are the papers' submission day, never the day of the run, so re-running a day
-rewrites the same files.
+Dates name an edition (rumi_common/days.py): what arrived from the daily run's hour (RUN_TIME)
+the day before to that hour on that date; the example day and the benchmark days are submission
+days. Re-running a day rewrites the same files.
 """
 
 import os
@@ -27,16 +28,25 @@ def items_file(source: str, day: date) -> Path:
     return data_dir() / "normalized" / "items" / source / f"{day.isoformat()}.jsonl"
 
 
-def chunks_file(day: date) -> Path:
-    return data_dir() / "derived" / "chunks" / f"{day.isoformat()}.jsonl"
+def item_sources(day: date) -> list[str]:
+    """The sources that wrote items for that day, e.g. ["arxiv", "hn"]."""
+    files = (data_dir() / "normalized" / "items").glob(f"*/{day.isoformat()}.jsonl")
+    return sorted(file.parent.name for file in files)
 
 
-def figures_file(day: date) -> Path:
-    return data_dir() / "derived" / "figures" / f"{day.isoformat()}.jsonl"
+def chunks_file(source: str, day: date) -> Path:
+    """A source's chunks of that day, e.g. derived/chunks/arxiv/2026-10-09.jsonl."""
+    return data_dir() / "derived" / "chunks" / source / f"{day.isoformat()}.jsonl"
+
+
+def figures_file(source: str, day: date) -> Path:
+    """A source's figures of that day, e.g. derived/figures/arxiv/2026-10-09.jsonl."""
+    return data_dir() / "derived" / "figures" / source / f"{day.isoformat()}.jsonl"
 
 
 def figures_dir(item_id: str) -> Path:
-    """One item's image files, e.g. derived/figures/arxiv/2610.13672/ (no ":" in folder names)."""
+    """One item's image files, e.g. derived/figures/arxiv/2610.13672/ (no ":" in folder names),
+    next to its source's figures files."""
     source, local_id = item_id.split(":", 1)
     return data_dir() / "derived" / "figures" / source / local_id
 

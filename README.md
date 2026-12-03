@@ -136,7 +136,7 @@ flowchart LR
 |---|---|---|---|---|
 | | `db` | Postgres 17 with pgvector: stores the papers and their embedded chunks. Keeps running | | Docker volume `pgdata` |
 | 1 | [`ingest_papers`](src/ingest_papers/) | Lists the day's NLP and machine learning papers on arXiv (cs.CL, cs.LG, cs.AI, cs.IR, stat.ML), then downloads each paper's HTML, or its PDF if it has no HTML | arXiv (`export.arxiv.org`) | `raw/arxiv/<day>/`, `normalized/items/arxiv/<day>.jsonl` |
-| 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` |
+| 2 | [`process_papers`](src/process_papers/) | Converts each paper with Docling, cuts it into chunks of at most 512 tokens, and lists its figures. Works offline | Step 1's files | `derived/chunks/arxiv/<day>.jsonl`, `derived/figures/arxiv/<day>.jsonl` |
 | 3 | [`index`](src/index/) | Embeds each chunk with Qwen3-Embedding-0.6B on a cloud GPU (an NVIDIA L4 on Cloud Run), then loads the papers, chunks and figures into `db` | The items (step 1), chunks and figures (step 2) | Tables `items`, `chunks` and `figures` in `db` |
 
 Each container's README, linked above, gives its settings, design choices and known limits.
@@ -159,6 +159,7 @@ src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
   ingest_papers/       arXiv → raw downloads + normalized items
   ingest_hn/           Hacker News stories → links to the papers they discuss
+  load_posts/          posts about papers, from every source → Postgres
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search), or on the CPU in make app without the GPU key
@@ -496,14 +497,16 @@ The API returns the papers with their reasons and cited passages, the trace of t
 
 ## Data and versions
 
-All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every paper submitted on `RUMI_DAY` in `ingest_papers`' categories (about 330 a day; the run documented here was cs.CL only, 112 papers on 2026-10-09), so re-running a day rewrites the same files.
+All pipeline data lives in `data/`, mounted at `/data` in every container. A run processes every paper submitted on `RUMI_DAY` in `ingest_papers`' categories (about 330 a day; the run documented here was cs.CL only, 112 papers on 2026-10-09), so re-running a day rewrites the same files. That day is a calendar day in UTC; the daily run sets `RUMI_DAY_KIND=edition` instead, for what arrived between two daily runs (`src/common/rumi_common/days.py`).
 
 | Layer | Path | Contents |
 |---|---|---|
 | raw | `raw/<source>/<day>/` | Downloads exactly as received (API responses, HTML, PDF) |
 | normalized | `normalized/items/<source>/<day>.jsonl` | One `Item` per line (title, abstract, authors, …) |
-| derived | `derived/chunks/<day>.jsonl`, `derived/figures/<day>.jsonl` | Chunks to embed; figures (caption, and the image's arXiv address or a file path) |
+| derived | `derived/chunks/<source>/<day>.jsonl`, `derived/figures/<source>/<day>.jsonl` | Chunks to embed; figures (caption, and the image's arXiv address or a file path). One file per source, like the items |
 | manifests | `manifests/<step>/<run_id>.json` | One per step run |
+
+Chunks and figures used to be one file per day (`derived/chunks/<day>.jsonl`). To index such a day again, move its two files under `arxiv/` first ([`index`'s README](src/index/README.md#inputs-and-outputs)).
 
 The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
 
@@ -532,8 +535,8 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
     {"path": "raw/arxiv/2026-10-09", "sha256": "cdc8e100…"}
   ],
   "outputs": [
-    {"path": "derived/chunks/2026-10-09.jsonl", "sha256": "afbb2ee6…", "records": 267},
-    {"path": "derived/figures/2026-10-09.jsonl", "sha256": "15cce95e…", "records": 7}
+    {"path": "derived/chunks/arxiv/2026-10-09.jsonl", "sha256": "afbb2ee6…", "records": 267},
+    {"path": "derived/figures/arxiv/2026-10-09.jsonl", "sha256": "15cce95e…", "records": 7}
   ]
 }
 ```
@@ -548,7 +551,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
   |---|---|---|
   | `ingest_papers` | arXiv: the day's listing, then each paper at the version listed (`<id>v<n>`), so a re-run gets the same files even if the authors post a new version. It has no input file: the checksum of the raw folder it writes pins down what it downloaded | Day, categories, `max_papers` |
   | `process_papers` | The items file and raw folder written by `ingest_papers` | Tokenizer (model and revision), chunking settings, Docling version |
-  | `index` | The items, chunks and figures files | Embedding model, revision, dtype, dimensions, and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
+  | `index` | The items, chunks and figures files of each source | Embedding model, revision, dimensions, items per source, the sources that failed, and, when it embedded any chunk, the dtype and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
 
 - Every record, and every database row, carries the `run_id` of the run that wrote it, so any output leads to its manifest:
 

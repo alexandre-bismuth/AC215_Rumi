@@ -1,6 +1,6 @@
 # index
 
-Embeds each chunk of a day's papers with Qwen3-Embedding-0.6B (or the fine-tuned model `embed` serves) and loads the papers and chunks into Postgres + pgvector, where the API searches them by meaning (vectors).
+Embeds each chunk of a day's items with Qwen3-Embedding-0.6B (or the fine-tuned model `embed` serves) and loads the items and chunks into Postgres + pgvector, where the API searches them by meaning (vectors). The items are those with their own page (`STANDALONE_KINDS`): arXiv's papers today, a lab's announcements later. Posts about them are `load_posts`'s.
 
 The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Run, when `EMBED_URL` is set (the default in Compose), and on this machine's CPU otherwise.
 
@@ -8,13 +8,20 @@ The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Ru
 
 | | Where | Format |
 |---|---|---|
-| Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records |
-| Reads | `derived/chunks/<day>.jsonl` | `Chunk` records |
-| Reads | `derived/figures/<day>.jsonl` | `Figure` records |
-| Writes | Postgres tables `items`, `chunks` and `figures` | one row per paper / per chunk / per figure with a URL, each with this run's `run_id` |
-| Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, dtype, and where it ran in `params`) |
+| Reads | `normalized/items/<source>/<day>.jsonl` | `Item` records, for every source that wrote that day; arXiv's is required, even empty |
+| Reads | `derived/chunks/<source>/<day>.jsonl` | `Chunk` records: required from every source with papers or announcements that day, empty if it has none |
+| Reads | `derived/figures/<source>/<day>.jsonl` | `Figure` records: required likewise, empty if it has none |
+| Writes | Postgres tables `items`, `chunks` and `figures` | one row per item / per chunk / per figure with a URL, each with this run's `run_id` |
+| Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, items per source and the sources that failed in `params`; dtype and where it embedded too, unless the day had no chunk to embed) |
 
-Re-running a day replaces that day's rows in one transaction.
+A new source needs no change here: it writes its files, and `index` loads them. Each source is read, embedded, then loaded in its own transaction, which replaces that source's rows of the day and leaves other sources alone. A source whose files are missing or broken (a record that doesn't fit, a chunk whose item is missing or whose id doesn't start with its item's) or whose rows Postgres refuses keeps its old rows; the others load, then the run fails so it is noticed. If `embed` fails, the sources already loaded stay, those with chunks left to embed are reported as not loaded, and those with none still load.
+
+```bash
+# A day processed before chunks and figures were filed by source fails until its two files are moved:
+mkdir -p data/derived/chunks/arxiv data/derived/figures/arxiv
+mv data/derived/chunks/2026-10-09.jsonl data/derived/chunks/arxiv/
+mv data/derived/figures/2026-10-09.jsonl data/derived/figures/arxiv/
+```
 
 Two more modes change the model of every stored vector (next section): `--reembed` reads `chunks` and writes `chunks.embedding_next`, and `--switch` swaps the two vector columns.
 
@@ -54,7 +61,7 @@ EMBED_URL=https://next---embed-924630456969.us-east4.run.app \
 uv run python main.py --switch
 ```
 
-Each vector column names its model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`), which stays with the column when it is renamed. A day is indexed only if `embedding`'s model is the one `index` is set to, so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it.
+Each vector column names its model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`), which stays with the column when it is renamed. A day is indexed only if `embedding`'s model is the one `index` is set to (checked once, before any source loads), so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it.
 
 Profiles need nothing: their stored vectors carry their model and are recomputed when the API's model changes.
 
@@ -82,7 +89,8 @@ Profiles need nothing: their stored vectors carry their model and are recomputed
 - **Postgres + pgvector, not Chroma**: one database for papers, chunks and later users, with vector and keyword search in one SQL query. Self-hosted Chroma can't rank by keywords, so hybrid search would need a second store kept in sync.
   - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words. `/search` is vector only; the home page matches labs with it (`src/api/home.py`).
   - An index on `items(day)`, since every search filters on one day. `details` is never NULL (`{}` when a paper has none).
-- **Papers are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files.
+- **Items are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files. Paper fields (`categories`) come from `PaperDetails` only: an announcement has none (`{}`).
+- **One transaction per source**, as in `load_posts`: a re-run of arXiv's day must not delete another source's day, and a broken source must not keep the others out. A source's files are checked before its chunks are embedded, so a broken file costs no GPU time. A missing chunks or figures file is an error, not an empty one: loading would empty that source's day of search. `embed` failing isn't retried for the sources after it, since it would fail them too; each source is loaded as soon as it is embedded, in a transaction committed when it ends, so the ones before keep their new rows and the API can read them meanwhile.
 - **Figures with a URL only**: the paper page shows images by their address, so a figure that has only a file (drawn inside the HTML, or cropped from a PDF) waits until it has one. On 2026-11-16, 2,673 of 3,028 figures had an arXiv URL, covering 385 of the 442 papers. A figure's `number` is stored so the API can show a paper's first figures in order (Figure 10 after Figure 3).
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.
 - **A second column for a new model, not a second table or database**: the re-embed needs no day files and leaves live searches alone, and the switch is a rename, so searches never see vectors from two models. Only one HNSW index at a time: two would double the index's share of the database's ~0.6 GB of memory. Between the swap and the end of the rebuild, searches compare every chunk of the day exactly, which Postgres does at one day's size anyway.
@@ -91,16 +99,17 @@ Profiles need nothing: their stored vectors carry their model and are recomputed
 ## Tests
 
 - **Unit tests** (`tests/unit/`), with no network, database or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login.
-- **Tests on a real Postgres** (`tests/integration/`), for changing the model. CI starts a throwaway database; locally they are skipped unless `TEST_DATABASE_URL` is set (instructions at the top of the file). Each test creates its own schema and drops it.
+- **Tests on a real Postgres** (`tests/integration/`): the made-up day of `tests/day.py` loaded source by source, and changing the model. CI starts a throwaway database; locally they are skipped unless `TEST_DATABASE_URL` is set (the command is at the top of each file). Each test creates its own schema and drops it.
 
-`uv run pytest --cov` reports **94%** of `main.py` with the database (69% without).
+`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (81% without).
 
 - **Tested:**
   - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number;
   - calling `embed`: at most 256 chunks per request, in order; retried when Cloud Run is briefly unavailable or unreachable, and stopped after 3 failures; a fresh token on every request, from a teammate's own login or from a service account (for `embed`'s address); refusing an `embed` that serves another model; the model read from `EMBED_MODEL`;
   - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
-  - `run_day` end to end: the schema first, then the live model's check, then the day's `DELETE` and the inserts of papers, chunks (each with its vector) and figures in one transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
+  - `run_day` end to end: the schema first, then the live model's check, then each source's `DELETE` and the inserts of its items, chunks (each with its vector) and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
+  - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk or figure whose item is missing or whose id names another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code;
+  - the `--reembed` and `--switch` flags, which run instead of the day;
   - refusing a day when the live vectors come from another model;
   - on Postgres: the first day names the live model; `--reembed` fills `embedding_next` and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, rebuilds the HNSW index, and makes a day indexed with the old model fail; `--switch` again goes back; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing.
-- **Not tested on Postgres:** `run_day`'s `DELETE` and inserts (the fake connection checks which statements run, with which values and in which order). Every pipeline run (`make run`) loads a real day into Postgres.
-- **Also not tested:** the `if __name__ == "__main__":` lines (logging setup, the mode flags, reading `RUMI_DAY`).
+- **Also not tested:** the `if __name__ == "__main__":` line, which passes the command line's flags to `main()`.

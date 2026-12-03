@@ -37,12 +37,12 @@ services:
       dockerfile: ingest_papers/Dockerfile
       args:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
-    env_file: .env # RUMI_DAY, RUMI_MAX_PAPERS and ARXIV_CONTACT_EMAIL
+    env_file: .env # RUMI_DAY, RUMI_DAY_KIND, RUMI_MAX_PAPERS and ARXIV_CONTACT_EMAIL
     volumes:
       - ./data:/data
 
   # Links the day's Hacker News stories to that week's papers (src/ingest_hn/README.md).
-  # Not part of make run: run it a day or two later, once points settle:
+  # Not part of make run: run it a day or two later, once points settle, then load_posts:
   #   docker compose run --rm ingest_hn
   ingest_hn:
     build:
@@ -53,7 +53,27 @@ services:
     env_file: .env # RUMI_DAY
     volumes:
       - ./data:/data
-    profiles: [hn] # started only when named
+    profiles: [posts] # started only when named
+
+  # Loads the day's posts about papers into db, from every source that wrote some: today
+  # ingest_hn (src/load_posts/README.md). Not part of make run: after the sources,
+  #   docker compose run --rm load_posts
+  load_posts:
+    build:
+      context: src
+      dockerfile: load_posts/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    env_file: .env # RUMI_DAY
+    environment:
+      DATABASE_URL: postgresql://rumi@db:5432/rumi # password read from /secrets
+    volumes:
+      - ./data:/data
+      - ../secrets:/secrets:ro # postgres_password
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: [posts] # started only when named
 
   # Converts the day's papers with Docling into chunks and figures
   # (src/process_papers/README.md). Offline: its models are in the image.

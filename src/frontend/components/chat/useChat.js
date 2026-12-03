@@ -11,7 +11,6 @@ import { readEvents } from "./readEvents";
 const NETWORK = "Rumi's server isn't answering. Check your connection, then try again.";
 const REFUSED = {
   403: "The chat is off for your account. Reload the page to see why.",
-  404: "This paper is no longer in Rumi.",
   502: NETWORK,
   503: "Rumi can't answer right now. Try again in a minute.",
 };
@@ -26,7 +25,8 @@ function nextEnd(received, shown, complete) {
   return shown + words.slice(0, Math.max(1, Math.ceil(words.length / 8))).join("").length;
 }
 
-export function useChat(itemId, initial) {
+// kind: "paper" or "announcement", for the message when the item is gone.
+export function useChat(itemId, initial, kind = "paper") {
   const router = useRouter();
   const pathname = usePathname();
   const [mode, setMode] = useState("paper");
@@ -143,7 +143,7 @@ export function useChat(itemId, initial) {
       const state = refusal?.detail?.state;
       if (state) setAccess((current) => ({ ...current, state }));
       const notice = response.status === 429 ? "limit" : state ? "off" : null;
-      update(setNotices, m, notice ?? REFUSED[response.status] ?? REFUSED[503]);
+      update(setNotices, m, notice ?? (response.status === 404 ? `This ${kind} is no longer in Rumi.` : REFUSED[response.status]) ?? REFUSED[503]);
       end = { status: "failed" };
       return finish();
     }

@@ -37,8 +37,8 @@ def test_a_run_writes_chunks_figures_and_a_manifest(tmp_path, monkeypatch, word_
 
     main.run_day(date(2026, 10, 9))
 
-    chunks = read_jsonl(tmp_path / "derived/chunks/2026-10-09.jsonl", Chunk)
-    figures = read_jsonl(tmp_path / "derived/figures/2026-10-09.jsonl", Figure)
+    chunks = read_jsonl(tmp_path / "derived/chunks/arxiv/2026-10-09.jsonl", Chunk)
+    figures = read_jsonl(tmp_path / "derived/figures/arxiv/2026-10-09.jsonl", Figure)
     assert chunks and all(c.item_id == "arxiv:2610.00001" for c in chunks)
     assert [(f.url, f.path) for f in figures] == [
         ("https://arxiv.org/html/2610.00001v1/x1.png", None),
@@ -82,7 +82,7 @@ def test_a_paper_that_fails_is_skipped_and_the_day_goes_on(tmp_path, monkeypatch
 
     monkeypatch.setattr(main.convert, "convert_html", unusual_paper)
     main.run_day(date(2026, 10, 9))
-    chunks = read_jsonl(tmp_path / "derived/chunks/2026-10-09.jsonl", Chunk)
+    chunks = read_jsonl(tmp_path / "derived/chunks/arxiv/2026-10-09.jsonl", Chunk)
     assert {c.item_id for c in chunks} == {"arxiv:2610.00001", "arxiv:2610.00003"}
 
 
@@ -97,4 +97,4 @@ def test_most_papers_failing_stops_before_writing_the_day(tmp_path, monkeypatch,
     monkeypatch.setattr(main.convert, "convert_html", broken)
     with pytest.raises(SystemExit, match="2 of 2 papers failed"):
         main.run_day(date(2026, 10, 9))
-    assert not (tmp_path / "derived/chunks/2026-10-09.jsonl").exists()
+    assert not (tmp_path / "derived/chunks/arxiv/2026-10-09.jsonl").exists()

@@ -1,6 +1,9 @@
 [
   {
     "id": "arxiv:2501.12948",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2501.12948",
     "section": "must_see",
     "category": "cs.CL",
     "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
@@ -15,6 +18,9 @@
   },
   {
     "id": "arxiv:2505.09388",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2505.09388",
     "section": "must_see",
     "category": "cs.CL",
     "title": "Qwen3 Technical Report",
@@ -33,6 +39,9 @@
   },
   {
     "id": "arxiv:2506.05176",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2506.05176",
     "section": "relevant",
     "category": "cs.CL",
     "title": "Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models",
@@ -60,6 +69,9 @@
   },
   {
     "id": "arxiv:2004.07180",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2004.07180",
     "section": "relevant",
     "category": "cs.CL",
     "title": "SPECTER: Document-level Representation Learning using Citation-informed Transformers",
@@ -80,6 +92,9 @@
   },
   {
     "id": "arxiv:2112.01488",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2112.01488",
     "section": "relevant",
     "category": "cs.IR",
     "title": "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction",
@@ -100,6 +115,9 @@
   },
   {
     "id": "arxiv:2211.13308",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2211.13308",
     "section": "relevant",
     "category": "cs.CL",
     "title": "SciRepEval: A Multi-Format Benchmark for Scientific Document Representations",
@@ -120,6 +138,9 @@
   },
   {
     "id": "arxiv:2306.05685",
+    "kind": "paper",
+    "source": "arxiv",
+    "url": "https://arxiv.org/abs/2306.05685",
     "section": "relevant",
     "category": "cs.CL",
     "title": "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
@@ -145,5 +166,22 @@
     "description": "Studies how well strong LLMs agree with human preferences when used as judges, and their biases.",
     "abstract": "[Mock data] The verbatim arXiv abstract goes here; see the arXiv page.",
     "figures": []
+  },
+  {
+    "id": "openai:new-embedding-models-and-api-updates",
+    "kind": "announcement",
+    "source": "openai",
+    "url": "https://openai.com/index/new-embedding-models-and-api-updates/",
+    "section": "relevant",
+    "category": "",
+    "title": "New embedding models and API updates",
+    "authors": [],
+    "summary": "Introduces two new embedding models, text-embedding-3-small and text-embedding-3-large, at lower prices, with shorter embeddings on request.",
+    "submitted_date": "2024-01-25",
+    "description": "Introduces two new embedding models, text-embedding-3-small and text-embedding-3-large, at lower prices, with shorter embeddings on request.",
+    "abstract": "[Mock data] The announcement's first lines go here; see OpenAI's page.",
+    "figures": [],
+    "reason_short": "Placeholder: new embedding models from a lab.",
+    "reason_long": "Placeholder: commercial embedding models you could compare your own against."
   }
 ]

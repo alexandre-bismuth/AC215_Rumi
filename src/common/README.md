@@ -4,10 +4,12 @@ Code every service shares, so services agree on what their files contain and whe
 
 | Module | What it holds |
 |---|---|
-| `schemas.py` | The records steps exchange: `Item`, `Chunk`, `Figure` |
-| `paths.py` | Where every file lives in the data folder |
+| `schemas.py` | The records steps exchange: `Item`, `Chunk`, `Figure`, `ItemLink` |
+| `paths.py` | Where every file lives in the data folder, and which sources wrote a day. Items, chunks, figures and links are one file per source and day (`derived/chunks/<source>/<day>.jsonl`); an item's figure images sit next to its source's figures files (`derived/figures/arxiv/<id>/`) |
 | `jsonl.py` | `write_jsonl` / `read_jsonl`: one record per line |
 | `manifest.py` | `Run`: a manifest per step run, recording the files it read and wrote and the code version |
+| `links.py` | Which papers a post is about (`link_post`): by URL, by an id in its text, then by title. For any site whose posts discuss papers; `ingest_hn` is the first |
+| `days.py` | What a day is: an edition, from the daily run's hour (`RUN_TIME`, 8:00 am Eastern) the day before to that hour on the day (`edition_window`) |
 
 A model is added here only when a second service needs it; until then it stays in the one service that uses it.
 
@@ -29,8 +31,8 @@ run = Run("process_papers", params={"day": day.isoformat()})
 run.add_input(paths.items_file("arxiv", day))
 items = read_jsonl(paths.items_file("arxiv", day), Item)
 chunks = [Chunk(..., run_id=run.run_id) for item in items]
-write_jsonl(paths.chunks_file(day), chunks)
-run.add_output(paths.chunks_file(day))
+write_jsonl(paths.chunks_file("arxiv", day), chunks)
+run.add_output(paths.chunks_file("arxiv", day))
 run.save()
 ```
 

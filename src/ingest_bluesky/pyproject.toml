@@ -1,0 +1,29 @@
+[project]
+name = "ingest-bluesky"
+version = "0.1.0"
+description = "Fetch one day of Bluesky posts commenting on our papers and link them to the papers"
+requires-python = "==3.12.*"
+dependencies = [
+    "httpx>=0.28",
+    "rumi-common",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+
+[tool.uv]
+package = false  # a script to run, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]  # lets tests import the modules next to main.py, and tests/fake.py
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 70  # percent: below it, make test fails

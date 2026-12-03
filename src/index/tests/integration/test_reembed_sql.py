@@ -63,10 +63,10 @@ def database(tmp_path, monkeypatch):
                     section_path=["Intro"], text=f"text {n}", text_for_embedding=f"text {n}",
                     n_tokens=2, run_id="process-x") for n in range(5)]  # fmt: skip
     write_jsonl(paths.items_file("arxiv", DAY), [item])
-    write_jsonl(paths.chunks_file(DAY), chunks)
-    write_jsonl(paths.figures_file(DAY), [])
+    write_jsonl(paths.chunks_file("arxiv", DAY), chunks)
+    write_jsonl(paths.figures_file("arxiv", DAY), [])
     monkeypatch.setattr(main, "embed", lambda chunks: [unit(0) for _ in chunks])
-    main.run_day(DAY)
+    assert main.run_day(DAY) == []  # every source loaded
     yield
     with REAL_CONNECT(TEST_DATABASE_URL, autocommit=True) as conn:
         conn.execute("DROP SCHEMA reembed_test CASCADE")

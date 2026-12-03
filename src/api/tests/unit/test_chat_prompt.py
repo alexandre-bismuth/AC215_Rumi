@@ -7,7 +7,8 @@ import sources
 from models import Item
 
 PAPER = Item(
-    id="arxiv:2610.00001", section="relevant", category="cs.CL", title="A Paper",
+    id="arxiv:2610.00001", kind="paper", source="arxiv", url="https://arxiv.org/abs/2610.00001",
+    section="relevant", category="cs.CL", title="A Paper",
     authors=["Ada Lovelace", "Alan Turing"], summary="", description="",
     abstract="We study things.", submitted_date="2026-10-09",
 )  # fmt: skip
@@ -105,12 +106,12 @@ def test_sources_are_cut_in_all_at_the_cap(monkeypatch):
 
 def test_the_paper_comes_before_what_is_the_users_own():
     # The same beginning for every user of a paper, so Gemini can reuse it from its cache.
-    prompt = chat.system_prompt("PAPER TEXT", "USER TEXT", "expert", "research")
-    assert prompt.startswith(chat.RULES)
+    prompt = chat.system_prompt(PAPER, "PAPER TEXT", "USER TEXT", "expert", "research")
+    assert prompt.startswith(chat.RULES.format(noun="paper", short="abstract", what="arXiv paper"))
     assert (
         prompt.index("PAPER TEXT")
         < prompt.index("USER TEXT")
-        < prompt.index(chat.MODES["research"])
+        < prompt.index(chat.MODES["research"].format(noun="paper"))
     )
     assert chat.LEVELS["expert"] in prompt
 
@@ -131,3 +132,40 @@ def test_the_history_alternates_and_starts_with_a_question(rows, roles):
     turns = chat.history(conn, 1)
     assert [t["role"] for t in turns] == roles
     assert turns[-1]["parts"] == [{"text": rows[-1][1]}]
+
+
+NEWS = Item(
+    id="openai:new-models", kind="announcement", source="openai", url="https://openai.com/index/x/",
+    section="relevant", category="", title="New models", authors=[], summary="", description="",
+    abstract="Two new models.", submitted_date="2024-01-25",
+)  # fmt: skip
+
+
+def test_an_arxiv_paper_is_named_as_before():
+    text, _, _ = chat.paper_text(FakeConn(chunks=[]), PAPER)
+    assert text.startswith(
+        "Title: A Paper\nAuthors: Ada Lovelace, Alan Turing\n"
+        "arXiv 2610.00001, cs.CL, submitted 2026-10-09\n\nAbstract: We study things."
+    )
+    prompt = chat.system_prompt(PAPER, text, "USER", "practitioner", "paper")
+    assert prompt.startswith("You are Rumi, a research assistant. A researcher is reading the "
+                             "arXiv paper below")  # fmt: skip
+    assert "Don't cite the abstract." in prompt and "# The paper\n" in prompt
+
+
+def test_an_announcement_is_never_called_an_arxiv_paper():
+    text, sections, full = chat.paper_text(FakeConn(chunks=[]), NEWS)
+    assert sections == [] and not full
+    assert text == (
+        "Title: New models\nOpenAI announcement, published 2024-01-25\n\n"
+        "Excerpt: Two new models.\n\nOnly the excerpt is available: say so if a question needs more."
+    )
+    prompt = chat.system_prompt(NEWS, text, "USER", "practitioner", "research")
+    assert "arXiv" not in prompt and "paper" not in prompt
+    assert "reading the OpenAI announcement below" in prompt
+    assert "# The announcement\n" in prompt and "specific to this announcement." in prompt
+
+
+def test_braces_in_the_texts_are_kept():
+    prompt = chat.system_prompt(NEWS, "f(x) = {a, b}", "My {set}", "expert", "paper")
+    assert "f(x) = {a, b}" in prompt and "My {set}" in prompt

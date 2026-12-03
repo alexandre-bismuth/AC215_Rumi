@@ -19,16 +19,16 @@ export default async function SearchPage({ searchParams }) {
   const q = queryOf(await searchParams);
   return (
     <Page>
-      <PageTitle lead="Papers by title, author or topic, from every day Rumi has read.">Search</PageTitle>
+      <PageTitle lead="Items by title, author or topic, from every day Rumi has read.">Search</PageTitle>
       <form role="search" action="/search" className="mt-6 flex max-w-2xl gap-2">
-        <label htmlFor="search-page-q" className="sr-only">Search papers, topics and authors</label>
+        <label htmlFor="search-page-q" className="sr-only">Search items, topics and authors</label>
         <input
           id="search-page-q"
           name="q"
           type="search"
           defaultValue={q}
           autoFocus={!q}
-          placeholder="Search papers, topics, authors"
+          placeholder="Search items, topics, authors"
           className="h-11 min-w-0 flex-1 rounded-md border border-edge bg-raised px-3 text-body text-ink placeholder:text-grey"
         />
         <Button type="submit" variant="primary">Search</Button>
@@ -69,7 +69,7 @@ async function Results({ q }) {
   }
   if (found.length === 0) {
     return (
-      <EmptyState title={`No paper matches “${q}”`}>
+      <EmptyState title={`No item matches “${q}”`}>
         Try a word from a title, an author&apos;s last name, or a topic such as “speech recognition”.
       </EmptyState>
     );
@@ -77,7 +77,7 @@ async function Results({ q }) {
   return (
     <>
       <p role="status" className="mb-4 text-body text-grey">
-        {countOf(found.length, "paper")}, best matches first.
+        {countOf(found.length, "item")}, best matches first.
       </p>
       <PaperGrid items={found} footnote={(item) => item.submitted_date && dateName(item.submitted_date)} />
     </>

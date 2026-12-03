@@ -11,6 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1"
 
+# The kinds of item with a page of their own, which index loads to be ranked and searched (no
+# source writes announcements yet). Every other kind is a post: a pointer to such an item (a
+# Hacker News story about a paper), which load_posts loads.
+STANDALONE_KINDS = {"paper", "announcement"}
+
 
 class Record(BaseModel):
     # An unknown field is an error, so typos fail loudly instead of being dropped.
@@ -33,20 +38,23 @@ class PaperDetails(Record):
 
 
 class PostDetails(Record):
-    """A post on a discussion site, e.g. a Hacker News story."""
+    """A post about papers on any site: a Hacker News story, a blog post, a review. None where
+    the site has no such thing (a blog post has no points) or doesn't say."""
 
-    author: str
-    points: int  # upvotes when we fetched it; they keep growing for a day or two
-    comments: int
+    author: str | None
+    points: int | None  # upvotes when we fetched it; they keep growing for a day or two
+    comments: int | None
     discussion_url: str  # the post's own page, e.g. https://news.ycombinator.com/item?id=1
     fetched_at: datetime  # when points and comments were read
 
 
 class Item(PipelineRecord):
-    """Anything we can recommend: papers, and posts that discuss them."""
+    """Anything we can show: papers and announcements, which have their own page, and the posts
+    about them from any site."""
 
     item_id: str = Field(pattern=r"^[a-z]+:\S+$")  # "<source>:<id>", e.g. "arxiv:2610.13672"
-    kind: Literal["paper", "review", "post", "comment", "webpage"]
+    # paper, announcement (a lab's or a company's): standalone. The others are posts.
+    kind: Literal["paper", "announcement", "review", "post", "comment", "webpage"]
     source: str  # e.g. "arxiv"
     title: str
     text: str  # the abstract, for a paper
@@ -81,8 +89,8 @@ class Figure(PipelineRecord):
 
 
 class ItemLink(PipelineRecord):
-    """An edge between two items, e.g. a post that discusses a paper. Linking is its own step,
-    re-run and scored on its own, so each link records how it was found."""
+    """An edge between two items, e.g. a post that discusses a paper or an announcement. Linking
+    is its own step, re-run and scored on its own, so each link records how it was found."""
 
     src_item: str  # e.g. "hn:41234567"
     dst_item: str  # e.g. "arxiv:2610.13672"

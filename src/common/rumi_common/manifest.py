@@ -3,7 +3,7 @@
     run = Run("process_papers", params={"day": "2026-10-09"})
     run.add_input(paths.items_file("arxiv", day))
     ...  # write the chunks, each with run_id=run.run_id
-    run.add_output(paths.chunks_file(day))
+    run.add_output(paths.chunks_file("arxiv", day))
     run.save()
 
 save() writes data/manifests/<step>/<run_id>.json. A step that crashes never reaches save(),

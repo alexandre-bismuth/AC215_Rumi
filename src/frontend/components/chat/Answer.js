@@ -1,7 +1,8 @@
 // One answer of the chat, as Markdown: paragraphs, lists, bold, code and tables, math rendered by
-// KaTeX, and the model's citations of the paper's sections ("[S3]") as links to that section on
-// arXiv. react-markdown builds React elements and ignores raw HTML, so an answer can't inject
-// markup. Images are dropped: a paper's text could ask the model for an image whose URL leaks data.
+// KaTeX, and the model's citations of the item's sections ("[S3]") as links to that section on
+// arXiv, or for an item from elsewhere, to its page. react-markdown builds React elements and
+// ignores raw HTML, so an answer can't inject markup. Images are dropped: a paper's text could ask
+// the model for an image whose URL leaks data.
 "use client";
 
 import katex from "katex";
@@ -46,6 +47,14 @@ function arxivAnchor(title) {
   return appendix[3] ? `A${letter}.SS${appendix[3]}` : `A${letter}`;
 }
 
+// Where a cited section opens: on arXiv, that section of the paper's HTML version
+// (arxiv.org/abs/<id> becomes arxiv.org/html/<id>); for an item from elsewhere, its own page.
+function sectionHref(item, title) {
+  if (item.source !== "arxiv") return item.url;
+  const anchor = arxivAnchor(title);
+  return `${item.url.replace("/abs/", "/html/")}${anchor ? `#${anchor}` : ""}`;
+}
+
 function TeX({ tex, display }) {
   // Bad LaTeX shows as its source in red instead of breaking the answer; trust stays off, so
   // \href and the like can't make links.
@@ -57,7 +66,7 @@ function TeX({ tex, display }) {
   );
 }
 
-export default function Answer({ text, titles, arxivId }) {
+export default function Answer({ text, titles, item }) {
   // How each Markdown element is drawn. Tailwind's reset removes the browser's own spacing and
   // list markers, so they are set here; only the theme's sizes exist (15 px text, 13 px code).
   const components = {
@@ -91,14 +100,13 @@ export default function Answer({ text, titles, arxivId }) {
     },
     a: ({ href = "", children }) => {
       if (href.startsWith("#cite-")) {
-        const anchor = arxivAnchor(String(children));
         return (
           <a
-            href={`https://arxiv.org/html/${arxivId}${anchor ? `#${anchor}` : ""}`}
+            href={sectionHref(item, String(children))}
             target="_blank"
             rel="noreferrer"
             className="mx-0.5 inline-block rounded-full border border-edge px-2 align-baseline text-meta text-grey no-underline hover:text-ink"
-            aria-label={`Section ${children}, on arXiv (opens in a new tab)`}
+            aria-label={`Section ${children}, on ${item.source_name} (opens in a new tab)`}
           >
             § {children}
           </a>

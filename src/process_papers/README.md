@@ -21,8 +21,8 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 uv run python main.py
 |---|---|---|
 | Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records (which papers, HTML or PDF) |
 | Reads | `raw/arxiv/<day>/` | HTML or PDF of each paper |
-| Writes | `derived/chunks/<day>.jsonl` | `Chunk` records |
-| Writes | `derived/figures/<day>.jsonl` | `Figure` records: id, caption, and the image's arXiv `url`, or a `path` when it has none |
+| Writes | `derived/chunks/arxiv/<day>.jsonl` | `Chunk` records |
+| Writes | `derived/figures/arxiv/<day>.jsonl` | `Figure` records: id, caption, and the image's arXiv `url`, or a `path` when it has none |
 | Writes | `derived/figures/arxiv/<id>/fig<N>.<ext>` | Only figures with no URL: drawn inside the HTML (SVG) or cropped from a PDF (PNG) |
 | Writes | `manifests/process_papers/<run_id>.json` | Inputs and outputs with checksums, parameters, code version |
 

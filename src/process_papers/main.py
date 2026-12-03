@@ -1,7 +1,7 @@
 """process_papers: one day of downloaded papers -> Chunks and Figures.
 
 Reads:  normalized/items/arxiv/<day>.jsonl and raw/arxiv/<day>/ (HTML or PDF)
-Writes: derived/chunks/<day>.jsonl, derived/figures/<day>.jsonl,
+Writes: derived/chunks/arxiv/<day>.jsonl, derived/figures/arxiv/<day>.jsonl,
         derived/figures/arxiv/<id>/fig<N>.<ext> (figures with no URL), plus a run manifest
 
 For each paper:
@@ -131,10 +131,11 @@ def run_day(day: date) -> None:
     # Most papers failing is a bug, not bad papers: stop before index loads a near-empty day.
     if len(failed) > len(items) / 2:
         raise SystemExit(f"{len(failed)} of {len(items)} papers failed: see the errors above")
-    write_jsonl(paths.chunks_file(day), chunks)
-    write_jsonl(paths.figures_file(day), figures)
-    run.add_output(paths.chunks_file(day))
-    run.add_output(paths.figures_file(day))
+    chunks_file, figures_file = paths.chunks_file("arxiv", day), paths.figures_file("arxiv", day)
+    write_jsonl(chunks_file, chunks)
+    write_jsonl(figures_file, figures)
+    run.add_output(chunks_file)
+    run.add_output(figures_file)
     log.info("Chunks: %d. Figures: %d. Failed: %s", len(chunks), len(figures), failed or "none")
     log.info("wrote %s", run.save())
 

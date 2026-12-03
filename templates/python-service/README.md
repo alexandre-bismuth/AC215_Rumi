@@ -7,7 +7,7 @@ One paragraph: what this step does and why it exists.
 | | Path (under `data/`) | Format |
 |---|---|---|
 | Reads | `normalized/items/arxiv/<day>.jsonl` | `Item` records |
-| Writes | `derived/chunks/<day>.jsonl` | `Chunk` records |
+| Writes | `derived/chunks/arxiv/<day>.jsonl` | `Chunk` records |
 | Writes | `manifests/my_step/<run_id>.json` | run manifest |
 
 ## Run
