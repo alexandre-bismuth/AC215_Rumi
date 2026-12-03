@@ -119,7 +119,9 @@ def run_lab(lab: Lab, web: Web, day: date, count, run_id: str, refresh: bool,
             counts["seen"] += 1
             iid = item_id(lab, entry.url)
             reason = "shown the day before" if iid in before else None
-            reason = reason or left_out(lab, entry.url, entry.title, entry.categories)
+            reason = reason or left_out(
+                lab, entry.url, entry.title, entry.categories, entry.description
+            )
             if reason:
                 counts[reason] += 1
                 continue

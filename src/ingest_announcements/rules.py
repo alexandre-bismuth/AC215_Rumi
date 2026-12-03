@@ -26,16 +26,28 @@ TITLE_RULES = {
     # "Partner" as a verb or "partnership", never the noun alone ("Benefit Street Partners",
     # "Your Experts Have Partners").
     "business": r"\bpartner(?:s)? (?:with|to)\b|\bpartnerships?\b|\bpartnering\b"
+    r"|\bpartner (?:network|program|programme|hub)\b|^[\w.-]+ x (?-i:[A-Z])"  # "Mistral x HUMAIN"
     r"|\bjoin forces\b|\bcollaborate(?:s)? (?:with|to)\b|\bacquires?\b|\bacquisition\b"
     r"|\braises?\b.*(?:€|\$|£|billion|million|series)|\bmou\b|\balliance\b|\boffices?\b",
     "guide": r"^how to\b|\bguide\b|\btutorial\b",
 }
 _TITLE = {reason: re.compile(rule, re.IGNORECASE) for reason, rule in TITLE_RULES.items()}
+# A partnership the title doesn't name, in the feed's own summary of the post: "UK government
+# partners with Google DeepMind", "Google and AIM launched ...", "Mistral and Mozilla team up".
+# Verbs only: "partnerships" alone is how safety and product posts list their means.
+SUMMARY_BUSINESS = re.compile(
+    r"\bpartner(?:s|ing)? with\b|\bpartnering to\b|\bcollaborat(?:e|es|ing) with\b"
+    r"|\bteam(?:s|ing)? up\b|\b(?:and|with) (?-i:[A-Z][\w.]*(?: [A-Z][\w.]*)*) (?:are )?"
+    r"(?:partner|launch(?:ed)?|collaborate)\b",
+    re.IGNORECASE,
+)
 
 
-def left_out(lab: Lab, url: str, title: str, categories: list[str]) -> str | None:
-    """Why this post is not an announcement ("path", "category", or a title rule's name), or
-    None when it is one."""
+def left_out(
+    lab: Lab, url: str, title: str, categories: list[str], summary: str = ""
+) -> str | None:
+    """Why this post is not an announcement ("path", "category", a title rule's name, or
+    "business" from its summary), or None when it is one."""
     path = urlparse(url).path
     if path.startswith(lab.drop_paths):
         return "path"
@@ -48,4 +60,4 @@ def left_out(lab: Lab, url: str, title: str, categories: list[str]) -> str | Non
     for reason, rule in _TITLE.items():
         if rule.search(title):
             return reason
-    return None
+    return "business" if SUMMARY_BUSINESS.search(summary) else None

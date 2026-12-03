@@ -28,6 +28,8 @@ def test_every_lab_is_one_line_with_a_lowercase_source():
         ("OpenAI acquires Orchestra Bio", "business"),
         ("Mistral raises €3B to make open-weight AI the frontier", "business"),
         ("Opening our Tokyo office", "business"),
+        ("Mistral x HUMAIN", "business"),
+        ("Introducing the OpenAI Partner Network", "business"),
         ("How to build and maintain an agentic evaluation", "guide"),
         ("The Definitive Fine-Tuning Guide for 3D Generation Models", "guide"),
     ],
@@ -68,3 +70,14 @@ def test_categories_left_out_and_research_pages_without_one():
     assert left_out(anthropic, news, "X", ["Partnerships"]) == "category"
     assert left_out(anthropic, research, "X", []) is None
     assert left_out(anthropic, "https://www.anthropic.com/research/team/x", "X", []) == "path"
+
+
+def test_a_partnership_named_only_in_the_feed_summary():
+    url = "https://lab.example.test/blog/x"
+    for summary in ["UK government partners with Google DeepMind on planning.",
+                    "Google and AIM launched ATL Saathi for teachers.",
+                    "Mistral and Mozilla team up to bring AI to the browser."]:  # fmt: skip
+        assert left_out(PLAIN, url, "Unlocking house-building", [], summary) == "business"
+    for summary in ["New tools, guidance and partnerships to keep teens safe.",
+                    "The new Sales plugin and 30+ new and expanded partner plugins."]:  # fmt: skip
+        assert left_out(PLAIN, url, "A safety update", [], summary) is None
