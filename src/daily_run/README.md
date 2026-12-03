@@ -12,12 +12,11 @@ Each morning, for today's edition (Eastern date), so the front page is complete 
 
 1. `ingest-papers` → `process-papers` → `index`;
 2. every source (`ingest-hn`), for the edition and again for the edition before, since points are young when first read;
-3. `load-posts` for both editions;
-4. `retention`.
+3. `load-posts` for both editions.
 
 GitHub's schedules are in UTC, so the workflow starts three times a morning: 7:03, 8:03 and 10:03 Eastern in winter, and 8:03, 9:03 and 11:03 in summer. `run.py --scheduled` makes them one run:
 - **Before `RUN_TIME`** (8:00 am Eastern, `rumi_common/days.py`), it does nothing.
-- **After it,** it runs only what isn't done yet for today. The papers are done once `index` has succeeded for the day; the posts, once `retention` has.
+- **After it,** it runs only what isn't done yet for today. The papers are done once `index` has succeeded for the day; the posts, once `load-posts` has.
 - **So the 8:03 start runs the edition,** and the later ones do nothing, or recover a morning that GitHub skipped or that failed.
 
 **To recover by hand:** press Run. arXiv's feed holds one batch, replaced each weekday soon after midnight Eastern, so an edition's papers can be fetched until then. Friday's can be fetched until Monday soon after midnight. A day already fetched can be run again at any time from its saved files.
@@ -31,7 +30,7 @@ The **Run button** (Actions → Daily run → Run workflow) takes:
 - whether to build the images and update the jobs first.
 
 What a failure does:
-- **Papers never wait on posts.** A failing paper step skips the paper steps after it, and retention: nothing is gained by deleting then. A failing source skips nothing.
+- **Papers never wait on posts.** A failing paper step skips the paper steps after it; a failing source skips nothing.
 - **The workflow fails at the end,** once every step that could run did, and GitHub emails the failure.
 - **A weekday with no arXiv batch fails** `ingest-papers` (an arXiv holiday). Saturday's and Sunday's editions are empty and succeed.
 - **GitHub may start a schedule some minutes late,** or skip it when busy. The later starts are for that.
@@ -46,9 +45,8 @@ What a failure does:
 | `index` | `index` | 2 CPU, 4 GiB | 45 min (17 measured) | yes |
 | `ingest-hn` | `ingest_hn` | 1 CPU, 1 GiB | 15 min, retried once (one or two requests) | |
 | `load-posts` | `load_posts` | 1 CPU, 512 MiB | 10 min | yes |
-| `retention` | `daily_run` (this folder) | 1 CPU, 512 MiB | 10 min | yes |
 
-If every step used its whole limit, a run would take 323 minutes. The workflow allows 340, under GitHub's 360 (`tests/test_jobs.py` checks it).
+If every step used its whole limit, a run would take 312 minutes. The workflow allows 340, under GitHub's 360 (`tests/test_jobs.py` checks it).
 
 Every job ([`jobs.py`](jobs.py)):
 - runs as `rumi-daily-run`, which may only read and write the bucket, connect to `rumi-db`, read its password and call `embed`;
@@ -64,14 +62,14 @@ Settings that aren't in the repository: arXiv's contact address is the repositor
 
 A source of posts is one line in `SOURCES` ([`run.py`](run.py)) and one job in [`jobs.py`](jobs.py), named like its folder.
 
-## Retention
+## Nothing is deleted by age
 
-[`retention.py`](retention.py) deletes the passages (`chunks`) of the items of editions older than 21 days: the run of 12/24 deletes those of 12/03 and before. The newest day in the database keeps its passages whatever its age, so the front page's search always works. A day after today (Eastern) is refused, so a mistyped day deletes nothing. Nothing else is deleted: the item keeps its page, figures and discussion, and the bucket keeps its files, so a day can be indexed again. Re-running a day deletes the same rows.
+Every edition stays in the database and the bucket. The only deletes are `index` and `load_posts` replacing one source's day when it is run again.
 
 ## Run and test
 
 ```bash
-cd src/daily_run && uv run pytest --cov               # tests; retention's need TEST_DATABASE_URL (tests/test_retention.py)
+cd src/daily_run && uv run pytest --cov               # tests
 uv run python run.py --day 2026-12-03 --dry-run       # the commands a run would start
 uv run python jobs.py --tag <commit> --dry-run        # the commands that create or update the jobs
 ```

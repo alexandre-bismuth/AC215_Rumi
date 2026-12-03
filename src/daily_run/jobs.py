@@ -54,7 +54,7 @@ def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]
     - process-papers: 25 min for 442 papers with 23 PDF-only on a 10-CPU laptop; 12/03 has 31,
       so 35 to 50 min expected on 4 vCPUs;
     - index: 17 min for 442 papers, embedding on the GPU service;
-    - ingest-hn: one or two requests per day; load-posts and retention: a few statements."""
+    - ingest-hn: one or two requests per day; load-posts: a few statements."""
     database_url = f"postgresql://rumi@/rumi?host=/cloudsql/{DB}"
     return [
         Job("ingest-papers", "ingest_papers", "1", "1Gi", 45, retries=1,
@@ -65,8 +65,6 @@ def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]
                  "EMBED_MODEL": embed_model, "EMBED_MODEL_REVISION": embed_revision}),
         Job("ingest-hn", "ingest_hn", "1", "1Gi", 15, retries=1),
         Job("load-posts", "load_posts", "1", "512Mi", 10, database=True,
-            env={"DATABASE_URL": database_url}),
-        Job("retention", "daily_run", "1", "512Mi", 10, database=True,
             env={"DATABASE_URL": database_url}),
     ]  # fmt: skip
 

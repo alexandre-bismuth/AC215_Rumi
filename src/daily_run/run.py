@@ -2,17 +2,17 @@
 
     papers: ingest-papers -> process-papers -> index
     posts:  every source, for the edition and again for the edition before (points are young
-            when first read) -> load-posts for both -> retention
+            when first read) -> load-posts for both
 
     uv run python run.py --day 2026-12-03                       # every step
-    uv run python run.py --day 2026-12-03 --steps posts         # only the posts and retention
+    uv run python run.py --day 2026-12-03 --steps posts         # only the posts
     uv run python run.py --day 2026-12-03 --max-papers 5        # a test: 5 papers, no database
     uv run python run.py --scheduled                            # what the schedule runs
     uv run python run.py --day 2026-12-03 --dry-run             # print the commands only
 
-Papers never wait on posts: a failing paper step skips the paper steps after it and retention
-(nothing is gained by deleting then), a failing source skips nothing, and the run fails at the
-end, once everything else ran.
+Papers never wait on posts: a failing paper step skips the paper steps after it, a failing source
+skips nothing, and the run fails at the end, once everything else ran. Nothing here deletes by
+age: the only deletes are index and load_posts replacing one source's day.
 
 --scheduled is today's edition (Eastern), and it may be started several times a morning
 (daily-run.yml): before RUN_TIME it does nothing, and after, it runs only the groups whose last
@@ -34,7 +34,7 @@ PAPER_STEPS = ["ingest-papers", "process-papers", "index"]
 # The sources of posts: one line per source, plus its job in jobs.py.
 SOURCES = ["ingest-hn"]
 # Each group is done once its last job has succeeded for the day.
-LAST_JOB = {"papers": "index", "posts": "retention"}
+LAST_JOB = {"papers": "index", "posts": "load-posts"}
 
 
 def execute_command(job: str, day: date, args: list[str] | None = None,
@@ -49,7 +49,7 @@ def execute_command(job: str, day: date, args: list[str] | None = None,
 
 
 def plan(day: date, steps: str, max_papers: int | None = None) -> list[tuple[str, list[str]]]:
-    """The commands to run, in order, each with its group: "papers", "posts" or "retention".
+    """The commands to run, in order, each with its group: "papers" or "posts".
 
     With max_papers, a test: ingest-papers keeps that many papers, and the run stops before
     index, so a cut edition never reaches the database or counts as done.
@@ -63,8 +63,7 @@ def plan(day: date, steps: str, max_papers: int | None = None) -> list[tuple[str
     posts = [("posts", execute_command(source, day)) for source in SOURCES]
     posts += [("posts", execute_command(source, before, ["--refresh"])) for source in SOURCES]
     posts += [("posts", execute_command("load-posts", before)),
-              ("posts", execute_command("load-posts", day)),
-              ("retention", execute_command("retention", day))]  # fmt: skip
+              ("posts", execute_command("load-posts", day))]  # fmt: skip
     return {"all": papers + posts, "papers": papers, "posts": posts}[steps]
 
 
@@ -75,7 +74,7 @@ def run(day: date, steps: str, execute: Callable[[list[str]], int],
     papers_failed = False
     for group, command in plan(day, steps, max_papers):
         print(f"::group::{shlex.join(command)}", flush=True)  # folded in GitHub's log
-        if group in ("papers", "retention") and papers_failed:
+        if group == "papers" and papers_failed:
             print("skipped: a paper step failed", flush=True)
             ok = False
         else:
