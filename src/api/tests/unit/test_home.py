@@ -196,14 +196,15 @@ def test_an_announcement_gets_its_type_headline_summary_and_takeaways(fake_home,
     monkeypatch.setattr(llm, "generate", gemini)
     item = announcement()
     assert home.write_announcement(item) == 1
-    (use, sent, system, user_id), = calls
+    [(use, sent, system, user_id)] = calls
     assert (use, system, user_id) == ("suggest", home.ANNOUNCEMENT_PROMPT, invites.PLATFORM)
     assert sent == {"source": "openai", "title": "News", "text": item.abstract}  # mock: its lead
     # Kept with the first 4 points; the headline loses its full stop.
-    assert fake_home.texts["openai:news"] == (
-        "Lab releases a model", "It is open.", "release", ["One.", "Two.", "Three.", "Four."])
+    four = ["One.", "Two.", "Three.", "Four."]
+    kept = ("Lab releases a model", "It is open.", "release", four)
+    assert fake_home.texts["openai:news"] == kept
     card = home.cards(ADA, [item])[0]
-    assert (card.headline, card.type, card.takeaways[1]) == ("Lab releases a model", "release", "Two.")
+    assert (card.headline, card.type, card.takeaways) == ("Lab releases a model", "release", four)
     assert home.cards(ADA, [paper()])[0].takeaways == []
 
 
