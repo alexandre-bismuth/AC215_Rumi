@@ -265,9 +265,10 @@ def write_arxiv(papers: list[Item], chunks: list[Chunk]) -> None:
 
 
 def write_news(announcements: list[Item], chunks: list[Chunk]) -> None:
-    """A lab's announcements: their body in chunks, and no figures file."""
+    """A lab's announcements: their body in chunks, and no figures (an empty file)."""
     write_jsonl(paths.items_file("labnews", DAY), announcements)
     write_jsonl(paths.chunks_file("labnews", DAY), chunks)
+    write_jsonl(paths.figures_file("labnews", DAY), [])
 
 
 @pytest.fixture(autouse=True)
@@ -438,7 +439,7 @@ def test_every_source_of_items_is_loaded_in_its_own_transaction(three_sources, f
     assert announcement[:4] == (NEWS, DAY, "labnews", "announcement")
     assert announcement[8] == [] and announcement[9].obj == {}
     assert [row[0] for row in rows["chunks"]] == [f"{NEWS}#c0000", f"{NEWS}#c0001"]
-    assert rows["figures"] == []  # it wrote no figures file
+    assert rows["figures"] == []  # its figures file is empty
     # Each source's chunks embedded on their own; none for hn.
     assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)],
                                 [f"{NEWS}#c0000", f"{NEWS}#c0001"]]  # fmt: skip
@@ -449,7 +450,18 @@ def test_every_source_of_items_is_loaded_in_its_own_transaction(three_sources, f
     assert manifest["outputs"] == [{"table": "items", "records": 3},
                                    {"table": "chunks", "records": 5},
                                    {"table": "figures", "records": 1}]  # fmt: skip
-    assert "derived/chunks/labnews/2026-10-09.jsonl" in [i["path"] for i in manifest["inputs"]]
+    assert [i["path"] for i in manifest["inputs"]][3:] == [
+        "normalized/items/hn/2026-10-09.jsonl",
+        "normalized/items/labnews/2026-10-09.jsonl",
+        "derived/chunks/labnews/2026-10-09.jsonl",
+        "derived/figures/labnews/2026-10-09.jsonl",
+    ]
+
+
+def replaced(database: FakeDatabase) -> list[str]:
+    """The sources whose day was replaced, in order."""
+    (conn,) = database
+    return [params[1] for sql, params, _ in conn.statements if sql.startswith("DELETE")]
 
 
 def test_a_chunk_whose_item_is_missing_fails_its_source_before_it_is_embedded(
@@ -457,9 +469,7 @@ def test_a_chunk_whose_item_is_missing_fails_its_source_before_it_is_embedded(
 ):
     write_news([item(NEWS, "announcement")], [chunk(0, NEWS), chunk(0, "labnews:another")])
     assert main.run_day(DAY) == ["labnews"]
-    (conn,) = fake_db
-    sources = [params[1] for sql, params, _ in conn.statements if sql.startswith("DELETE")]
-    assert sources == ["arxiv", "hn"]  # labnews's old rows stay
+    assert replaced(fake_db) == ["arxiv", "hn"]  # labnews's old rows stay
     assert len(fake_embed.calls) == 1  # arXiv's only
     assert saved_manifest(data_dir)["params"]["failed"] == ["labnews"]
 
@@ -469,10 +479,15 @@ def test_a_figure_with_no_number_fails_its_source_only(three_sources, fake_db):
                  run_id="x")  # fmt: skip
     write_jsonl(paths.figures_file("labnews", DAY), [bad])
     assert main.run_day(DAY) == ["labnews"]
-    (conn,) = fake_db
-    assert [params[1] for sql, params, _ in conn.statements if sql.startswith("DELETE")] == [
-        "arxiv", "hn"
-    ]  # fmt: skip
+    assert replaced(fake_db) == ["arxiv", "hn"]
+
+
+def test_a_chunk_named_after_another_item_fails_its_source_only(three_sources, fake_db):
+    # Its id would replace arXiv's chunk of that name, and arXiv would then fail on every run.
+    write_news([item(NEWS, "announcement")], [chunk(0, NEWS).model_copy(
+        update={"chunk_id": "arxiv:2610.13672#c0000"})])  # fmt: skip
+    assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn"]
 
 
 def test_a_day_no_source_wrote_stops_the_run(fake_db):
@@ -484,13 +499,17 @@ def test_a_day_no_source_wrote_stops_the_run(fake_db):
 def test_a_record_that_does_not_fit_fails_its_source_only(three_sources, fake_db):
     paths.items_file("labnews", DAY).write_text('{"not": "an item"}\n')
     assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn"]
 
 
 def test_items_filed_under_another_source_are_refused(three_sources, fake_db):
-    write_news([item("arxiv:2610.99999", "announcement")], [])
-    assert main.run_day(DAY) == ["labnews"]
-    write_news([item("labnews:a", "announcement", source="arxiv")], [])
-    assert main.run_day(DAY) == ["labnews"]
+    cases = [item("arxiv:2610.99999", "announcement"),  # another source's id and source
+             item("labnews:a", "announcement", source="arxiv"),  # another source's source
+             item("other:a", "announcement", source="labnews")]  # another source's id only  # fmt: skip
+    for case in cases:
+        write_news([case], [])
+        assert main.run_day(DAY) == ["labnews"]
+    assert [replaced([conn]) for conn in fake_db] == [["arxiv", "hn"]] * 3
 
 
 def test_rows_the_database_refuses_fail_their_source_only(three_sources, fake_db, data_dir):
@@ -501,13 +520,60 @@ def test_rows_the_database_refuses_fail_their_source_only(three_sources, fake_db
     assert manifest["outputs"][0] == {"table": "items", "records": 2}
 
 
-def test_a_source_without_chunks_or_figures_loads_its_items(three_sources, fake_db):
-    paths.chunks_file("labnews", DAY).unlink()
+@pytest.mark.parametrize("missing", ["chunks", "figures"])
+def test_a_source_missing_its_chunks_or_figures_file_keeps_its_rows(three_sources, fake_db,
+                                                                    missing):  # fmt: skip
+    # Loading it would empty its day's search: a day left in the old layout, a step that failed.
+    getattr(paths, f"{missing}_file")("arxiv", DAY).unlink()
+    assert main.run_day(DAY) == ["arxiv"]
+    assert replaced(fake_db) == ["hn", "labnews"]
+
+
+def test_a_source_with_no_chunks_loads_its_items_without_calling_embed(three_sources, fake_db):
+    write_news([item(NEWS, "announcement")], [])
     assert main.run_day(DAY) == []
     (conn,) = fake_db
     rows = {sql.split()[2]: rows for sql, rows, number in conn.statements if number == 3}
     assert [row[0] for row in rows["items"]] == [NEWS] and rows["chunks"] == []
     assert len(fake_embed.calls) == 1  # arXiv's only: nothing to embed for labnews
+
+
+def test_a_missing_paper_source_fails_while_the_others_load(fake_db):
+    # The papers are the app's main path: arXiv's file missing is an error, even if another
+    # source wrote the day.
+    write_news([item(NEWS, "announcement")], [chunk(0, NEWS)])
+    assert main.run_day(DAY) == ["arxiv"]
+    assert replaced(fake_db) == ["labnews"]
+
+
+def test_a_missing_vector_fails_its_source_only(three_sources, fake_db, monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "embed",
+        lambda chunks: fake_embed(chunks)[: 1 if NEWS in chunks[0].chunk_id else None],
+    )
+    assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn", "labnews"]  # labnews's DELETE rolled back
+
+
+def test_embed_failing_stops_the_run_and_marks_the_rest_not_loaded(three_sources, fake_db,
+                                                                   data_dir, monkeypatch):  # fmt: skip
+    def embed_down(chunks):
+        raise RuntimeError("embed /health failed 3 times")
+
+    monkeypatch.setattr(main, "embed", embed_down)
+    assert main.run_day(DAY) == ["arxiv", "hn", "labnews"]
+    assert replaced(fake_db) == []
+    assert saved_manifest(data_dir)["params"]["failed"] == ["arxiv", "hn", "labnews"]
+
+
+def test_the_run_exits_with_an_error_when_a_source_is_not_loaded(monkeypatch):
+    monkeypatch.setenv("RUMI_DAY", "2026-10-09")
+    monkeypatch.setattr(main, "run_day", lambda day: [])
+    main.main()  # every source loaded: exit code 0
+    monkeypatch.setattr(main, "run_day", lambda day: ["labnews"])
+    with pytest.raises(SystemExit, match="not loaded: labnews"):
+        main.main()
 
 
 # The same on real Postgres.
@@ -581,10 +647,23 @@ def test_a_broken_source_keeps_no_other_source_out_of_postgres(three_sources, db
     # refuses. Both keep their old rows.
     write_news([item(NEWS, "announcement")], [chunk(0, "labnews:gone")])
     write_arxiv([paper("arxiv:2610.13672")], [chunk(0), chunk(0)])
-    assert main.run_day(DAY) == ["labnews", "arxiv"]
+    assert main.run_day(DAY) == ["arxiv", "labnews"]
     assert rows_in(db, "items", "item_id") == ["arxiv:2610.13672", "arxiv:2610.13673", NEWS]
     # Once fixed, labnews loads its new day while arXiv still fails.
     write_news([item("labnews:another", "announcement")], [chunk(0, "labnews:another")])
     assert main.run_day(DAY) == ["arxiv"]
     assert rows_in(db, "items", "item_id") == ["arxiv:2610.13672", "arxiv:2610.13673",
                                                "labnews:another"]  # fmt: skip
+
+
+@needs_db
+def test_a_source_loaded_before_embed_fails_stays_loaded(three_sources, db, monkeypatch):
+    def embed_arxiv_only(chunks):
+        if NEWS in chunks[0].chunk_id:
+            raise RuntimeError("embed /embed failed 3 times")
+        return [np.full(main.DIMENSIONS, 1 / 32, dtype=np.float32) for _ in chunks]
+
+    monkeypatch.setattr(main, "embed", embed_arxiv_only)
+    assert main.run_day(DAY) == ["labnews"]
+    # arXiv's day was committed before labnews's embedding failed.
+    assert rows_in(db, "items", "item_id") == ["arxiv:2610.13672", "arxiv:2610.13673"]

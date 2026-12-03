@@ -535,8 +535,8 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
     {"path": "raw/arxiv/2026-10-09", "sha256": "cdc8e100…"}
   ],
   "outputs": [
-    {"path": "derived/chunks/2026-10-09.jsonl", "sha256": "afbb2ee6…", "records": 267},
-    {"path": "derived/figures/2026-10-09.jsonl", "sha256": "15cce95e…", "records": 7}
+    {"path": "derived/chunks/arxiv/2026-10-09.jsonl", "sha256": "afbb2ee6…", "records": 267},
+    {"path": "derived/figures/arxiv/2026-10-09.jsonl", "sha256": "15cce95e…", "records": 7}
   ]
 }
 ```
@@ -551,7 +551,7 @@ The database tables (`items`, `chunks`) live in the Docker volume `pgdata`.
   |---|---|---|
   | `ingest_papers` | arXiv: the day's listing, then each paper at the version listed (`<id>v<n>`), so a re-run gets the same files even if the authors post a new version. It has no input file: the checksum of the raw folder it writes pins down what it downloaded | Day, categories, `max_papers` |
   | `process_papers` | The items file and raw folder written by `ingest_papers` | Tokenizer (model and revision), chunking settings, Docling version |
-  | `index` | The items, chunks and figures files | Embedding model, revision, dtype, dimensions, and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
+  | `index` | The items, chunks and figures files of each source | Embedding model, revision, dimensions, items per source, the sources that failed, and, when it embedded any chunk, the dtype and the GPU service it used (URL, GPU, code version). Its outputs are row counts, not files |
 
 - Every record, and every database row, carries the `run_id` of the run that wrote it, so any output leads to its manifest:
 

@@ -8,16 +8,16 @@ The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Ru
 
 | | Where | Format |
 |---|---|---|
-| Reads | `normalized/items/<source>/<day>.jsonl` | `Item` records, for every source that wrote that day |
-| Reads | `derived/chunks/<source>/<day>.jsonl` | `Chunk` records, if the source has any |
-| Reads | `derived/figures/<source>/<day>.jsonl` | `Figure` records, if the source has any |
+| Reads | `normalized/items/<source>/<day>.jsonl` | `Item` records, for every source that wrote that day; arXiv's is required, even empty |
+| Reads | `derived/chunks/<source>/<day>.jsonl` | `Chunk` records: required from every source with papers or announcements that day, empty if it has none |
+| Reads | `derived/figures/<source>/<day>.jsonl` | `Figure` records: required likewise, empty if it has none |
 | Writes | Postgres tables `items`, `chunks` and `figures` | one row per item / per chunk / per figure with a URL, each with this run's `run_id` |
-| Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, dtype, where it ran, items per source and the sources that failed, in `params`) |
+| Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, items per source and the sources that failed in `params`; dtype and where it embedded too, unless the day had no chunk to embed) |
 
-A new source needs no change here: it writes its files, and `index` loads them. Re-running a day replaces each source's rows of that day in its own transaction, and leaves other sources alone. A source whose files are broken (a record that doesn't fit, a chunk whose item is missing) or whose rows Postgres refuses keeps its old rows; the others load, then the run fails so it is noticed.
+A new source needs no change here: it writes its files, and `index` loads them. Each source is read, embedded, then loaded in its own transaction, which replaces that source's rows of the day and leaves other sources alone. A source whose files are missing or broken (a record that doesn't fit, a chunk whose item is missing or whose id doesn't start with its item's) or whose rows Postgres refuses keeps its old rows; the others load, then the run fails so it is noticed. If `embed` fails, the sources already loaded stay and the rest are reported as not loaded.
 
 ```bash
-# A day processed before chunks and figures were filed by source: move its two files once.
+# A day processed before chunks and figures were filed by source fails until its two files are moved:
 mkdir -p data/derived/chunks/arxiv data/derived/figures/arxiv
 mv data/derived/chunks/2026-10-09.jsonl data/derived/chunks/arxiv/
 mv data/derived/figures/2026-10-09.jsonl data/derived/figures/arxiv/
@@ -68,18 +68,18 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
   - Vector index: HNSW. Keyword index: GIN on a `tsvector` that Postgres generates from `text`, not `text_for_embedding`: the `title > section` prefix goes to the vector side only, so keyword hits come from the chunk's own words. `/search` is vector only; the home page matches labs with it (`src/api/home.py`).
   - An index on `items(day)`, since every search filters on one day. `details` is never NULL (`{}` when a paper has none).
 - **Items are loaded too**, so the API can show titles, authors and abstracts and filter by category without reading files. Paper fields (`categories`) come from `PaperDetails` only: an announcement has none (`{}`).
-- **One transaction per source**, as in `load_posts`: a re-run of arXiv's day must not delete another source's day, and a broken source must not keep the others out. A source's chunks are checked against its items before they are embedded, so a broken file costs no GPU time; `embed` failing stops the whole run, since it would fail every source.
+- **One transaction per source**, as in `load_posts`: a re-run of arXiv's day must not delete another source's day, and a broken source must not keep the others out. A source's files are checked before its chunks are embedded, so a broken file costs no GPU time. A missing chunks or figures file is an error, not an empty one: loading would empty that source's day of search. `embed` failing stops the run there, since it would fail every source after it; each source is loaded as soon as it is embedded, so the ones before keep their new rows.
 - **Figures with a URL only**: the paper page shows images by their address, so a figure that has only a file (drawn inside the HTML, or cropped from a PDF) waits until it has one. On 2026-11-16, 2,673 of 3,028 figures had an arXiv URL, covering 385 of the 442 papers. A figure's `number` is stored so the API can show a paper's first figures in order (Figure 10 after Figure 3).
 - **Embedding happens before the database transaction**, so the tables are locked only for the inserts.
 
 ## Tests
 
-Unit tests (`tests/`), with no network or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login. The same day is also loaded into a real Postgres when `TEST_DATABASE_URL` is set, as in CI (the command is at the top of `tests/test_main.py`). `uv run pytest --cov` reports **97%** of `main.py`.
+Unit tests (`tests/`), with no network or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login. The same day is also loaded into a real Postgres when `TEST_DATABASE_URL` is set, as in CI (the command is at the top of `tests/test_main.py`). `uv run pytest --cov` reports **99%** of `main.py` (with the Postgres tests, as in CI).
 
 - **Tested:**
   - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number;
   - calling `embed`: at most 256 chunks per request, in order; retried when Cloud Run is briefly unavailable or unreachable, and stopped after 3 failures; a fresh token on every request, from a teammate's own login or from a service account (for `embed`'s address); refusing an `embed` that serves another model; the model read from `EMBED_MODEL`;
   - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
   - `run_day` end to end: the schema first, then each source's `DELETE` and the inserts of its items, chunks (each with its vector) and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
-  - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, no figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a bad record, a chunk whose item is missing, an item filed under another source or rows Postgres refuses fail that source only, which keeps its old rows.
+  - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk whose item is missing or named after another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code.
 - **Also not tested:** the `if __name__ == "__main__":` lines (logging setup, reading `RUMI_DAY`).

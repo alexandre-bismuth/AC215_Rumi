@@ -1,7 +1,8 @@
 """Where every file lives in the data folder. Only this module builds data paths.
 
-Dates are the papers' submission day, never the day of the run, so re-running a day
-rewrites the same files.
+Dates name an edition (rumi_common/days.py): what arrived from the daily run's hour (RUN_TIME)
+the day before to that hour on that date; the example day and the benchmark days are submission
+days. Re-running a day rewrites the same files.
 """
 
 import os
