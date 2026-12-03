@@ -19,6 +19,21 @@ Every real model is recorded in the **Vertex AI Model Registry** as a version of
 
 **Status:** all four steps run real code: `prepare-data` from [`src/prepare_data/`](../prepare_data/), `train` and `evaluate` from [`src/train/`](../train/) (one image for both), and `register` here. The pipeline runs the code inside the images, not your checkout: a change in `src/train` or `src/prepare_data` reaches a run only through a new image, tagged with its commit. `TRAIN_IMAGE` and `PREPARE_IMAGE` in [`pipeline.py`](pipeline.py) are the defaults; `--train-image` and `--prepare-image` pick others for one run.
 
+## Automatic runs
+
+A push to `main` that changes the training code or data starts a run by itself, through the **ML pipeline** workflow ([`ml-pipeline.yml`](../../.github/workflows/ml-pipeline.yml)), once CI passes. It builds the `train` image (and `prepare-data`'s, when that step runs) from the commit, tagged with it, then submits the pipeline with flex-start and stops; the run continues on Vertex AI, and the job summary links to it.
+
+| The push changes | The run |
+|---|---|
+| `src/prepare_data/` | a new snapshot from this code, then train on it |
+| `training-data/<snapshot>.dvc` (a new snapshot, versioned with DVC) | train on that snapshot |
+| `src/train/` only | train on the 200-user snapshot (`SNAPSHOT` in [`trigger.py`](trigger.py)) |
+
+- **Nothing starts** for docs (`*.md`) or tests, or with `[skip train]` in the commit message.
+- **By hand:** Actions > ML pipeline > Run workflow, with a snapshot name (empty: a new snapshot).
+- **Then `register` decides** (above): a rejected model is recorded and changes nothing.
+- **Why the 200-user snapshot** for code changes: about 30 minutes of L4 (under $1), against about 8 hours (about $8) for the full one.
+
 ## Run
 
 Needs both logins: `gcloud auth application-default login` (the Python SDK submits the run) and `gcloud auth login` (`pipeline.py` asks the `gcloud` CLI which image `embed` serves, which the Model Registry records).
