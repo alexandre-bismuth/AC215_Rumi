@@ -126,8 +126,10 @@ def figure_rows(figures: list[Figure], run_id: str) -> list[tuple]:
     Figures drawn inside the HTML or cropped from a PDF have only a file for now."""
     rows = []
     for f in figures:
-        number = f.figure_id.removeprefix(f"{f.item_id}#fig")  # "<item_id>#fig3": 3
-        if not number.isdigit():
+        # "<item_id>#fig3": 3. The id names its item, so a source can't replace another's figure.
+        prefix = f"{f.item_id}#fig"
+        number = f.figure_id.removeprefix(prefix)
+        if not f.figure_id.startswith(prefix) or not number.isdigit():
             raise ValueError(f"figure {f.figure_id} isn't named <item_id>#fig<number>")
         if f.url:
             rows.append((f.figure_id, f.item_id, int(number), f.caption, f.url, run_id))
@@ -242,9 +244,14 @@ def read_source(source: str, day: date, run: Run) -> tuple[list[Item], list[Chun
     records = {}
     for name, file, model in [("chunks", paths.chunks_file(source, day), Chunk),
                               ("figures", paths.figures_file(source, day), Figure)]:  # fmt: skip
-        # Written even empty: a missing file would otherwise empty the day's search.
+        # Written even empty: loading without it would empty the source's day of search.
         if not file.exists():
-            raise ValueError(f"{file} is missing (write it empty if {source} has no {name})")
+            old = file.parent.parent / file.name  # derived/chunks/<day>.jsonl, before sources
+            if old.exists():
+                raise ValueError(f"{file} is missing, and {old} is in the old layout: move it "
+                                 f"under {source}/ (src/index/README.md)")  # fmt: skip
+            raise ValueError(f"{file} is missing: the step that writes {source}'s {name} "
+                             "(process_papers for arXiv) didn't write it")  # fmt: skip
         run.add_input(file)
         records[name] = read_jsonl(file, model)
         # Checked here rather than by the foreign key, so a broken file costs no embedding.
@@ -270,6 +277,8 @@ def embed_source(chunks: list[Chunk], run: Run) -> list:
         vectors = embed(chunks)
         run.params["embedder"] = {"device": "cpu"}
         run.params["dtype"] = "float32"
+    if len(vectors) != len(chunks):
+        raise ValueError(f"embedding returned {len(vectors)} vectors for {len(chunks)} chunks")
     return vectors
 
 
@@ -301,7 +310,7 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
 
 
 # embed failing: unreachable, refusing our token, or serving another model. It would fail every
-# source after it, so the run stops there.
+# source after it, so those with chunks to embed are not tried again.
 EMBED_ERRORS = (RuntimeError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError)
 
 
@@ -315,26 +324,31 @@ def run_day(day: date) -> list[str]:
     run = Run("index", params={"day": day.isoformat(), "model": MODEL,
                                "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
     loaded, failed, totals = {}, [], {"items": 0, "chunks": 0, "figures": 0}
+    embed_down = False
     with connect() as conn:
         conn.execute(SCHEMA)
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values
         # Ends the transaction those opened: each source's below is then its own, committed
         # when it ends, not a savepoint of one transaction kept open for the whole run.
         conn.commit()
-        for n, source in enumerate(sources):
+        for source in sources:
             try:
                 items, chunks, figures = read_source(source, day, run)
                 figures = figure_rows(figures, run.run_id)
                 log.info("%s: read %d items, %d chunks and %d figures with a URL for %s",
                          source, len(items), len(chunks), len(figures), day)  # fmt: skip
+                if chunks and embed_down:
+                    raise ValueError("embed failed earlier in this run")
                 vectors = embed_source(chunks, run) if chunks else []
                 load(conn, source, day, items, chunks, vectors, figures, run.run_id)
+            # The sources loaded before stay; a source with nothing to embed still loads.
             except EMBED_ERRORS as error:
-                log.error("embed failed, stopping: %s", error)
-                failed += sources[n:]  # this source and those after it; those before are in
-                break
+                log.error("%s not loaded: embed failed: %s", source, error)
+                failed.append(source)
+                embed_down = True
+                continue
             # A missing file, a record that doesn't fit its schema (pydantic's error is a
-            # ValueError), a chunk or figure whose item is missing, a figure with no number, a
+            # ValueError), a chunk or figure whose item is missing or whose id doesn't name it, a
             # vector per chunk missing, or rows the database refuses (the same chunk twice).
             # The source's old rows stay.
             except (ValueError, psycopg.Error) as error:

@@ -300,6 +300,9 @@ class FakeConnection:
     def __init__(self, password: str, refused: str | None):
         self.password, self.refused, self.statements = password, refused, []
         self.transactions, self.in_transaction = 0, 0
+        # A statement outside transaction() opens one that stays open until commit(): a
+        # transaction() then would only be a savepoint inside it, committed at the very end.
+        self.left_open, self.savepoints = False, 0
 
     def __enter__(self):
         return self
@@ -308,6 +311,7 @@ class FakeConnection:
         return False
 
     def execute(self, sql, params=None):
+        self.left_open = self.left_open or not self.in_transaction
         self.statements.append((sql, params, self.in_transaction))
 
     def executemany(self, sql, rows):
@@ -316,10 +320,11 @@ class FakeConnection:
         self.statements.append((sql, rows, self.in_transaction))
 
     def commit(self):
-        pass
+        self.left_open = False
 
     @contextlib.contextmanager
     def transaction(self):
+        self.savepoints += self.left_open
         self.transactions += 1
         self.in_transaction = self.transactions
         try:
@@ -433,6 +438,7 @@ def test_every_source_of_items_is_loaded_in_its_own_transaction(three_sources, f
                if sql.startswith("DELETE")]  # fmt: skip
     # Each source replaces its own day. hn has posts only: nothing of it is loaded here.
     assert deletes == [((DAY, "arxiv"), 1), ((DAY, "hn"), 2), ((DAY, "labnews"), 3)]
+    assert conn.savepoints == 0  # each one its own transaction, committed when it ends
     rows = {sql.split()[2]: rows for sql, rows, number in conn.statements if number == 3}
     (announcement,) = rows["items"]
     # No paper fields for an announcement: no categories, empty details.
@@ -478,6 +484,14 @@ def test_a_figure_with_no_number_fails_its_source_only(three_sources, fake_db):
     bad = Figure(figure_id=f"{NEWS}#figure-a", item_id=NEWS, caption=None, url="https://a.png",
                  run_id="x")  # fmt: skip
     write_jsonl(paths.figures_file("labnews", DAY), [bad])
+    assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn"]
+
+
+def test_a_figure_named_after_no_item_fails_its_source_only(three_sources, fake_db):
+    # Two sources writing figure "7" would block each other on every run.
+    figure = Figure(figure_id="7", item_id=NEWS, caption=None, url="https://a.png", run_id="x")
+    write_jsonl(paths.figures_file("labnews", DAY), [figure])
     assert main.run_day(DAY) == ["labnews"]
     assert replaced(fake_db) == ["arxiv", "hn"]
 
@@ -529,6 +543,21 @@ def test_a_source_missing_its_chunks_or_figures_file_keeps_its_rows(three_source
     assert replaced(fake_db) == ["hn", "labnews"]
 
 
+@pytest.mark.parametrize("old_layout", [True, False])
+def test_a_missing_file_says_how_to_fix_it_without_emptying_the_day(arxiv_day, old_layout):
+    from rumi_common.manifest import Run
+
+    new = paths.chunks_file("arxiv", DAY)
+    if old_layout:  # a day processed before chunks were filed by source
+        new.rename(new.parent.parent / new.name)
+    else:  # process_papers stopped before writing it
+        new.unlink()
+    hint = "old layout: move it under arxiv/" if old_layout else "process_papers for arXiv"
+    with pytest.raises(ValueError, match=hint) as error:
+        main.read_source("arxiv", DAY, Run("index", {}))
+    assert "empty" not in str(error.value)  # an empty file would wipe the day's chunks
+
+
 def test_a_source_with_no_chunks_loads_its_items_without_calling_embed(three_sources, fake_db):
     write_news([item(NEWS, "announcement")], [])
     assert main.run_day(DAY) == []
@@ -546,25 +575,29 @@ def test_a_missing_paper_source_fails_while_the_others_load(fake_db):
     assert replaced(fake_db) == ["labnews"]
 
 
-def test_a_missing_vector_fails_its_source_only(three_sources, fake_db, monkeypatch):
+def test_a_missing_vector_fails_its_source_only(three_sources, fake_db, monkeypatch, caplog):
     monkeypatch.setattr(
         main,
         "embed",
         lambda chunks: fake_embed(chunks)[: 1 if NEWS in chunks[0].chunk_id else None],
     )
     assert main.run_day(DAY) == ["labnews"]
-    assert replaced(fake_db) == ["arxiv", "hn", "labnews"]  # labnews's DELETE rolled back
+    assert replaced(fake_db) == ["arxiv", "hn"]
+    assert "embedding returned 1 vectors for 2 chunks" in caplog.text
 
 
-def test_embed_failing_stops_the_run_and_marks_the_rest_not_loaded(three_sources, fake_db,
-                                                                   data_dir, monkeypatch):  # fmt: skip
+def test_embed_failing_leaves_out_the_sources_with_chunks_only(three_sources, fake_db, data_dir,
+                                                               monkeypatch):  # fmt: skip
     def embed_down(chunks):
+        fake_embed.calls.append([c.chunk_id for c in chunks])
         raise RuntimeError("embed /health failed 3 times")
 
     monkeypatch.setattr(main, "embed", embed_down)
-    assert main.run_day(DAY) == ["arxiv", "hn", "labnews"]
-    assert replaced(fake_db) == []
-    assert saved_manifest(data_dir)["params"]["failed"] == ["arxiv", "hn", "labnews"]
+    # hn has nothing to embed: it still runs, and isn't reported. labnews isn't tried.
+    assert main.run_day(DAY) == ["arxiv", "labnews"]
+    assert replaced(fake_db) == ["hn"]
+    assert len(fake_embed.calls) == 1
+    assert saved_manifest(data_dir)["params"]["failed"] == ["arxiv", "labnews"]
 
 
 def test_the_run_exits_with_an_error_when_a_source_is_not_loaded(monkeypatch):
@@ -596,9 +629,10 @@ def db(monkeypatch):
     monkeypatch.setattr(main, "EMBED_URL", "")
     monkeypatch.setattr(main, "embed", lambda chunks: [np.full(main.DIMENSIONS, 1 / 32, dtype=np.float32)
                                                        for _ in chunks])  # fmt: skip
-    # autocommit: a read here must not hold a lock that index's ALTER TABLE then waits for.
-    with psycopg.connect(TEST_DATABASE_URL, options=options, row_factory=dict_row,
-                         autocommit=True) as conn:  # fmt: skip
+    # autocommit: a read here must not hold a lock that index's ALTER TABLE then waits for. A
+    # lock index holds makes a read here fail after 2 s rather than wait.
+    with psycopg.connect(TEST_DATABASE_URL, options=f"{options} -c lock_timeout=2000",
+                         row_factory=dict_row, autocommit=True) as conn:  # fmt: skip
         yield conn
     with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
         conn.execute("DROP SCHEMA index_test CASCADE")
@@ -658,12 +692,16 @@ def test_a_broken_source_keeps_no_other_source_out_of_postgres(three_sources, db
 
 @needs_db
 def test_a_source_loaded_before_embed_fails_stays_loaded(three_sources, db, monkeypatch):
+    seen = []
+
     def embed_arxiv_only(chunks):
         if NEWS in chunks[0].chunk_id:
+            # What the API sees meanwhile: arXiv's new day, committed, and no lock in the way.
+            seen.extend(rows_in(db, "items", "item_id"))
             raise RuntimeError("embed /embed failed 3 times")
         return [np.full(main.DIMENSIONS, 1 / 32, dtype=np.float32) for _ in chunks]
 
     monkeypatch.setattr(main, "embed", embed_arxiv_only)
     assert main.run_day(DAY) == ["labnews"]
-    # arXiv's day was committed before labnews's embedding failed.
+    assert seen == ["arxiv:2610.13672", "arxiv:2610.13673"]
     assert rows_in(db, "items", "item_id") == ["arxiv:2610.13672", "arxiv:2610.13673"]
