@@ -6,7 +6,8 @@ Writes: the posts and item_links tables in Postgres, plus a run manifest
 
 A post is a pointer to an item that has its own page: a Hacker News story or a review about a
 paper or an announcement. A new source needs no change here: it writes the two files, and this
-step loads them. The papers and announcements themselves (STANDALONE_KINDS) are index's.
+step loads them. The papers and announcements themselves (STANDALONE_KINDS) are skipped: they
+are not posts.
 
 Re-running a day replaces each source's posts of that day, and their links, in one transaction.
 One source's bad file doesn't keep the others' posts out: the run loads the rest, then fails.
@@ -70,18 +71,23 @@ def connect() -> psycopg.Connection:
 
 def read_source(source: str, day: date, run: Run) -> tuple[list[Item], list[ItemLink]]:
     """One source's posts of the day and the links they make. Papers and announcements are left
-    out (index loads them), and so is a link from anything but one of these posts."""
+    out (they aren't posts), and so is a link from anything but one of these posts."""
     items_file, links_file = paths.items_file(source, day), paths.links_file(source, day)
     run.add_input(items_file)
     posts = [item for item in read_jsonl(items_file, Item) if item.kind not in STANDALONE_KINDS]
-    if any(post.source != source for post in posts):
-        # A re-run finds a source's old rows by its folder's name.
+    # A re-run finds a source's old rows by its folder's name, and replaces posts by id: a post
+    # filed here under another source's name or id could delete that source's rows.
+    if any(post.source != source or not post.item_id.startswith(f"{source}:") for post in posts):
         raise ValueError(f"{items_file} holds posts of another source than {source}")
     links = []
     if links_file.exists():  # a source may link nothing that day
         run.add_input(links_file)
         post_ids = {post.item_id for post in posts}
-        links = [link for link in read_jsonl(links_file, ItemLink) if link.src_item in post_ids]
+        all_links = read_jsonl(links_file, ItemLink)
+        links = [link for link in all_links if link.src_item in post_ids]
+        if len(links) < len(all_links):
+            log.warning("%s: %d links left out, not from one of the day's posts",
+                        source, len(all_links) - len(links))  # fmt: skip
     return posts, links
 
 
@@ -115,12 +121,15 @@ def load(conn: psycopg.Connection, source: str, day: date, posts: list[Item],
 
 def run_day(day: date) -> list[str]:
     """Load the day's posts of every source. Returns the sources that couldn't be loaded."""
+    sources = paths.item_sources(day)
+    if not sources:  # even a day without posts has its papers' file: this is a wrong RUMI_DAY
+        raise ValueError(f"no source wrote items for {day}")
     run = Run("load_posts", params={"day": day.isoformat()})
     loaded, failed, n_posts, n_links = {}, [], 0, 0
     with connect() as conn:
         conn.execute(SCHEMA)
         conn.commit()
-        for source in paths.item_sources(day):
+        for source in sources:
             try:
                 posts, links = read_source(source, day, run)
                 load(conn, source, day, posts, links, run.run_id)
@@ -143,8 +152,12 @@ def run_day(day: date) -> list[str]:
     return failed
 
 
-if __name__ == "__main__":
+def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
     if not_loaded:
         sys.exit(f"not loaded: {', '.join(not_loaded)}")  # exit code 1, so the run shows as failed
+
+
+if __name__ == "__main__":
+    main()

@@ -70,7 +70,7 @@ def test_a_days_sources_are_found_from_its_files():
     assert paths.item_sources(date(2026, 10, 10)) == []
 
 
-def test_papers_and_announcements_are_left_to_index():
+def test_papers_and_announcements_are_not_posts():
     assert main.read_source("arxiv", DAY, Run("load_posts", {})) == ([], [])
     # A lab's announcement has its own page, like a paper; a story about it is a post.
     write_source("labnews", [item("labnews:new-model", "announcement")])
@@ -102,6 +102,25 @@ def test_posts_filed_under_another_source_are_refused():
     write_source("hn", [item("labblog:1", "webpage")])
     with pytest.raises(ValueError, match="another source"):
         main.read_source("hn", DAY, Run("load_posts", {}))
+    # The right source's name on another source's id: loading it would replace that source's post.
+    write_source("labblog", [item("hn:1", "webpage", source="labblog")])
+    with pytest.raises(ValueError, match="another source"):
+        main.read_source("labblog", DAY, Run("load_posts", {}))
+
+
+def test_a_day_no_source_wrote_is_an_error_not_an_empty_load(monkeypatch):
+    monkeypatch.setattr(main, "connect", Recorder)
+    with pytest.raises(ValueError, match="no source wrote items for 2030-01-01"):
+        main.run_day(date(2030, 1, 1))
+
+
+def test_the_step_exits_with_an_error_when_a_source_isnt_loaded(monkeypatch):
+    monkeypatch.setenv("RUMI_DAY", DAY.isoformat())
+    monkeypatch.setattr(main, "connect", Recorder)
+    main.main()  # every source loads: no exit
+    paths.items_file("labblog", DAY).write_text('{"not": "an item"}\n')
+    with pytest.raises(SystemExit, match="not loaded: labblog"):
+        main.main()
 
 
 def test_a_post_row_keeps_its_details_or_none():
@@ -219,6 +238,17 @@ def test_a_post_filed_again_under_a_later_day_moves_there(db):
     assert main.run_day(later) == []
     days = db.execute("SELECT day FROM posts WHERE post_id = 'hn:1'").fetchall()
     assert [r["day"] for r in days] == [later]
+
+
+@needs_db
+def test_a_source_the_database_refuses_doesnt_stop_the_ones_after_it(db):
+    main.run_day(DAY)
+    # "hn" comes before "labblog" and "reviews": its rows are refused (the same link twice), on
+    # the connection the two others then use.
+    write_source("hn", [item("hn:9", "post")], [link("hn:9"), link("hn:9")])
+    write_source("labblog", [item("labblog:next", "webpage")], [link("labblog:next")])
+    assert main.run_day(DAY) == ["hn"]
+    assert [p[0] for p in posts_in(db)] == ["hn:1", "hn:2", "labblog:next", "reviews:1"]
 
 
 @needs_db

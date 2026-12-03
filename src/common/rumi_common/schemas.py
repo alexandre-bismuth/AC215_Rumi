@@ -11,9 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1"
 
-# The kinds of item with a page of their own, which index loads to be ranked and searched. Every
-# other kind is a post: a pointer to such an item (a Hacker News story about a paper), which
-# load_posts loads.
+# The kinds of item with a page of their own. Every other kind is a post: a pointer to such an
+# item (a Hacker News story about a paper), which load_posts loads. index loads the papers; no
+# step loads announcements yet.
 STANDALONE_KINDS = {"paper", "announcement"}
 
 
@@ -89,8 +89,8 @@ class Figure(PipelineRecord):
 
 
 class ItemLink(PipelineRecord):
-    """An edge between two items, e.g. a post that discusses a paper or an announcement. Linking is its own step,
-    re-run and scored on its own, so each link records how it was found."""
+    """An edge between two items, e.g. a post that discusses a paper or an announcement. Linking
+    is its own step, re-run and scored on its own, so each link records how it was found."""
 
     src_item: str  # e.g. "hn:41234567"
     dst_item: str  # e.g. "arxiv:2610.13672"
