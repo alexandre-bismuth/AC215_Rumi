@@ -5,7 +5,6 @@ description = "Fetch one day of Hacker News stories about papers and link them t
 requires-python = "==3.12.*"
 dependencies = [
     "httpx>=0.28",
-    "rapidfuzz>=3.9",
     "rumi-common",
 ]
 
