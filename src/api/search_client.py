@@ -17,6 +17,9 @@ A user's profile is embedded once: its vector is stored with it (accounts.py) an
 text or the model changes, so the front page doesn't wake the GPU every time.
 
 A user's 👍/👎 reorder the papers that pass the cutoff (ADR 0043): they never change how many show.
+
+The front page (front()) searches each day of its window (ranking.py) and keeps today's items and
+older ones that are hot enough, ordered by relevance and hot.
 """
 
 import json
@@ -26,6 +29,7 @@ from datetime import date
 from pathlib import Path
 
 import accounts
+import ranking
 import search as retrieval
 from models import Figure, Item
 
@@ -45,7 +49,7 @@ MIN_SCORE = 0.55
 # Only the kinds the app shows (models.Item): another kind is a post, which points to an item, and
 # one such row must not fail a whole page.
 ITEMS_SQL = """
-SELECT item_id, kind, source, url, title, abstract, published_at, details
+SELECT item_id, kind, source, url, title, abstract, published_at, details, day
 FROM items
 WHERE item_id = ANY(%s) AND kind IN ('paper', 'announcement')
 """
@@ -125,6 +129,7 @@ def _to_item(row: dict) -> Item:
         description=textwrap.shorten(abstract, 600, placeholder=" ..."),
         abstract=abstract,
         submitted_date=row["published_at"].date().isoformat(),
+        day=row["day"].isoformat(),
         figures=row["figures"],
     )
 
@@ -146,53 +151,109 @@ def _profile_vector(user_id: str, interests: str) -> list[float]:
     return vector
 
 
-def _by_votes(ids: list[str], user_id: str, vector: list[float]) -> list[str]:
-    """The papers reordered by the profile's vector moved by the user's votes (ADR 0043), each
-    scored by its best passage; unchanged if the user hasn't voted since their interests changed.
-    Only the order changes: the papers are those that passed the cutoff on the profile alone, so
-    votes can't make the front page show more or fewer, and MIN_SCORE keeps its meaning."""
+def _vote_scores(ids: list[str], user_id: str, vector: list[float]) -> dict[str, float] | None:
+    """Each paper's best passage for the profile's vector moved by the user's votes (ADR 0043);
+    None if the user hasn't voted since their interests changed. They replace the profile's scores
+    in the order only: the papers are those that passed the cutoff on the profile alone, so votes
+    can't make the front page show more or fewer, and MIN_SCORE keeps its meaning."""
     moved = accounts.with_votes(user_id, vector)
     if moved is None or len(ids) < 2:
-        return ids
+        return None
     with retrieval.connect() as conn:
-        scores = {row["item_id"]: row["score"]
-                  for row in conn.execute(VOTED_SQL, (str(moved), ids))}  # fmt: skip
-    return sorted(ids, key=lambda i: -scores.get(i, -1.0))  # stable: ties keep the profile's order
+        return {row["item_id"]: row["score"]
+                for row in conn.execute(VOTED_SQL, (str(moved), ids))}  # fmt: skip
 
 
-def _live_search(query: str, limit: int, user_id: str) -> list[Item]:
-    # A user's query is their profile (build_digest, the home): its vector is stored.
-    vector = _profile_vector(user_id, query) if user_id else None
-    # Chunks come best first, so the first chunk seen for a paper is its best one.
+def _days(as_of: date | None = None) -> ranking.Days:
+    """Today, the newest edition and the window's days (ranking.py); today alone in mock mode,
+    whose papers have no day."""
+    if _mode() == "mock":
+        return ranking.Days(date.today(), date.today(), [])
+    with retrieval.connect() as conn:
+        return ranking.days(conn, as_of)
+
+
+def _hot(items: dict[str, date | None], newest: date | None,
+         as_of: date | None = None) -> dict[str, float]:  # fmt: skip
+    """These items' hot scores (ranking.py); none in mock mode."""
+    if _mode() == "mock" or not items:
+        return {}
+    with retrieval.connect() as conn:
+        return ranking.scores(conn, items, newest, as_of)
+
+
+# The items among these that the user voted on or saved before a day: they dealt with them on an
+# earlier front page. Those of the day itself stay, so the page doesn't change while it is read.
+DEALT_WITH_SQL = """
+SELECT item_id FROM saved WHERE user_id = %(user)s AND item_id = ANY(%(ids)s) AND saved_at < %(day)s
+UNION
+SELECT item_id FROM feedback WHERE user_id = %(user)s AND item_id = ANY(%(ids)s) AND voted_at < %(day)s
+"""
+
+
+def _dealt_with(user_id: str, ids: list[str], day: date | None) -> set[str]:
+    if _mode() == "mock" or not (user_id and ids and day):
+        return set()
+    with retrieval.connect() as conn:
+        rows = conn.execute(DEALT_WITH_SQL, {"user": user_id, "ids": ids, "day": day})
+        return {row["item_id"] for row in rows}
+
+
+def _live_front(query: str, user_id: str, limit: int, as_of: date | None):
+    window = _days(as_of)
+    # A user's query is their profile (the home): its vector is stored.
+    vector = _profile_vector(user_id, query) if user_id else retrieval.embed_profile(query)
+    # One search per day, so no day's papers crowd out another's. Chunks come best first, so the
+    # first chunk seen for a paper is its best one.
     best: dict[str, retrieval.Result] = {}
-    for result in retrieval.search(query, CHUNKS, vector=vector):
-        if result.score >= MIN_SCORE:
-            best.setdefault(result.item_id, result)
-    ids = _by_votes(list(best), user_id, vector) if user_id else list(best)
-    ids = ids[:limit]
-
+    for day in window.window:
+        for result in retrieval.search(query, CHUNKS, day=day, vector=vector):
+            if result.score >= MIN_SCORE:
+                best.setdefault(result.item_id, result)
+    ids = list(best)
+    relevance = {i: r.score for i, r in best.items()}
+    relevance |= (_vote_scores(ids, user_id, vector) if user_id else None) or {}
     # A paper whose day was reloaded since the search has no row any more: it is left out.
     rows = _paper_rows(ids)
-    return [_with_reasons(_to_item(rows[i]), best[i].section_path, best[i].text)
-            for i in ids if i in rows]  # fmt: skip
+    ids = sorted((i for i in ids if i in rows), key=lambda i: -relevance.get(i, -1.0))
+    hot = _hot({i: rows[i]["day"] for i in ids}, window.newest, as_of)
+    candidates = [(i, rows[i]["day"], relevance.get(i, -1.0)) for i in ids]
+    picks = ranking.order(candidates, hot, window.today,
+                          _dealt_with(user_id, ids, window.newest))[:limit]  # fmt: skip
+    return window, [(_with_reasons(_to_item(rows[i]), best[i].section_path, best[i].text),
+                     relevance.get(i), hot.get(i, 0.0)) for i in picks]  # fmt: skip
+
+
+def front(query: str, user_id: str = "", limit: int = 13, as_of: date | None = None
+          ) -> tuple[ranking.Days, list[tuple[Item, float | None, float]]]:  # fmt: skip
+    """The front page for this profile and user, as on as_of (None: now): its days, and its items
+    best first, each with its relevance (None in mock mode) and hot score."""
+    if _mode() == "live":
+        return _live_front(query, user_id, limit, as_of)
+    # The mock ignores the query and returns the example papers in order.
+    relevant = [item for item in _mock_items() if item.section == "relevant"]
+    return _days(), [(item, None, 0.0) for item in relevant[:limit]]
 
 
 def day() -> str:
-    """The date of the digest's papers: the latest indexed day (live), or today (mock)."""
-    if _mode() == "mock":
-        return date.today().isoformat()
-    with retrieval.connect() as conn:
-        latest = conn.execute("SELECT max(day) AS day FROM items").fetchone()["day"]
-    return (latest or date.today()).isoformat()
+    """Today (ranking.py): the newest edition that has papers (live), or today's date (mock)."""
+    return (_days().today or date.today()).isoformat()
 
 
 def search(query: str, limit: int = 5, user_id: str = "") -> list[Item]:
-    """Papers matching the query, best first ("Relevant to you"), for this user."""
-    if _mode() == "live":
-        return _live_search(query, limit, user_id)
-    # The mock ignores the query and returns the example papers in order.
-    relevant = [item for item in _mock_items() if item.section == "relevant"]
-    return relevant[:limit]
+    """The front page's items for the query, best first ("Relevant to you"), for this user."""
+    return [item for item, _, _ in front(query, user_id, limit)[1]]
+
+
+def hot_top(limit: int = 5) -> list[tuple[Item, float]]:
+    """The window's items with the highest hot score, highest first, with it: "Must see"'s
+    candidates (ranking.top). None in mock mode."""
+    if _mode() == "mock":
+        return []
+    with retrieval.connect() as conn:
+        best = ranking.top(conn, limit)
+    rows = _paper_rows([i for i, _ in best])
+    return [(_to_item(rows[i]), h) for i, h in best if i in rows]
 
 
 def must_see(limit: int = 5) -> list[Item]:

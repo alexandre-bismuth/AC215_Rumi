@@ -38,7 +38,8 @@ CREATE TABLE items (
     details      jsonb,
     kind         text NOT NULL DEFAULT 'paper',
     source       text NOT NULL DEFAULT 'arxiv',
-    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001'
+    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001',
+    run_id       text NOT NULL DEFAULT 'index-1'
 );
 CREATE TABLE chunks (
     chunk_id  text PRIMARY KEY,
@@ -177,15 +178,15 @@ def test_an_area_is_embedded_with_no_connection_held(db, monkeypatch):
     monkeypatch.setattr(search, "connect", counted)
     monkeypatch.setattr(search, "embed_profile", embed)
     speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
-    assert home.topics_on(["arxiv:1"], [speech], "2026-10-09") == {"arxiv:1": [speech]}
+    assert home.topics_on(["arxiv:1"], [speech]) == {"arxiv:1": [speech]}
 
 
 def test_an_area_is_compared_with_a_days_papers_once(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
     speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
     ids = ["arxiv:1", "arxiv:2", "arxiv:3"]
-    assert home.topics_on(ids, [speech], "2026-10-09") == {"arxiv:1": [speech], "arxiv:2": [speech]}
-    assert home.topics_on(ids, [speech], "2026-10-09") == {"arxiv:1": [speech], "arxiv:2": [speech]}
+    assert home.topics_on(ids, [speech]) == {"arxiv:1": [speech], "arxiv:2": [speech]}
+    assert home.topics_on(ids, [speech]) == {"arxiv:1": [speech], "arxiv:2": [speech]}
     assert db.embedded == ["Speech recognition, ASR"]  # once for the day, with its other names
     scores = db.execute("SELECT item_id, score FROM item_topics ORDER BY score DESC").fetchall()
     # The day's papers only, all kept, each with its closest chunk's similarity.
@@ -194,11 +195,38 @@ def test_an_area_is_compared_with_a_days_papers_once(db, monkeypatch):
     ]  # fmt: skip
 
 
+def test_items_loaded_later_the_same_day_get_their_topics(db, monkeypatch):
+    """An announcement loaded after the day's papers, by another run of index, is compared too."""
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
+    robotics = home.Topic(id="cs.RO", name="Robotics", kind="category")
+    assert home.topics_on(["arxiv:1"], [speech, robotics]) == {"arxiv:1": [speech]}
+    db.execute("INSERT INTO items (item_id, day, title, abstract, published_at, categories, "
+               "details, kind, source, run_id) VALUES ('lab:asr', '2026-10-09', 'ASR news', 'A.', "
+               "'2026-10-09', '{cs.RO}', '{}', 'announcement', 'lab', 'index-2')")  # fmt: skip
+    db.execute("INSERT INTO chunks VALUES ('lab:asr#c0000', 'lab:asr', 0, 'ASR news', '[1,0,0]')")
+    found = home.topics_on(["arxiv:1", "lab:asr"], [speech, robotics])
+    assert found["arxiv:1"] == [speech] and {t.id for t in found["lab:asr"]} == {"speech", "cs.RO"}
+    assert db.embedded == ["Speech recognition, ASR"] * 2  # once per load
+    runs = db.execute("SELECT topic_id, run_id FROM topic_runs ORDER BY 1, 2").fetchall()
+    assert [(r["topic_id"], r["run_id"]) for r in runs] == [
+        ("cs.RO", "index-1"), ("cs.RO", "index-2"), ("speech", "index-1"), ("speech", "index-2")
+    ]  # fmt: skip
+
+
+def test_an_older_days_item_is_compared_with_its_own_days_load(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
+    assert home.topics_on(["arxiv:0"], [speech]) == {"arxiv:0": [speech]}
+    days = db.execute("SELECT DISTINCT day FROM topic_runs").fetchall()
+    assert [str(r["day"]) for r in days] == ["2026-10-08"]  # 10/09's load waits for its picks
+
+
 def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
     robotics = home.Topic(id="cs.RO", name="Robotics", kind="category")
     deepmind = home.Topic(id="deepmind", name="Google DeepMind", kind="lab", aliases=["DeepMind"])
-    found = home.topics_on(["arxiv:1", "arxiv:2", "arxiv:3"], [robotics, deepmind], "2026-10-09")
+    found = home.topics_on(["arxiv:1", "arxiv:2", "arxiv:3"], [robotics, deepmind])
     assert found == {"arxiv:3": [robotics], "arxiv:2": [deepmind]}
     assert db.embedded == []
 
@@ -254,13 +282,16 @@ def test_two_calls_at_once_pay_gemini_once(db, monkeypatch):
     assert home.write_texts(papers) == 0 and len(calls) == 1
 
 
-def test_only_the_latest_days_papers_get_texts(db, monkeypatch):
+def test_only_the_front_pages_items_get_texts(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
-    assert home.of_latest_day(["arxiv:0", "arxiv:1", "arxiv:9"]) == ["arxiv:1"]
+    db.execute("INSERT INTO items (item_id, day, title, abstract, published_at, categories) "
+               "VALUES ('arxiv:old', '2026-10-02', 'Old', 'A.', '2026-10-02', '{}')")  # fmt: skip
+    # The window: 10/03 to 10/09. A week and a day old, or unknown: no texts.
+    assert home.in_window(["arxiv:0", "arxiv:1", "arxiv:old", "arxiv:9"]) == ["arxiv:0", "arxiv:1"]
 
 
 def test_topics_are_not_compared_in_mock_mode(db):
-    assert home.topics_on(["arxiv:1"], [home.Topic(id="speech", name="Speech")], "2026-10-09") == {}
+    assert home.topics_on(["arxiv:1"], [home.Topic(id="speech", name="Speech")]) == {}
     assert db.embedded == []
 
 

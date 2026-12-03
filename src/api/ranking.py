@@ -1,0 +1,228 @@
+"""How the front page ranks items over several days: which day is today, which days it covers, and
+each item's "hot" score. Every weight and threshold is a setting here, in one place.
+
+- **Today** is the newest edition that has papers. arXiv announces nothing on Friday and Saturday
+  evenings, so Saturday's and Sunday's editions have none, and once labs' announcements load, a
+  day can hold only those: today must not become such a day. One definition, TODAY, which
+  /search and /context-search use too.
+- **The window:** the front page covers the editions from WINDOW_DAYS - 1 days before today to the
+  newest, so a weekend's announcements show beside Friday's papers.
+- **Hot** is how much an item matters now, the same for every reader: the likes and replies of the
+  posts about it (Hacker News, Bluesky) and the number of sources they come from, Rumi's own saves
+  and 👍, all on a log scale, divided by a power of its age, counted from its edition (a
+  cross-listed paper's publication date can be months old). Likes, not posts: summary feeds post
+  a lot and are liked little. Without the posts tables (mock mode, CI, the example day) every
+  item's posts count zero.
+- **The order:** today's items, and older ones only while their hot reaches HOT_MIN, each scored by
+  its relevance to the reader times (1 + HOT_BOOST * hot).
+
+No reader data exists yet to fit these weights on: each is a choice, said so where it is set, and
+`python ranking.py` prints what they do to a given day's page (below).
+
+Run as a script: the top of the page for a day and a profile, and the day's top by hot.
+    uv run python ranking.py --day 2026-11-23 --profile "I study retrieval for long contexts."
+"""
+
+import math
+from dataclasses import dataclass
+from datetime import date
+
+# The days the front page covers: today and the 6 before (a week), plus any newer edition.
+WINDOW_DAYS = 7
+
+# The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
+# Hacker News ranks by points and its comments follow them; a source counts as much as e - 1 (1.7)
+# more likes; Rumi's own saves and 👍 count twice as much, since its readers are the audience.
+LIKES = 1.0  # a post's likes: Hacker News points, Bluesky likes
+REPLIES = 1.0  # its comments or replies
+SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and replies
+ENGAGED = 2  # so a lone post nobody liked (a feed's, or a story's 1 point) counts no source
+SAVES = 2.0  # Rumi's readers who saved it
+UPVOTES = 2.0  # Rumi's readers who gave it 👍 ("More like this")
+# An announcement's type, once announcements have one ("release": 1.0): added to its score.
+TYPE_PRIOR: dict[str, float] = {}
+# Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
+# of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
+GRAVITY = 1.0
+
+# The front page: an item older than today stays only with this much hot; once on the page, its
+# relevance is multiplied by 1 + HOT_BOOST * hot.
+HOT_MIN = 1.0
+HOT_BOOST = 0.05
+
+
+def today_sql(as_of: str = "NULL") -> str:
+    """Today in SQL: the newest edition that has papers, else the newest edition, on or before
+    as_of (a SQL date; NULL for none). The newest first, by the index on items.day."""
+    until = f"coalesce({as_of}::date, 'infinity')"
+    return (f"coalesce((SELECT day FROM items WHERE kind = 'paper' AND day <= {until} "
+            f"ORDER BY day DESC LIMIT 1), (SELECT max(day) FROM items WHERE day <= {until}))")  # fmt: skip
+
+
+TODAY = today_sql()  # what /search, /context-search and the front page call today
+
+# Today, the newest edition and the window's days with items, newest first, on or before as_of.
+DAYS_SQL = f"""
+SELECT {today_sql("%(as_of)s")} AS today,
+       (SELECT max(day) FROM items WHERE day <= coalesce(%(as_of)s::date, 'infinity')) AS newest,
+       ARRAY(SELECT DISTINCT day FROM items
+             WHERE day >= {today_sql("%(as_of)s")} - %(back)s
+               AND day <= coalesce(%(as_of)s::date, 'infinity')
+             ORDER BY day DESC) AS days
+"""
+
+# Each item's likes and replies over the posts about it, and how many sources reached ENGAGED.
+ATTENTION_SQL = """
+SELECT item_id, sum(likes)::int AS likes, sum(replies)::int AS replies,
+       count(*) FILTER (WHERE likes + replies >= %(engaged)s)::int AS sources
+FROM (SELECT l.dst_item AS item_id, p.source,
+             sum(coalesce((p.details ->> 'points')::int, 0)) AS likes,
+             sum(coalesce((p.details ->> 'comments')::int, 0)) AS replies
+      FROM item_links l JOIN posts p ON p.post_id = l.src_item
+      WHERE l.dst_item = ANY(%(ids)s) AND p.day <= coalesce(%(as_of)s::date, 'infinity')
+      GROUP BY 1, 2) AS per_source
+GROUP BY item_id
+"""
+# How many readers saved each item, and gave it 👍, by then (counts, never who).
+READERS_SQL = """
+SELECT item_id, count(*)::int AS saves, 0 AS upvotes FROM saved
+WHERE item_id = ANY(%(ids)s) AND saved_at::date <= coalesce(%(as_of)s::date, 'infinity')
+GROUP BY item_id
+UNION ALL
+SELECT item_id, 0, count(*)::int FROM feedback
+WHERE vote = 'up' AND item_id = ANY(%(ids)s)
+  AND voted_at::date <= coalesce(%(as_of)s::date, 'infinity')
+GROUP BY item_id
+"""
+# The window's items that anything above counts, with their day: those whose hot can be above 0.
+SIGNALLED_SQL = """
+SELECT item_id, day FROM items
+WHERE day = ANY(%(days)s) AND item_id IN ({sources})
+"""
+
+
+@dataclass
+class Signals:
+    """What an item's hot score counts."""
+
+    likes: int = 0
+    replies: int = 0
+    sources: int = 0
+    saves: int = 0
+    upvotes: int = 0
+    type: str | None = None  # an announcement's, once it has one
+
+    def raw(self) -> float:
+        """The score before decay."""
+        return (LIKES * math.log1p(self.likes) + REPLIES * math.log1p(self.replies)
+                + SOURCES * self.sources + SAVES * math.log1p(self.saves)
+                + UPVOTES * math.log1p(self.upvotes) + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
+
+
+def hot(signals: Signals, age_days: int) -> float:
+    """The hot score of an item this many days after its edition."""
+    return signals.raw() / (1 + max(age_days, 0)) ** GRAVITY
+
+
+@dataclass
+class Days:
+    """Today, the newest edition, and the days the front page covers, newest first."""
+
+    today: date | None
+    newest: date | None
+    window: list[date]
+
+
+def days(conn, as_of: date | None = None) -> Days:
+    """The front page's days, as on as_of (None: now)."""
+    row = conn.execute(DAYS_SQL, {"as_of": as_of, "back": WINDOW_DAYS - 1}).fetchone()
+    return Days(row["today"], row["newest"], row["days"])
+
+
+def _exists(conn, table: str) -> bool:
+    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
+
+
+def signals(conn, item_ids: list[str], as_of: date | None = None) -> dict[str, Signals]:
+    """What each item's hot score counts, by id; items with nothing to count are left out."""
+    found: dict[str, Signals] = {}
+    params = {"ids": item_ids, "as_of": as_of, "engaged": ENGAGED}
+    if _exists(conn, "posts") and _exists(conn, "item_links"):  # made by load_posts
+        for row in conn.execute(ATTENTION_SQL, params):
+            found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
+    for row in conn.execute(READERS_SQL, params):
+        s = found.setdefault(row["item_id"], Signals())
+        s.saves += row["saves"]
+        s.upvotes += row["upvotes"]
+    return found
+
+
+def scores(conn, items: dict[str, date | None], newest: date | None,
+           as_of: date | None = None) -> dict[str, float]:  # fmt: skip
+    """The hot score of these items (id: its edition), as on the newest edition; 0 if nothing
+    counts. An item without a day (an example paper) is as old as the newest."""
+    counted = signals(conn, list(items), as_of)
+    return {i: hot(counted[i], (newest - (day or newest)).days if newest else 0)
+            if i in counted else 0.0 for i, day in items.items()}  # fmt: skip
+
+
+def top(conn, limit: int, as_of: date | None = None) -> list[tuple[str, float]]:
+    """The window's items with the highest hot score, highest first, without those at 0: "Must
+    see"'s candidates. (id, hot) pairs."""
+    window = days(conn, as_of)
+    sources = ["SELECT item_id FROM saved", "SELECT item_id FROM feedback WHERE vote = 'up'"]
+    if _exists(conn, "posts") and _exists(conn, "item_links"):
+        sources.append("SELECT dst_item FROM item_links")
+    rows = conn.execute(SIGNALLED_SQL.format(sources=" UNION ".join(sources)),
+                        {"days": window.window}).fetchall()  # fmt: skip
+    hot_of = scores(conn, {r["item_id"]: r["day"] for r in rows}, window.newest, as_of)
+    ranked = sorted(((i, h) for i, h in hot_of.items() if h > 0), key=lambda p: (-p[1], p[0]))
+    return ranked[:limit]
+
+
+def order(candidates: list[tuple[str, date | None, float | None]], hot_of: dict[str, float],
+          today: date | None, left_out: set[str] = frozenset()) -> list[str]:  # fmt: skip
+    """The front page's order: candidates are (id, edition, relevance), best relevance first.
+    Left out: left_out (what the reader dealt with), and items older than today whose hot is under
+    HOT_MIN. Without relevance (mock mode) the order is kept."""
+    kept = [(i, day, rel) for i, day, rel in candidates if i not in left_out
+            and (day is None or today is None or day >= today or hot_of.get(i, 0) >= HOT_MIN)]  # fmt: skip
+    if any(rel is None for _, _, rel in kept):
+        return [i for i, _, _ in kept]
+    # Stable: equal scores keep the relevance order.
+    kept.sort(key=lambda c: -c[2] * (1 + HOT_BOOST * hot_of.get(c[0], 0.0)))
+    return [i for i, _, _ in kept]
+
+
+def main() -> None:  # pragma: no cover - the harness, run by hand
+    """Print the front page for a profile as on a day, and that day's top items by hot."""
+    import argparse
+
+    import search
+    import search_client
+
+    p = argparse.ArgumentParser(description=main.__doc__)
+    p.add_argument("--day", type=date.fromisoformat, help="as on this edition (default: newest)")
+    p.add_argument("--profile", help="a research description; without it only the top by hot")
+    p.add_argument("--top", type=int, default=10)
+    args = p.parse_args()
+    with search.connect() as conn:
+        window = days(conn, args.day)
+        print(f"today {window.today}, newest {window.newest}, window:",
+              ", ".join(map(str, window.window)), "\n")  # fmt: skip
+        best = top(conn, args.top, args.day)
+        counted = signals(conn, [i for i, _ in best], args.day)
+        titles = {r["item_id"]: (r["title"], r["day"]) for r in conn.execute(
+            "SELECT item_id, title, day FROM items WHERE item_id = ANY(%s)", ([i for i, _ in best],))}  # fmt: skip
+    print(f"Top {args.top} by hot:")
+    for rank, (i, h) in enumerate(best, 1):
+        title, day = titles[i]
+        print(f"{rank:2}. {h:5.2f} {day} {i} {counted[i]}\n    {title[:100]}")
+    if args.profile:
+        print("\nFront page:")
+        for rank, (item, rel, h) in enumerate(search_client.front(args.profile, as_of=args.day), 1):
+            print(f"{rank:2}. rel {rel:.3f} hot {h:4.2f} {item.day} {item.id} {item.title[:80]}")
+
+
+if __name__ == "__main__":
+    main()

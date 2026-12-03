@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 import accounts
 import psycopg
 import pytest
+import ranking
 import search as retrieval
 import search_client
 from fastapi.testclient import TestClient
@@ -27,6 +28,7 @@ PAPERS = {
         "abstract": "We study long\ncontexts. " + "More words. " * 100,
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),
         "details": {"authors": ["A. One", "B. Two"], "primary_category": "cs.CL"},
+        "day": date(2026, 10, 9),
         "figures": [Figure(url=FIGURE_URL, caption="Figure 1: Overview.")],
     },
     "arxiv:2610.00002": {
@@ -38,6 +40,7 @@ PAPERS = {
         "abstract": "Short abstract.",
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),
         "details": {"authors": ["C. Three"], "primary_category": "cs.IR"},
+        "day": date(2026, 10, 9),
         "figures": [],
     },
 }
@@ -57,8 +60,7 @@ CLOSEST = {"section_path": ["3 Method"], "text": "Passage 1 of arxiv:2610.00001.
 
 
 class FakeConnection:
-    """The items table's latest day, for search_client.day(), the closest passage, and each
-    paper's best passage for a vector moved by votes."""
+    """The closest passage, and each paper's best passage for a vector moved by votes."""
 
     closest = CLOSEST
     voted = ()  # rows of VOTED_SQL; set by the tests that need them
@@ -74,7 +76,7 @@ class FakeConnection:
         return self
 
     def fetchone(self):
-        return self.closest if self.sql == search_client.CLOSEST_SQL else {"day": date(2026, 10, 9)}
+        return self.closest
 
     def __iter__(self):
         return iter(self.voted if self.sql == search_client.VOTED_SQL else [])
@@ -82,18 +84,22 @@ class FakeConnection:
 
 @pytest.fixture(autouse=True)
 def live(monkeypatch, fake_accounts, fake_home):
-    """Live mode, with search.search(), the items table and the accounts tables replaced by
-    fakes."""
+    """Live mode, with search.search(), the items table, the front page's days (one), hot (none)
+    and the accounts tables replaced by fakes."""
     monkeypatch.setenv("SEARCH_MODE", "live")
     # Best first: two chunks of paper 1, then paper 2.
     chunks = [chunk("arxiv:2610.00001", 1, ["3 Method"]),
               chunk("arxiv:2610.00001", 2, ["4 Results"]),
               chunk("arxiv:2610.00002", 3, [])]  # fmt: skip
-    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: chunks)
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, day, vector: chunks)
     monkeypatch.setattr(retrieval, "embed_profile", lambda text: [0.1])
     monkeypatch.setattr(retrieval, "connect", FakeConnection)
     monkeypatch.setattr(search_client, "_paper_rows",
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
+    day = date(2026, 10, 9)
+    monkeypatch.setattr(search_client, "_days", lambda as_of=None: ranking.Days(day, day, [day]))
+    monkeypatch.setattr(search_client, "_hot", lambda items, newest, as_of=None: {})
+    monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, day: set())
 
 
 def test_chunks_become_one_item_per_paper_in_rank_order():
@@ -106,7 +112,7 @@ def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
     near = chunk("arxiv:2610.00001", 1, [])
     below = search_client.MIN_SCORE - 0.01
     far = chunk("arxiv:2610.00002", 3, []).model_copy(update={"score": below})
-    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: [near, far])
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, day, vector: [near, far])
     assert [item.id for item in search_client.search("long contexts")] == ["arxiv:2610.00001"]
 
 
@@ -125,7 +131,7 @@ def test_votes_reorder_the_papers_but_never_change_how_many_show(monkeypatch):
     far = chunk("arxiv:2610.00002", 3, []).model_copy(
         update={"score": search_client.MIN_SCORE - 0.01}
     )
-    monkeypatch.setattr(retrieval, "search", lambda query, limit, vector: [near, far])
+    monkeypatch.setattr(retrieval, "search", lambda query, limit, day, vector: [near, far])
     ranked = search_client.search("long contexts", user_id="uid-ada")
     assert [item.id for item in ranked] == ["arxiv:2610.00001"]
 
@@ -170,13 +176,13 @@ def test_a_profile_is_embedded_once_until_its_text_changes(monkeypatch):
     embedded, searched = [], []
     monkeypatch.setattr(retrieval, "embed_profile", lambda text: embedded.append(text) or [0.5])
     monkeypatch.setattr(retrieval, "search",
-                        lambda query, limit, vector: searched.append(vector) or [])  # fmt: skip
+                        lambda query, limit, day, vector: searched.append(vector) or [])  # fmt: skip
     for text in ("long contexts", "long contexts", "graphs"):
         search_client.search(text, user_id="uid-ada")
     assert embedded == ["long contexts", "graphs"]
     assert searched == [[0.5]] * 3  # the stored vector, then a new one for the new text
-    search_client.search("a typed search")  # no user: nothing stored, search() embeds it
-    assert searched[-1] is None and len(embedded) == 2
+    search_client.search("a typed search")  # no user: embedded once, nothing stored
+    assert embedded[-1] == "a typed search" and len(embedded) == 3
 
 
 def test_a_paper_gone_between_the_two_queries_is_left_out(monkeypatch):
@@ -200,7 +206,7 @@ def test_digest_route_in_live_mode():
 
 
 def test_a_service_down_is_a_503_without_its_error_text(monkeypatch):
-    def down(query, limit, vector):
+    def down(query, limit, day, vector):
         raise psycopg.OperationalError("connection to server at 10.0.0.3 timed out")
 
     monkeypatch.setattr(retrieval, "search", down)
