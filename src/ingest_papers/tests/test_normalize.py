@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from normalize import license_of, parse_entry, parse_listing, to_item
+from normalize import license_of, parse_entry, parse_feed, parse_listing, to_item
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ERROR_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -67,3 +67,9 @@ def test_to_item_without_full_text():
 def test_an_error_feed_raises_with_arxivs_message():
     with pytest.raises(ValueError, match="arXiv API error: incorrect id format"):
         parse_listing(ERROR_FEED)
+
+
+def test_parse_feed_keeps_new_and_cross_listed_papers_only():
+    announced, ids = parse_feed((FIXTURES / "feed.xml").read_bytes())
+    assert announced == datetime(2026, 10, 9, 4, 0, tzinfo=UTC)  # midnight Eastern (EDT)
+    assert ids == ["2610.13912v1", "2610.13910v1"]  # not the replace and replace-cross ones

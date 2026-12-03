@@ -5,7 +5,14 @@ from pathlib import Path
 
 import httpx
 import pytest
-from download import download_fulltext, download_listing, is_arxiv_html
+from download import (
+    download_by_id,
+    download_fulltext,
+    download_listing,
+    fetch_feed,
+    is_arxiv_html,
+    versioned,
+)
 from test_normalize import ERROR_FEED
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -79,3 +86,46 @@ def test_a_paper_is_saved_whole(tmp_path):
     client = NoHtmlArxiv()
     download_fulltext(client, {"id": "2610.00001", "version": 1}, tmp_path)
     assert [p.name for p in (tmp_path / "pdf").iterdir()] == ["2610.00001.pdf"]  # no temp file
+
+
+class ById:
+    """Answers the API by id from the saved listing (two papers); records the ids asked."""
+
+    def __init__(self) -> None:
+        self.asked = []
+
+    def get(self, url, params=None):
+        self.asked.append(params["id_list"])
+        return httpx.Response(200, content=(FIXTURES / "listing.xml").read_bytes())
+
+
+def test_papers_by_id_are_saved_then_reused(tmp_path):
+    client = ById()
+    ids = ["2610.13912v1", "2610.13910v1"]
+    papers = download_by_id(client, ids, tmp_path, refresh=False)
+    assert [versioned(p) for p in papers] == ids
+    assert client.asked == ["2610.13912v1,2610.13910v1"]
+    download_by_id(client, ids, tmp_path, refresh=False)
+    assert len(client.asked) == 1  # the saved answer holds both papers: not asked again
+
+
+def test_a_saved_answer_for_other_papers_is_asked_again(tmp_path, caplog):
+    client = ById()
+    download_by_id(client, ["2610.13912v1", "2610.13910v1"], tmp_path, refresh=False)
+    # The edition now lists a third paper, which the API doesn't return: logged, not fatal.
+    papers = download_by_id(
+        client, ["2610.13912v1", "2610.13910v1", "2610.00003v1"], tmp_path, refresh=False
+    )
+    assert len(client.asked) == 2 and len(papers) == 2
+    assert "did not return 1 papers: ['2610.00003v1']" in caplog.text
+
+
+def test_the_feed_is_read_from_rss_arxiv_org():
+    class Feed:
+        def get(self, url, params=None):
+            self.url = url
+            return httpx.Response(200, content=b"<rss/>", request=httpx.Request("GET", url))
+
+    client = Feed()
+    assert fetch_feed(client, ["cs.CL", "cs.LG"]) == b"<rss/>"
+    assert client.url == "https://rss.arxiv.org/rss/cs.CL+cs.LG"
