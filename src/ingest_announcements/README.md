@@ -77,8 +77,9 @@ Customer stories, partnerships and deals, interviews and podcasts, event recaps,
 
 1. **The lab's own rules** (`labs.py`): addresses (`openai.com/business/`, Microsoft's podcasts) and the categories the lab gives the post (OpenAI's, NVIDIA's, Anthropic's).
 2. **The same rules for every lab** (`rules.py`): the title ("NVIDIA's Ian Buck: …" interviews, "recap", "appoints", "partnership", "acquires", "how to", …) and partnership verbs in the feed's own summary ("partners with", "Google and AIM launched").
-3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
-   - **Not asked for Anthropic:** it has no feed summary, and its own categories give the type (Models and Product: release; Policy, Security and Safeguards: policy; `/research/`: research).
+3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. **The job's account needs the Vertex AI User role before it is switched on:** without credentials every post is left out, so the feed labs write empty files, and posts older than the window before are never picked up again. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
+   - **Hugging Face's feed has no summaries:** its posts are typed from the title alone.
+   - **Not asked for Anthropic:** its own categories already leave out its partnerships and company news (1.0% leaked, below). They also give the type: Models and Product, release; Policy, Security and Safeguards, policy; `/research/`, research. The only Gemini test on Anthropic used titles rebuilt from the addresses, and it lost announcements for no gain.
 
 **Measured on posts labelled by hand.** "C/I/E" means customer stories, partnerships, interviews and events. "Other" means people news, guides, and essays without a statement.
 - **The bar,** written before the held-out labels: C/I/E at most 3% of the posts kept, and at least 75% of announcements kept.
