@@ -18,12 +18,15 @@ def ndcg5(gain_low: float, fine_tuned: float) -> dict:
     }
 
 
-def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", val=(0.5, 0.9)):
-    """evaluate's metrics.json: test (the top-level "metrics") decides; val is only reported."""
+def metrics(gain_low: float, fine_tuned: float, data: str = "snap/", test=(0.5, 0.9)):
+    """evaluate's metrics.json: val2 decides; test (also the top-level "metrics") and val1 are
+    only reported."""
+    split = {"all": {"metrics": ndcg5(gain_low, fine_tuned)}}
+    reported = {"all": {"metrics": ndcg5(*test)}}
     return {
         "data": data,
-        "metrics": ndcg5(gain_low, fine_tuned),
-        "splits": {"val": {"all": {"metrics": ndcg5(*val)}}},
+        "metrics": reported["all"]["metrics"],
+        "splits": {"val1": reported, "val2": split, "test": reported},
     }
 
 
@@ -93,11 +96,30 @@ def test_gain_that_could_be_noise_is_recorded_not_promoted(run):
     assert not upload["is_default_version"] and upload["version_aliases"] is None
 
 
-def test_decides_on_test_not_val(run):
-    # Version 3's case: a clear gain on val can't promote a model whose test gain could be noise.
-    decision = run(metrics(gain_low=-0.0053, fine_tuned=0.88, val=(0.002, 0.88)))
+def test_decides_on_val2_not_test(run):
+    # A clear gain on test (or val1) can't promote a model whose val2 gain could be noise.
+    decision = run(metrics(gain_low=-0.0053, fine_tuned=0.88, test=(0.002, 0.88)))
     assert not decision["promoted"]
     assert FakeModel.uploads[0]["description"] == decision["reason"]
+
+
+def test_a_val2_gain_promotes_whatever_test_says(run):
+    # Version 3's case (val +0.002 low, test -0.005 low): test is only reported now.
+    assert run(metrics(gain_low=0.002, fine_tuned=0.88, test=(-0.005, 0.80)))["promoted"]
+
+
+def test_metrics_without_val2_stop_the_step(run):
+    old = metrics(0.01, 0.45)
+    del old["splits"]["val2"]
+    with pytest.raises(ValueError, match="no val2"):
+        run(old)
+
+
+def test_champion_scored_before_val2_blocks_promotion(run):
+    old = metrics(0.01, 0.42)
+    del old["splits"]["val2"]
+    decision = run(metrics(0.01, 0.45), champion_result=old)
+    assert not decision["promoted"] and "evaluate it" in decision["reason"]
 
 
 def test_must_beat_the_champion(run):
