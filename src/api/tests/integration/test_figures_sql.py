@@ -31,9 +31,12 @@ CREATE TABLE figures_test.items (
     title        text NOT NULL,
     abstract     text NOT NULL,
     published_at timestamptz NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper',
+    source       text NOT NULL DEFAULT 'arxiv',
+    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001'
 );
-CREATE TABLE figures_none.items (LIKE figures_test.items);
+CREATE TABLE figures_none.items (LIKE figures_test.items INCLUDING DEFAULTS);
 CREATE TABLE figures_test.figures (
     figure_id text PRIMARY KEY,
     item_id   text NOT NULL REFERENCES figures_test.items ON DELETE CASCADE,

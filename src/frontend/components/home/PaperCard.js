@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui";
 import MoreLess from "./MoreLess";
 import PaperFigure from "./PaperFigure";
 import SaveButton from "./SaveButton";
+import { capitalized, noun } from "@/lib/format";
 import { metaLine, paperHref } from "./format";
 
 export default function PaperCard({ item, footnote = item.why }) {
@@ -26,7 +27,7 @@ export default function PaperCard({ item, footnote = item.why }) {
       </p>
       {item.headline !== item.title && (
         <p className="line-clamp-2 text-meta text-grey">
-          Paper: <MathText text={item.title} />
+          {capitalized(noun(item))}: <MathText text={item.title} />
         </p>
       )}
       <div className="mt-auto flex flex-col gap-1 pt-2">

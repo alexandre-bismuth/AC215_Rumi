@@ -4,17 +4,27 @@ import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import MathText from "../components/MathText";
 import { apiGet } from "../lib/api";
-import { checkItemId, checkPathId } from "../lib/ids";
+import { checkItemId, checkPathId, itemHref } from "../lib/ids";
 
 test.skip(({ isMobile }) => isMobile, "runs in Node: the desktop run is enough");
 
-test("only a well-formed arXiv id passes", () => {
+test("only a well-formed item id passes: a source, then a plain slug", () => {
   expect(checkItemId("arxiv:2506.05176")).toBe("arxiv:2506.05176");
   expect(checkItemId("arxiv%3A2506.05176")).toBe("arxiv:2506.05176");
   expect(checkItemId("arxiv:2506.05176v2")).toBe("arxiv:2506.05176v2");
-  for (const bad of ["..%2Fprofile", "arxiv:..%2F..%2Fme", "arxiv:2506.05176%2F..", "%E0%A4%A", "", undefined, 42]) {
-    expect(checkItemId(bad), String(bad)).toBeNull();
+  expect(checkItemId("openai:new-embedding_models.v2")).toBe("openai:new-embedding_models.v2");
+  expect(checkItemId("openai:_draft-1")).toBe("openai:_draft-1");
+  const bad = ["..%2Fprofile", "arxiv:..%2F..%2Fme", "arxiv:2506.05176%2F..", "%E0%A4%A", "", undefined, 42,
+    "openai:..", "openai:.hidden", "OpenAI:post", "openai:a b", "openai:a:b", ":post", "openai:", `openai:${"a".repeat(94)}`];
+  for (const id of bad) {
+    expect(checkItemId(id), String(id)).toBeNull();
   }
+});
+
+test("an item's address keeps its colon and encodes the rest", () => {
+  expect(itemHref("arxiv:2506.05176")).toBe("/items/arxiv:2506.05176");
+  expect(itemHref("openai:new-models")).toBe("/items/openai:new-models");
+  expect(itemHref("odd:a/b?c")).toBe("/items/odd:a%2Fb%3Fc");
 });
 
 test("other ids in API paths are one plain segment", () => {

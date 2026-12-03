@@ -62,7 +62,7 @@ def test_no_profile_yet_is_404():
 def test_digest_has_the_papers_matched_to_the_profile_with_their_reasons():
     client.post("/profile", json={"interests": "retrieval"})
     relevant = client.get("/digest").json()["relevant"]
-    assert len(relevant) == 5
+    assert len(relevant) == 6
     assert all(item["reason_short"] for item in relevant)
 
 

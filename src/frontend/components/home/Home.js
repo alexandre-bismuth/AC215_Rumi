@@ -9,7 +9,7 @@ import { apiGet, signInFirst } from "@/lib/api";
 import LeadStory from "./LeadStory";
 import { PaperGrid } from "./PaperCard";
 import WriteTexts from "./WriteTexts";
-import { countOf, dayName } from "./format";
+import { countOf, dayName, listOf } from "./format";
 
 // Sources Rumi will add, shown as "soon" next to the working filters: not links, not buttons.
 const COMING = ["Repos", "Discussions"];
@@ -71,7 +71,7 @@ async function FrontPage({ source, topic }) {
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-        <PageTitle lead={total ? `${day}. ${countOf(total, "pick")} from arXiv, closest to your research first.` : day}>
+        <PageTitle lead={total ? `${day}. ${countOf(total, "pick")} from ${listOf(page.sources.map((s) => s.name))}, closest to your research first.` : day}>
           For you
         </PageTitle>
         {total > 0 && <SourceFilters sources={page.sources} source={source} topic={topic} />}

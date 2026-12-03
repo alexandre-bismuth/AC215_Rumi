@@ -31,7 +31,7 @@ import search as retrieval
 import search_client
 from fastapi import APIRouter, Depends, HTTPException
 from google.genai import errors as genai_errors
-from models import Item, User
+from models import Item, User, name_of
 from pydantic import BaseModel, ConfigDict, Field
 from users import get_current_user
 
@@ -52,7 +52,6 @@ TOPIC_MIN_SCORE = 0.60
 # while they have none, which needs no embedding.
 TOPIC_KEEP = 50
 SEARCH_LIMIT = 30  # papers a search returns
-SOURCE_NAMES = {"arxiv": "arXiv"}  # the source is the start of each paper's id, "arxiv:2610.13672"
 
 SCHEMA = """
 -- No foreign key to items: index deletes and reloads a day's items, and the example papers of
@@ -210,18 +209,17 @@ class TopicToday(Topic):
 
 
 class Source(BaseModel):
-    """Where papers come from (arXiv only, for now), with how many of today's picks."""
+    """Where items come from, with how many of today's picks."""
 
-    id: str  # "arxiv", the start of the papers' ids
-    name: str  # "arXiv"
+    id: str  # "arxiv", the start of the items' ids
+    name: str  # "arXiv" (models.SOURCE_NAMES)
     count: int
 
 
 class Card(Item):
-    """A paper as the home, Saved and search show it."""
+    """An item as the home, Saved and search show it."""
 
     headline: str  # written for skimming; the title until Gemini has written one
-    source: str  # "arxiv"
     # The topics the user follows that it is on, closest first.
     topics: list[Topic] = Field(default_factory=list)
     why: str | None = None  # why it is on the front page, one sentence
@@ -404,8 +402,8 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
     for item in items:
         headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
         on = topics.get(item.id, [])
-        result.append(Card(**item.model_dump(exclude={"summary", "vote"}), summary=summary,
-                           headline=headline, source=item.id.split(":")[0], topics=on,
+        result.append(Card(**item.model_dump(exclude={"summary", "vote", "source_name"}),
+                           summary=summary, headline=headline, topics=on,
                            why=why(item, on) if picks else None, vote=votes.get(item.id),
                            saved=item.id in saved))  # fmt: skip
     return result
@@ -421,7 +419,7 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     on = topics_on([p.id for p in picks], followed, day) if picks and followed else {}
     shown = cards(user, picks, on, picks=True)
 
-    sources = [Source(id=s, name=SOURCE_NAMES.get(s, s), count=sum(c.source == s for c in shown))
+    sources = [Source(id=s, name=name_of(s), count=sum(c.source == s for c in shown))
                for s in dict.fromkeys(c.source for c in shown)]  # fmt: skip
     counts = [TopicToday(**t.model_dump(), count=sum(t in c.topics for c in shown))
               for t in followed]  # fmt: skip

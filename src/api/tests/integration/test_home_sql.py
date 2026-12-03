@@ -31,7 +31,10 @@ CREATE TABLE items (
     abstract     text NOT NULL,
     published_at timestamptz NOT NULL,
     categories   text[] NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper',
+    source       text NOT NULL DEFAULT 'arxiv',
+    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001'
 );
 CREATE TABLE chunks (
     chunk_id  text PRIMARY KEY,

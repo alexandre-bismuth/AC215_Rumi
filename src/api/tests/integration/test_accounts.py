@@ -292,7 +292,7 @@ def test_the_routes_keep_the_profile_and_votes_in_the_database(db):
     profile = {"interests": "retrieval", "weekly_email": False, "timezone": "Europe/Paris"}
     assert client.post("/profile", json=profile).json() == profile
     assert client.get("/profile").json() == profile
-    assert len(client.get("/digest").json()["relevant"]) == 5  # matched to the saved profile
+    assert len(client.get("/digest").json()["relevant"]) == 6  # matched to the saved profile
     client.post("/feedback", json={"item_id": PAPER, "vote": "up"})
     users = db.execute("SELECT user_id, email FROM users").fetchall()
     assert users == [{"user_id": "dev-user", "email": "dev@rumi.local"}]

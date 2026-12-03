@@ -16,7 +16,8 @@
         <p style="margin:24px 0 8px;font-size:15px;font-weight:bold;color:#1f2937">{{ heading }}</p>
         {% for item in items %}
           <div style="border-top:1px solid #e5e7eb;padding:16px 0">
-            <p style="margin:0;font-size:12px;color:#6b7280">arXiv {{ item.category }}, {{ item.id | replace("arxiv:", "") }}</p>
+            {# "arXiv cs.CL, 2506.05176" for a paper from arXiv; "OpenAI announcement" for others. #}
+            <p style="margin:0;font-size:12px;color:#6b7280">{% if item.source == "arxiv" %}arXiv {{ item.category }}, {{ item.id | replace("arxiv:", "") }}{% else %}{{ item.source_name }} {{ item.kind }}{% endif %}</p>
             <p style="margin:4px 0;font-family:Georgia,serif;font-size:17px;font-weight:bold">{{ item.title | plain_math }}</p>
             <p style="margin:4px 0;color:#374151">{{ (item.reason_short or item.summary) | plain_math }}</p>
             <a href="{{ app_url }}/items/{{ item.id }}" target="_blank" rel="noopener noreferrer" style="color:#0f1216;font-weight:bold">Read in Rumi</a>

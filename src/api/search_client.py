@@ -43,7 +43,7 @@ CHUNKS = retrieval.CANDIDATES
 MIN_SCORE = 0.55
 
 ITEMS_SQL = """
-SELECT item_id, title, abstract, published_at, details
+SELECT item_id, kind, source, url, title, abstract, published_at, details
 FROM items
 WHERE item_id = ANY(%s)
 """
@@ -105,11 +105,15 @@ def _paper_rows(item_ids: list[str]) -> dict[str, dict]:
 
 
 def _to_item(row: dict) -> Item:
-    """An app Item from an items row and its figures (no reasons: those depend on the search)."""
+    """An app Item from an items row and its figures (no reasons: those depend on the search).
+    An announcement's details are empty: no category, no authors."""
     details = row["details"] or {}
     abstract = " ".join(row["abstract"].split())  # arXiv abstracts keep their line breaks
     return Item(
         id=row["item_id"],
+        kind=row["kind"],
+        source=row["source"],
+        url=row["url"],
         section="relevant",
         category=details.get("primary_category", ""),
         title=row["title"],
