@@ -58,7 +58,7 @@ class LabFailed(RuntimeError):
 
 
 def item_id(lab: Lab, url: str) -> str:
-    """"<source>:<slug>", the slug from the post's address: its last segment, or owner.post."""
+    """ "<source>:<slug>", the slug from the post's address: its last segment, or owner.post."""
     segments = [s for s in urlparse(url).path.split("/") if s]
     keep = 2 if lab.owner_in_path and len(segments) >= 3 else 1
     slug = UNSAFE.sub("-", ".".join(segments[-keep:]) or "index").lstrip(".")

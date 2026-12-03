@@ -42,9 +42,9 @@ def left_out(lab: Lab, url: str, title: str, categories: list[str]) -> str | Non
     if set(categories) & lab.drop_categories:
         return "category"
     any_category = lab.any_category_paths and path.startswith(lab.any_category_paths)
-    if lab.keep_categories is not None and not any_category:
-        if not set(categories) & lab.keep_categories:
-            return "category"
+    kept = lab.keep_categories is None or any_category or set(categories) & lab.keep_categories
+    if not kept:
+        return "category"
     for reason, rule in _TITLE.items():
         if rule.search(title):
             return reason

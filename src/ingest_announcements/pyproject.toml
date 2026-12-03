@@ -22,7 +22,7 @@ package = false  # a script to run, not a library to install
 rumi-common = { path = "../common", editable = true }
 
 [tool.pytest.ini_options]
-pythonpath = ["."]  # lets tests import the modules next to main.py
+pythonpath = [".", "tests"]  # lets tests import the modules next to main.py, and tests/fake.py
 
 # make test's coverage (docs/testing.md): of this service's own code, not of its tests.
 [tool.coverage.run]

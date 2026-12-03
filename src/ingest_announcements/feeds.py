@@ -80,7 +80,7 @@ def page_entry(url: str, page: bytes) -> Entry | None:
     return Entry(
         url=url,
         title=" ".join(title.split()),
-        published_at=to_utc(datetime.fromisoformat(published.replace("Z", "+00:00"))),
+        published_at=to_utc(datetime.fromisoformat(published)),
         categories=[value.get_text(strip=True)] if value else [],
     )
 

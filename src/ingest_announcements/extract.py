@@ -70,8 +70,11 @@ def sections(html: str | bytes, title: str, whole: bool = False) -> list[Section
     for tag in soup(NOT_TEXT):
         tag.decompose()
     post = (soup.body or soup) if whole else post_element(soup)
-    blocks = [tag for tag in post.find_all(HEADINGS + BLOCKS)
-              if not (tag.name in BLOCKS and tag.find_parent(BLOCKS))]  # a list item's own <p>: once
+    blocks = [
+        tag
+        for tag in post.find_all(HEADINGS + BLOCKS)
+        if not (tag.name in BLOCKS and tag.find_parent(BLOCKS))
+    ]  # a list item's own <p>: once
     long_chars = [len(t) if len(t := clean(tag.get_text(" "))) >= LONG_PARAGRAPH else 0
                   for tag in blocks]  # fmt: skip
     out = [Section([], [])]
@@ -109,11 +112,10 @@ def first_sentences(text: str, limit: int = LEAD_CHARS) -> str:
     """Whole sentences from the start of `text`, at most `limit` characters (at least one)."""
     lead = ""
     for sentence in SENTENCE_END.split(text):
-        if lead and len(lead) + 1 + len(sentence) > limit:
+        cut_off = not re.search(r"[.!?][\"'”)]?$", sentence)  # "It is open to [more"
+        if lead and (cut_off or len(lead) + 1 + len(sentence) > limit):
             break
         lead = f"{lead} {sentence}".strip()
-        if not re.search(r"[.!?][\"'”)]?$", lead):  # a cut-off summary ("… [more]"): stop
-            break
     return lead
 
 
@@ -123,6 +125,10 @@ def lead(description: str, parts: list[Section]) -> str:
     summary = first_sentences(description) if len(description) >= LEAD_MIN else ""
     if re.search(r"[.!?][\"'”)]?$", summary):
         return summary
-    text = " ".join(p for s in parts for p in s.paragraphs
-                    if len(p) >= LONG_PARAGRAPH and re.search(r"[.!?][\"'”)]?$", p))
+    text = " ".join(
+        p
+        for s in parts
+        for p in s.paragraphs
+        if len(p) >= LONG_PARAGRAPH and re.search(r"[.!?][\"'”)]?$", p)
+    )
     return first_sentences(text)
