@@ -253,6 +253,16 @@ ANNOUNCEMENT_MAX_CHARS = 24_000  # of its text sent, as measured: ~6,000 tokens
 TAKEAWAY_CHARS = 300  # the prompt asks for 125; the longest measured was 126
 # Calls to Gemini at once for one page: two at once passed the rate limit where six did not.
 TEXT_CALLS = 2
+# An announcement's texts, over a paper's kind of texts (headline and summary only), never over
+# its own.
+ANNOUNCEMENT_TEXTS_SQL = """
+INSERT INTO item_texts (item_id, headline, summary, type, takeaways, model)
+VALUES (%s, %s, %s, %s, %s, %s)
+ON CONFLICT (item_id) DO UPDATE
+SET headline = EXCLUDED.headline, summary = EXCLUDED.summary, type = EXCLUDED.type,
+    takeaways = EXCLUDED.takeaways, model = EXCLUDED.model, created_at = now()
+WHERE item_texts.takeaways IS NULL
+"""
 # An announcement's text: its chunks, in order (its body; `abstract` holds only its lead).
 BODY_SQL = "SELECT text FROM chunks WHERE item_id = %s ORDER BY ord"
 
@@ -406,11 +416,11 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
 
 def store_announcement_texts(rows: list[tuple[str, str, str, str, list[str]]], model: str) -> None:
     """Keep written (id, headline, summary, type, takeaways) rows of announcements. One written
-    meanwhile keeps its first texts."""
+    meanwhile keeps its first texts; one written as a paper's, before announcements had their
+    own, is replaced."""
     with retrieval.connect() as conn:
         for row in rows:
-            conn.execute("INSERT INTO item_texts (item_id, headline, summary, type, takeaways, model) "
-                         "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
+            conn.execute(ANNOUNCEMENT_TEXTS_SQL, (*row, model))
 
 
 def claim(item_ids: list[str], owner: uuid.UUID) -> list[str]:
@@ -568,7 +578,9 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     # shared by every reader, so the platform pays for them, not this reader (invites.py): none
     # are pending once its limit for the day is spent.
     gemini = llm.available("suggest", invites.PLATFORM)
-    pending = [c.id for c in shown if c.headline == c.title] if gemini else []
+    # An announcement is also pending while it has no takeaways (texts written as a paper's).
+    pending = [c.id for c in shown if c.headline == c.title
+               or (c.kind == "announcement" and not c.takeaways)] if gemini else []  # fmt: skip
     if source:
         shown = [c for c in shown if c.source == source]
     if topic:
@@ -594,7 +606,10 @@ def write_texts(items: list[Item]) -> int:
         # Read once the items are claimed: a call that just ended kept its texts before it
         # released them, so they are seen here.
         written = texts(claimed)
-        todo = [i for i in items if i.id in claimed and i.id not in written]
+        # An announcement is done once it has takeaways too, not with a paper's kind of texts.
+        news = [i.id for i in items if i.kind == "announcement" and i.id in written]
+        complete = set(written) - set(news) | set(announcement_texts(news))
+        todo = [i for i in items if i.id in claimed and i.id not in complete]
         papers = [i for i in todo if i.kind != "announcement"]
         calls = [lambda: write_papers(papers)] if papers else []
         calls += [lambda a=a: write_announcement(a) for a in todo if a.kind == "announcement"]

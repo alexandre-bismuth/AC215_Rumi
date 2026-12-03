@@ -237,6 +237,10 @@ def test_an_announcements_type_and_takeaways_are_kept_once(db, monkeypatch):
     home.store_announcement_texts([("lab:1", "H2", "S2.", "policy", points)], "model-b")
     home.store_texts([("arxiv:1", "A paper", "Its summary.")], "model-a")
     assert home.texts(["lab:1"]) == {"lab:1": ("H", "S.")}
+    # Texts written as a paper's, before announcements had their own, are replaced once.
+    home.store_texts([("lab:old", "Paper-style", "Summary.")], "model-a")
+    home.store_announcement_texts([("lab:old", "New", "S.", "research", points)], "model-b")
+    assert home.texts(["lab:old"]) == {"lab:old": ("New", "S.")}
     assert home.announcement_texts(["lab:1", "arxiv:1"]) == {"lab:1": ("release", points)}
     assert home.announcement_texts([]) == {}
     with pytest.raises(psycopg.errors.CheckViolation):  # 3 or 4 points, a known type

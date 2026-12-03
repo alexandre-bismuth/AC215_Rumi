@@ -208,6 +208,25 @@ def test_an_announcement_gets_its_type_headline_summary_and_takeaways(fake_home,
     assert home.cards(ADA, [paper()])[0].takeaways == []
 
 
+def test_an_announcement_written_as_a_paper_gets_its_takeaways(ada_with_profile, monkeypatch):
+    """Texts written before announcements had their own prompt: a headline and a summary only."""
+    news = announcement()
+    ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN))
+    assert home.write_texts([news]) == 1
+    assert ada_with_profile.texts[news.id][2] == "release"
+    assert home.write_texts([news]) == 0  # done now
+
+
+def test_an_announcement_without_takeaways_is_pending(ada_with_profile, monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
+    news = next(i for i in search_client.search("x", 13) if i.kind == "announcement")
+    ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
+    assert news.id in home.front_page(ADA).texts_pending
+    ada_with_profile.texts[news.id] += ("release", ["One.", "Two.", "Three."])
+    assert news.id not in home.front_page(ADA).texts_pending
+
+
 def test_nothing_is_written_from_a_short_text(fake_home, monkeypatch):
     monkeypatch.setattr(llm, "generate", lambda *a, **k: pytest.fail("Gemini was called"))
     assert home.write_announcement(announcement(text="x" * 499)) == 0
