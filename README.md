@@ -159,6 +159,7 @@ src/
   common/              shared code: schemas, data paths, run manifests (a package, not a container)
   ingest_papers/       arXiv → raw downloads + normalized items
   ingest_hn/           Hacker News stories → links to the papers they discuss
+  load_posts/          posts about papers, from every source → Postgres
   process_papers/      raw papers → chunks + figures
   index/               chunks → embeddings in Postgres + pgvector
   embed/               the embedding model as a GPU service on Cloud Run (used by index and /search), or on the CPU in make app without the GPU key

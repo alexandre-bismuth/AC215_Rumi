@@ -33,17 +33,18 @@ class PaperDetails(Record):
 
 
 class PostDetails(Record):
-    """A post on a discussion site, e.g. a Hacker News story."""
+    """A post about papers on any site: a Hacker News story, a blog post, a review. None where
+    the site has no such thing (a blog post has no points) or doesn't say."""
 
-    author: str
-    points: int  # upvotes when we fetched it; they keep growing for a day or two
-    comments: int
+    author: str | None
+    points: int | None  # upvotes when we fetched it; they keep growing for a day or two
+    comments: int | None
     discussion_url: str  # the post's own page, e.g. https://news.ycombinator.com/item?id=1
     fetched_at: datetime  # when points and comments were read
 
 
 class Item(PipelineRecord):
-    """Anything we can recommend: papers, and posts that discuss them."""
+    """Anything we can show: papers, and posts about them from any site."""
 
     item_id: str = Field(pattern=r"^[a-z]+:\S+$")  # "<source>:<id>", e.g. "arxiv:2610.13672"
     kind: Literal["paper", "review", "post", "comment", "webpage"]

@@ -27,6 +27,12 @@ def items_file(source: str, day: date) -> Path:
     return data_dir() / "normalized" / "items" / source / f"{day.isoformat()}.jsonl"
 
 
+def item_sources(day: date) -> list[str]:
+    """The sources that wrote items for that day, e.g. ["arxiv", "hn"]."""
+    files = (data_dir() / "normalized" / "items").glob(f"*/{day.isoformat()}.jsonl")
+    return sorted(file.parent.name for file in files)
+
+
 def chunks_file(day: date) -> Path:
     return data_dir() / "derived" / "chunks" / f"{day.isoformat()}.jsonl"
 
