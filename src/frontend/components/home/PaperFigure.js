@@ -5,6 +5,8 @@
 // transparent backgrounds, so they sit on a white plate: around a figure of another shape, the
 // plate reads as the figure's own margin. (Its real edge colour can't be read: arXiv's images
 // don't allow other sites to read their pixels.)
+import { noun } from "@/lib/format";
+
 export default function PaperFigure({ item, className = "" }) {
   const figure = item.figures?.[0];
   if (!figure?.url) return null;
@@ -14,7 +16,7 @@ export default function PaperFigure({ item, className = "" }) {
       {/* eslint-disable-next-line @next/next/no-img-element -- see above */}
       <img
         src={figure.url}
-        alt={`Figure 1 of the paper${caption}`}
+        alt={`Figure 1 of the ${noun(item)}${caption}`}
         loading="lazy"
         className="size-full object-contain"
       />

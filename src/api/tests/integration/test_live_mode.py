@@ -20,6 +20,9 @@ FIGURE_URL = "https://arxiv.org/html/2610.00001v1/x1.png"
 PAPERS = {
     "arxiv:2610.00001": {
         "item_id": "arxiv:2610.00001",
+        "kind": "paper",
+        "source": "arxiv",
+        "url": "https://arxiv.org/abs/2610.00001",
         "title": "Long-context retrieval",
         "abstract": "We study long\ncontexts. " + "More words. " * 100,
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),
@@ -28,6 +31,9 @@ PAPERS = {
     },
     "arxiv:2610.00002": {
         "item_id": "arxiv:2610.00002",
+        "kind": "paper",
+        "source": "arxiv",
+        "url": "https://arxiv.org/abs/2610.00002",
         "title": "Dense retrievers",
         "abstract": "Short abstract.",
         "published_at": datetime(2026, 10, 9, 17, 0, tzinfo=UTC),

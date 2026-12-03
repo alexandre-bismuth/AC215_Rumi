@@ -1,4 +1,5 @@
 // Small text helpers for the home, Saved and search.
+import { itemHref } from "@/lib/ids";
 
 // "Friday 9 October", from the papers' day "2026-10-09". Read as UTC: the day is a date, not a
 // moment, so it must not shift with the server's time zone.
@@ -17,6 +18,11 @@ export function countOf(n, noun) {
   return `${WORDS[n] ?? n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
+// "arXiv", "arXiv and OpenAI", "arXiv, OpenAI and Anthropic": names in running text.
+export function listOf(names) {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 // "Yanzhao Zhang and 11 others", "Ada Lovelace and Alan Turing", "DeepSeek-AI".
 export function byline(authors) {
   if (authors.length <= 2) return authors.join(" and ");
@@ -24,16 +30,16 @@ export function byline(authors) {
   return `${authors[0]} and ${others} other${others === 1 ? "" : "s"}`;
 }
 
-// The line above a paper's headline: its source and category, then who wrote it.
-// "arXiv cs.CL, Yanzhao Zhang and 11 others".
+// The line above an item's headline: its source and category, then who wrote it, or for an
+// announcement, whose it is. "arXiv cs.CL, Yanzhao Zhang and 11 others", "OpenAI announcement".
 export function metaLine(item) {
-  const source = item.source === "arxiv" ? "arXiv" : item.source;
-  return `${source} ${item.category}, ${byline(item.authors)}`;
+  if (item.kind === "announcement") return `${item.source_name} announcement`;
+  return [`${item.source_name} ${item.category}`.trim(), byline(item.authors)].filter(Boolean).join(", ");
 }
 
-// A paper's page (lane C), where its chat is.
+// An item's page (lane C), where its chat is.
 export function paperHref(item) {
-  return `/items/${item.id}`;
+  return itemHref(item.id);
 }
 
 // "5 June 2025", from "2025-06-05": a paper's date, on Saved and in search results.

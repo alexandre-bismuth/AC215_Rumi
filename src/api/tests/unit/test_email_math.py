@@ -1,6 +1,7 @@
-"""Tests for the weekly email's math, written as plain text (app_routes.plain_math)."""
+"""Tests for the weekly email: its math, written as plain text (app_routes.plain_math), and its
+links to items (app_routes.item_path)."""
 
-from app_routes import plain_math
+from app_routes import item_path, plain_math
 
 
 def test_math_becomes_plain_characters():
@@ -22,3 +23,8 @@ def test_escaped_dollars_are_not_math():
 def test_text_without_math_is_kept():
     text = "Retrieval -- and reranking: a table |---| stays"
     assert plain_math(text) == text
+
+
+def test_an_items_link_keeps_its_colon_and_encodes_the_rest():
+    assert item_path("arxiv:2506.05176") == "/items/arxiv:2506.05176"
+    assert item_path("odd:a/b?c") == "/items/odd:a%2Fb%3Fc"  # as itemHref in lib/ids.js

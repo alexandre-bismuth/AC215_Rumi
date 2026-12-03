@@ -6,7 +6,7 @@
 import { useId } from "react";
 import { Button } from "@/components/ui";
 
-export default function Composer({ value, onChange, onSend, onStop, busy, blocked, left, inputRef }) {
+export default function Composer({ value, onChange, onSend, onStop, busy, blocked, left, inputRef, kind = "paper" }) {
   const id = useId();
 
   function submit(event) {
@@ -24,7 +24,7 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
   return (
     <form onSubmit={submit} className="flex flex-col gap-2 border-t border-line px-5 pb-5 pt-4">
       <label htmlFor={id} className="sr-only">
-        Ask a question about this paper
+        Ask a question about this {kind}
       </label>
       <div className="flex items-end gap-2">
         {/* field-sizing-content: the box grows with its text, up to max-h-40. */}
@@ -49,7 +49,7 @@ export default function Composer({ value, onChange, onSend, onStop, busy, blocke
         )}
       </div>
       <p className="text-meta text-grey">
-        Rumi can be wrong. Check claims against the paper.
+        Rumi can be wrong. Check claims against the {kind}.
         {left > 0 && left <= 5 && ` ${left} ${left === 1 ? "question" : "questions"} left today.`}
       </p>
     </form>

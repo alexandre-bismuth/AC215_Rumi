@@ -156,7 +156,7 @@ test("search finds a paper by a word of its title, and opens it", async ({ page,
 
 test("a search that finds nothing says what to try", async ({ page }) => {
   await page.goto("/search?q=zzqqxxnothing");
-  await expect(page.getByText("No paper matches “zzqqxxnothing”")).toBeVisible();
+  await expect(page.getByText("No item matches “zzqqxxnothing”")).toBeVisible();
 });
 
 test("the old digest address opens the front page", async ({ page }) => {

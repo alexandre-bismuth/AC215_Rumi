@@ -8,6 +8,7 @@ import { Button } from "@/components/ui";
 import MoreLess from "./MoreLess";
 import PaperFigure from "./PaperFigure";
 import SaveButton from "./SaveButton";
+import { capitalized, noun } from "@/lib/format";
 import { metaLine, paperHref } from "./format";
 
 export default function LeadStory({ item }) {
@@ -32,10 +33,10 @@ export default function LeadStory({ item }) {
       {hasFigure ? <PaperFigure item={item} className="h-64 sm:h-80 lg:h-auto lg:min-h-80" /> : headline}
       <div className="flex flex-col gap-3">
         {hasFigure && headline}
-        {/* The paper's own title, unless the headline is still that title. */}
+        {/* The item's own title, unless the headline is still that title. */}
         {item.headline !== item.title && (
           <p className="text-meta text-grey">
-            Paper: <MathText text={item.title} />
+            {capitalized(noun(item))}: <MathText text={item.title} />
           </p>
         )}
         {item.why && (
@@ -44,7 +45,7 @@ export default function LeadStory({ item }) {
           </p>
         )}
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
-          <Button href={paperHref(item)} variant="primary">Ask about this paper</Button>
+          <Button href={paperHref(item)} variant="primary">Ask about this {noun(item)}</Button>
           <SaveButton itemId={item.id} saved={item.saved} />
         </div>
         <MoreLess itemId={item.id} vote={item.vote} />

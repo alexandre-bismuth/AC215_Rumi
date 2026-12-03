@@ -12,6 +12,7 @@ import os
 import re
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 import accounts
 import home
@@ -67,6 +68,15 @@ def plain_math(text: str) -> str:
 
 
 templates.filters["plain_math"] = plain_math  # used in the template as {{ text | plain_math }}
+
+
+def item_path(item_id: str) -> str:
+    """An item's page in the app, "/items/arxiv:2506.05176": the id encoded, its colon kept, as the
+    frontend's itemHref (lib/ids.js) writes it."""
+    return "/items/" + quote(item_id, safe=":")
+
+
+templates.filters["item_path"] = item_path  # {{ item.id | item_path }}
 
 CurrentUser = Annotated[User, Depends(get_current_user)]  # FastAPI calls get_current_user
 
@@ -137,7 +147,7 @@ def item(item_id: str, user: CurrentUser) -> home.Card:
     "arxiv:2506.05176"."""
     found = search_client.get_item(item_id, user.id)
     if found is None:
-        raise HTTPException(status_code=404, detail="No such paper")
+        raise HTTPException(status_code=404, detail="No such item")
     on = home.topics_on([found.id], home.followed_topics(user.id), search_client.day())
     picked = bool(found.reason_short or on.get(found.id))
     return home.cards(user, [found], on, picks=picked)[0]

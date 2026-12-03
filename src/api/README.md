@@ -14,11 +14,11 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /search` with `{"q": ..., "limit": 10, "day": "2026-10-09"}` | The chunks of one day's papers that best match `q` (at most 2,000 characters; 1–50 results, default 10; `day` defaults to the latest indexed), best first, each with its paper's id, title, url, authors and date, its section, its text and its score (cosine similarity). 503 if the embed service or the database can't be reached | Done |
 | `POST /context-search` with `{"q": ..., "limit": 5}` | The day's papers relevant to `q` (1–10, default 5), best first, chosen and read by Gemini: each with its id, title, url, authors, date, a reason and the passages it relied on; plus the trace of tool calls, token counts and time. Admins only (403 otherwise): it calls Gemini outside `llm.py`'s gate. 503 without the Gemini key | Done |
 | `POST /profile`, `GET /profile` | Onboarding: the user's research description, weekly-email choice and time zone (an IANA name; unknown ones: 422), saved in Postgres | Done |
-| `GET /digest`, optionally `?source=arxiv` or `?topic=<id>` | The front page (`home.py`): the user's picks of the day, best first (`relevant`, 13 at most), each with a `headline` and one-line `summary` (written once per paper by Gemini; until then the title and the abstract's first sentence), its `source`, the followed `topics` it is on, `why` it is there, the user's `vote` and whether they `saved` it; the date of the papers; the `sources` and followed `topics` with today's counts; and `texts_pending`, the picks whose texts Gemini can still write. 503 if the database is down, or in live mode if search is | Done |
+| `GET /digest`, optionally `?source=arxiv` or `?topic=<id>` | The front page (`home.py`): the user's picks of the day, best first (`relevant`, 13 at most), each with a `headline` and one-line `summary` (written once per paper by Gemini; until then the title and the abstract's first sentence), its `kind` (`paper` or `announcement`), `source`, `source_name` and `url` (its page at its source), the followed `topics` it is on, `why` it is there, the user's `vote` and whether they `saved` it; the date of the papers; the `sources` and followed `topics` with today's counts; and `texts_pending`, the picks whose texts Gemini can still write. 503 if the database is down, or in live mode if search is | Done |
 | `POST /digest/texts` with `{"ids": [...]}` | Has Gemini write the missing headlines and summaries of these papers (1–13), in one call charged to the platform, and keeps them; `{"written": n}`, 0 without a Gemini key or once the platform's day is spent | Done |
 | `GET /saved`, `PUT /saved/{id}`, `DELETE /saved/{id}` | The user's saved papers, last saved first; save one (404 if it doesn't exist) or remove it | Done |
 | `POST /search/papers` with `{"q": ...}` | Papers whose title, an author or a topic matches `q` (1–200 characters), over every indexed day, 30 at most. In the body, so access logs hold no query | Done |
-| `GET /items/{id}` | One paper for its page, as the front page shows it: its `headline` and `summary`, the user's `vote`, whether they `saved` it, and `why` it's here when it is one of their picks; or 404 | Done |
+| `GET /items/{id}` | One item (a paper or an announcement, id `<source>:<slug>`) for its page, as the front page shows it: its `headline` and `summary`, the user's `vote`, whether they `saved` it, and `why` it's here when it is one of their picks; or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
 | `DELETE /feedback/{id}` | Takes back the user's 👍/👎 on that paper (204) | Done |
 | `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
@@ -53,15 +53,18 @@ curl $API/digest
 # {"date": "2026-11-26", "has_profile": true,
 #  "relevant": [{"id": "arxiv:2506.05176", "headline": "Qwen3 Embedding: Advancing Text Embedding ...",
 #                "title": "Qwen3 Embedding: Advancing Text Embedding ...", "summary": "Introduces a family of ...",
-#                "source": "arxiv", "category": "cs.CL", "authors": ["Yanzhao Zhang", ...], "topics": [],
+#                "kind": "paper", "source": "arxiv", "source_name": "arXiv", "url": "https://arxiv.org/abs/2506.05176",
+#                "category": "cs.CL", "authors": ["Yanzhao Zhang", ...], "topics": [],
 #                "why": "Close to your research description.", "vote": null, "saved": false, ...},
-#               ... 4 more],
-#  "sources": [{"id": "arxiv", "name": "arXiv", "count": 5}], "topics": [], "texts_pending": []}
+#               ... 5 more, the last an announcement: {"id": "openai:new-embedding-models-and-api-updates",
+#                "kind": "announcement", "source": "openai", "source_name": "OpenAI", "category": "", "authors": [], ...}],
+#  "sources": [{"id": "arxiv", "name": "arXiv", "count": 5}, {"id": "openai", "name": "OpenAI", "count": 1}],
+#  "topics": [], "texts_pending": []}
 
 # One paper: also its description, abstract, figures and reason_long. Unknown ids: 404.
 curl $API/items/arxiv:2506.05176
 curl $API/items/arxiv:0000.00000
-# {"detail":"No such paper"}
+# {"detail":"No such item"}
 
 # A 👍 or 👎 ("up" or "down"; anything else: 422).
 curl -X POST $API/feedback -H 'Content-Type: application/json' \
@@ -248,7 +251,7 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s with a plain message (the error itself is logged), and serves it on `$PORT` (9000 by default).
 - `app_routes.py`: the app's routes. They keep profiles and 👍/👎 in the accounts tables, through `accounts.py`.
 - `templates/weekly_email.html`: the weekly email (Jinja), with inline styles because email clients ignore most CSS.
-- `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. In live mode, `search_client.py` fills them from the `items` table, and each paper's first 3 figures from the `figures` table (none if the database has no such table yet, as the example day); the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
+- `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. Also each source's name as shown (`SOURCE_NAMES`, "arXiv", "OpenAI"; a source not listed shows as its id). In live mode, `search_client.py` fills them from the `items` table, and each paper's first 3 figures from the `figures` table (none if the database has no such table yet, as the example day); the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
 - `users.py`: who is calling: checks the Firebase sign-in, or returns the development user where sign-in is optional ([Sign-in](#sign-in-userspy)).
 - `accounts.py`: the accounts tables (above), the function that creates them, and those that save and read profiles and votes.
 - `search.py`: Retrieval's `/search` route and the search itself (above), and `connect()`: a connection from a pool of at most 4 per API copy (Cloud SQL's db-f1-micro allows 25), each statement limited to 10 s.
@@ -259,8 +262,8 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `paper.py`: related papers, from the average of each paper's chunk vectors.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
-- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its abstract and category from the `items` table. For now, the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results", also on the paper's page, from the stored profile vector), there are no figures, and "Must see" is the example papers.
-- `mock_items.json`: seven real arXiv papers (2 "Must see", 5 "Relevant to you") with real titles, authors and dates. Abstracts, descriptions and reasons are placeholders.
+- `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its kind, source, url, abstract and category from the `items` table (papers and announcements only: other kinds are posts, which point to an item). For now, the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results", also on the paper's page, from the stored profile vector), there are no figures, and "Must see" is the example papers.
+- `mock_items.json`: eight example items with real titles, authors, dates and links: seven arXiv papers (2 "Must see", 5 "Relevant to you") and one OpenAI announcement ("Relevant to you", last), which shows an item that isn't an arXiv paper. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests, in `unit/` and `integration/` ([`docs/testing.md`](../../docs/testing.md)).
 
 ## Configuration

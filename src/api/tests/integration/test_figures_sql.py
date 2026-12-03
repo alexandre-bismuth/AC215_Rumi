@@ -31,9 +31,12 @@ CREATE TABLE figures_test.items (
     title        text NOT NULL,
     abstract     text NOT NULL,
     published_at timestamptz NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper',
+    source       text NOT NULL DEFAULT 'arxiv',
+    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001'
 );
-CREATE TABLE figures_none.items (LIKE figures_test.items);
+CREATE TABLE figures_none.items (LIKE figures_test.items INCLUDING DEFAULTS);
 CREATE TABLE figures_test.figures (
     figure_id text PRIMARY KEY,
     item_id   text NOT NULL REFERENCES figures_test.items ON DELETE CASCADE,
@@ -96,6 +99,18 @@ def test_papers_read_by_id_carry_them(database, monkeypatch):
     use_schema(monkeypatch, "figures_test")
     (item,) = search_client.get_items(["arxiv:2610.00001"])
     assert [f.url for f in item.figures] == [url(1), url(2), url(3)]
+
+
+def test_a_row_of_another_kind_is_left_out(database, monkeypatch):
+    # A post points to an item and has no page: a page that asks for one shows the others.
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    use_schema(monkeypatch, "figures_test")
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("INSERT INTO figures_test.items VALUES ('hn:1', 'A post', 'Text.', now(), "
+                     "'{}', 'post', 'hn', 'https://news.ycombinator.com/item?id=1')")  # fmt: skip
+        conn.execute("INSERT INTO figures_test.figures VALUES ('hn:1#fig1', 'hn:1', 1, NULL, 'u')")
+    items = search_client.get_items(["hn:1", "arxiv:2610.00001"])
+    assert [i.id for i in items] == ["arxiv:2610.00001"]
 
 
 def test_a_database_without_the_figures_table_gives_no_figures(database, monkeypatch):

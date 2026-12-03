@@ -193,7 +193,7 @@ def test_research_mode_reads_the_users_sources(db, gemini):
     client.get(f"/chat/{PAPER}/suggestions", params={"mode": "research"})
     assert "cv-2026.pdf" in gemini.generated[-1]
     assert "I work on rerankers." not in gemini.generated[-1]
-    assert chat.MODES["research"] in system
+    assert chat.MODES["research"].format(noun="paper") in system
 
 
 def test_the_daily_limit_holds_even_after_starting_over(db, gemini, monkeypatch):
@@ -337,3 +337,28 @@ def test_related_papers_are_the_closest_of_the_same_day(db):
 
 def test_related_papers_without_an_index_are_none(db):
     assert client.get(f"/items/{PAPER}/related").json() == []
+
+
+NEWS = "openai:new-embedding-models-and-api-updates"  # the example announcement of mock mode
+
+
+def test_an_announcement_can_be_asked_about(db, gemini):
+    state = client.get(f"/chat/{NEWS}").json()
+    assert state["paper"]["using"][0] == "This announcement, excerpt only"
+    response = client.post(f"/chat/{NEWS}", json={"mode": "paper", "text": "What is new?"})
+    assert response.status_code == 200 and '"type": "done"' in response.text
+    system = gemini.streams[0]["system"]
+    assert "reading the OpenAI announcement below" in system and "arXiv" not in system
+    client.get(f"/chat/{NEWS}/suggestions", params={"mode": "paper"})
+    # The follow-ups' prompt, then the suggestions'.
+    assert [p.split(":")[0] for p in gemini.generated] == ["Announcement", "Announcement"]
+    assert not any("arXiv" in p for p in gemini.generated)
+
+
+def test_an_announcements_fallback_questions_name_it(db, gemini, monkeypatch):
+    def down(*args, **kwargs):
+        raise llm.Unavailable("no key")
+
+    monkeypatch.setattr(llm, "generate", down)
+    questions = client.get(f"/chat/{NEWS}/suggestions", params={"mode": "paper"}).json()
+    assert questions[0] == "What problem does this announcement solve?"

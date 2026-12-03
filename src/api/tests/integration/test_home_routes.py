@@ -19,8 +19,9 @@ def test_the_front_page_has_the_picks_and_the_filters(fake_home):
     fake_home.on[PAPER] = ["retrieval"]
     client.post("/profile", json={"interests": "retrieval"})
     page = client.get("/digest").json()
-    assert page["has_profile"] and len(page["relevant"]) == 5
-    assert page["sources"] == [{"id": "arxiv", "name": "arXiv", "count": 5}]
+    assert page["has_profile"] and len(page["relevant"]) == 6
+    assert page["sources"] == [{"id": "arxiv", "name": "arXiv", "count": 5},
+                               {"id": "openai", "name": "OpenAI", "count": 1}]  # fmt: skip
     assert page["topics"] == [{"id": "retrieval", "name": "Retrieval and embeddings", "count": 1}]
     lead = page["relevant"][0]
     assert lead["id"] == PAPER and lead["headline"] == lead["title"]

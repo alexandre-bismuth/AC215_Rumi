@@ -17,14 +17,16 @@ pytestmark = pytest.mark.usefixtures("fake_accounts")
 
 
 def paper(item_id="arxiv:2610.00001", **fields) -> Item:
-    return Item(id=item_id, section="relevant", category="cs.CL", title="A title", authors=["A."],
+    return Item(id=item_id, kind="paper", source="arxiv", url="https://arxiv.org/abs/2610.00001",
+                section="relevant", category="cs.CL", title="A title", authors=["A."],
                 summary="First sentence. Second one.", description="", abstract="An abstract.",
                 **fields)  # fmt: skip
 
 
 @pytest.fixture
 def ada_with_profile(fake_home, monkeypatch):
-    """Ada has a profile, so the mock search returns the five example "relevant" papers."""
+    """Ada has a profile, so the mock search returns the six example "relevant" items: five
+    papers and an announcement."""
     monkeypatch.setattr(home.accounts, "get_profile", lambda user_id: Profile(interests="x"))
     return fake_home
 
@@ -67,8 +69,9 @@ def test_the_front_page_counts_sources_and_topics_then_filters(ada_with_profile)
     ada_with_profile.on |= {"arxiv:2506.05176": ["retrieval"], "arxiv:2112.01488": ["retrieval"],
                             "arxiv:2211.13308": ["evaluation", "retrieval"]}  # fmt: skip
     page = home.front_page(ADA)
-    assert len(page.relevant) == 5 and page.has_profile
-    assert page.sources == [home.Source(id="arxiv", name="arXiv", count=5)]
+    assert len(page.relevant) == 6 and page.has_profile
+    assert page.sources == [home.Source(id="arxiv", name="arXiv", count=5),
+                            home.Source(id="openai", name="OpenAI", count=1)]  # fmt: skip
     assert [(t.name, t.count) for t in page.topics] == [("Evaluation", 1),
                                                        ("Retrieval and embeddings", 3)]  # fmt: skip
     assert page.relevant[0].why == "You follow Retrieval and embeddings."
@@ -79,6 +82,7 @@ def test_the_front_page_counts_sources_and_topics_then_filters(ada_with_profile)
     assert by_topic.topics == page.topics  # the counts don't change with the filter
     assert home.front_page(ADA, source="github").relevant == []
     assert len(home.front_page(ADA, source="arxiv").relevant) == 5
+    assert [c.kind for c in home.front_page(ADA, source="openai").relevant] == ["announcement"]
 
 
 def test_no_texts_are_pending_without_gemini(ada_with_profile):
@@ -89,7 +93,7 @@ def test_texts_are_pending_for_picks_without_them(ada_with_profile, monkeypatch)
     monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     ada_with_profile.texts["arxiv:2506.05176"] = ("Written", "Already.")
     pending = home.front_page(ADA).texts_pending
-    assert len(pending) == 4 and "arxiv:2506.05176" not in pending
+    assert len(pending) == 5 and "arxiv:2506.05176" not in pending
 
 
 def test_saved_picks_say_so(ada_with_profile):

@@ -1,6 +1,7 @@
-// "Ask Rumi", the paper's chat: beside the paper on wide screens, below it on phones. Two modes,
+// "Ask Rumi", an item's chat: beside the item on wide screens, below it on phones. Two modes,
 // each with its own saved conversation. Chips say what Rumi reads to answer; answers stream in.
-// It loads in the browser (GET /items/<id>/chat), so the paper shows without waiting for it.
+// It loads in the browser (GET /items/<id>/chat), so the item shows without waiting for it.
+// `item` is what the chat needs of it: { id, kind, url, source, source_name }.
 // Gemini is invite-only: a user without it sees the request (components/gemini) in its place, or,
 // with saved conversations, those, read only, with the request below them.
 "use client";
@@ -14,8 +15,9 @@ import { QuestionChip, TextButton } from "./Chip";
 import Composer from "./Composer";
 import { useChat } from "./useChat";
 
-const MODES = [
-  { id: "paper", label: "About this paper" },
+// The modes' ids are the API's; "paper" is "About this announcement" for an announcement.
+const modes = (kind) => [
+  { id: "paper", label: `About this ${kind}` },
   { id: "research", label: "For my research" },
 ];
 const LEVELS = [
@@ -33,7 +35,8 @@ function Placeholder({ className }) {
   return <div aria-hidden="true" className={`rounded-md bg-line motion-safe:animate-pulse ${className}`} />;
 }
 
-export default function ChatPanel({ itemId }) {
+export default function ChatPanel({ item }) {
+  const itemId = item.id;
   const [state, setState] = useState({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const router = useRouter();
@@ -56,7 +59,7 @@ export default function ChatPanel({ itemId }) {
   const ready = state.status === "ready";
   const saved = ready && state.initial.paper.messages.length + state.initial.research.messages.length > 0;
   if (ready && state.initial.available && (state.initial.access.state === "on" || saved)) {
-    return <Chat itemId={itemId} initial={state.initial} />;
+    return <Chat item={item} initial={state.initial} />;
   }
   return (
     <section aria-labelledby="chat-title" aria-busy={state.status === "loading"} className={`${FRAME} gap-4 p-5`}>
@@ -83,8 +86,9 @@ export default function ChatPanel({ itemId }) {
   );
 }
 
-function Chat({ itemId, initial }) {
-  const chat = useChat(itemId, initial);
+function Chat({ item, initial }) {
+  const chat = useChat(item.id, initial, item.kind);
+  const MODES = modes(item.kind);
   const input = useRef(null);
   const tabs = useRef([]);
   const scroller = useRef(null);
@@ -99,7 +103,6 @@ function Chat({ itemId, initial }) {
 
   const left = Math.max(0, initial.limit - chat.used);
   const titles = Object.fromEntries(initial.sections.map((s) => [s.id, s.title]));
-  const arxivId = itemId.replace("arxiv:", "");
   const using = initial[chat.mode].using;
   const last = chat.thread.at(-1);
   const ask = (text) => {
@@ -152,7 +155,7 @@ function Chat({ itemId, initial }) {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => chat.setMode(m.id)}
                 onKeyDown={onTabKey}
-                className={`h-9 rounded-md ${selected ? "bg-line font-semibold text-ink" : "text-grey hover:text-ink"}`}
+                className={`min-h-9 rounded-md px-2 py-1 ${selected ? "bg-line font-semibold text-ink" : "text-grey hover:text-ink"}`}
               >
                 {m.label}
               </button>
@@ -187,7 +190,7 @@ function Chat({ itemId, initial }) {
         }}
         className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5"
       >
-        {chat.thread.length === 0 && !chat.live && !chat.off && <Suggestions chat={chat} ask={ask} />}
+        {chat.thread.length === 0 && !chat.live && !chat.off && <Suggestions chat={chat} ask={ask} kind={item.kind} />}
 
         {chat.thread.length > 0 && (
           <ol aria-label="Conversation" className="flex flex-col gap-5">
@@ -199,7 +202,7 @@ function Chat({ itemId, initial }) {
                   <ModelMessage
                     message={message}
                     titles={titles}
-                    arxivId={arxivId}
+                    item={item}
                     retry={message === last && !chat.busy && !chat.off ? chat.retry : null}
                   />
                 )}
@@ -210,9 +213,9 @@ function Chat({ itemId, initial }) {
 
         {chat.live &&
           (chat.live.text ? (
-            <Answer text={chat.live.text} titles={titles} arxivId={arxivId} />
+            <Answer text={chat.live.text} titles={titles} item={item} />
           ) : (
-            <p className="text-grey motion-safe:animate-pulse">Reading the paper…</p>
+            <p className="text-grey motion-safe:animate-pulse">Reading the {item.kind}…</p>
           ))}
 
         {!chat.busy && <Problem chat={chat} last={last} limit={initial.limit} />}
@@ -237,6 +240,7 @@ function Chat({ itemId, initial }) {
         blocked={chat.off ? "Gemini features are off" : left === 0 ? "No questions left today" : null}
         left={left}
         inputRef={input}
+        kind={item.kind}
       />
       {/* Read out by screen readers: "writing an answer", then the answer once it is complete. */}
       <p role="status" className="sr-only">{chat.announcement}</p>
@@ -244,11 +248,11 @@ function Chat({ itemId, initial }) {
   );
 }
 
-function Suggestions({ chat, ask }) {
+function Suggestions({ chat, ask, kind }) {
   const intro =
     chat.mode === "paper"
-      ? "Ask anything about this paper: what it does, how, and how far to trust it."
-      : "Ask how this paper could help your work. Rumi suggests ways to use it, then discusses them.";
+      ? `Ask anything about this ${kind}: what it does, how, and how far to trust it.`
+      : `Ask how this ${kind} could help your work. Rumi suggests ways to use it, then discusses them.`;
   return (
     <div className="flex flex-col gap-3">
       <p className="text-grey">{intro}</p>
@@ -267,7 +271,7 @@ function Suggestions({ chat, ask }) {
   );
 }
 
-function ModelMessage({ message, titles, arxivId, retry }) {
+function ModelMessage({ message, titles, item, retry }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     await navigator.clipboard.writeText(plainAnswer(message.text, titles));
@@ -276,7 +280,7 @@ function ModelMessage({ message, titles, arxivId, retry }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      <Answer text={message.text} titles={titles} arxivId={arxivId} />
+      <Answer text={message.text} titles={titles} item={item} />
       <div className="flex items-center gap-4">
         {message.status === "stopped" && <span className="text-meta text-grey">Stopped</span>}
         {message.status === "failed" && <span className="text-meta text-red">Cut off by an error</span>}
