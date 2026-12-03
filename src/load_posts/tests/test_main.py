@@ -70,8 +70,11 @@ def test_a_days_sources_are_found_from_its_files():
     assert paths.item_sources(date(2026, 10, 10)) == []
 
 
-def test_papers_are_left_to_index():
+def test_papers_and_announcements_are_left_to_index():
     assert main.read_source("arxiv", DAY, Run("load_posts", {})) == ([], [])
+    # A lab's announcement has its own page, like a paper; a story about it is a post.
+    write_source("labnews", [item("labnews:new-model", "announcement")])
+    assert main.read_source("labnews", DAY, Run("load_posts", {})) == ([], [])
 
 
 def test_a_source_gives_its_posts_and_their_links():

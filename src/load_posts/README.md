@@ -1,6 +1,6 @@
 # load_posts
 
-Loads a day's posts about papers into Postgres, so a paper's page can show where it is discussed. A post is any `Item` that isn't a paper: a Hacker News story, a blog post, a review. It reads every source's files for the day, so **a new source needs no change here**.
+Loads a day's posts into Postgres, so a paper's page can show where it is discussed. A post is a pointer to an item that has its own page: a Hacker News story or a review about a paper or an announcement. It reads every source's files for the day, so **a new source needs no change here**.
 
 ## Run
 
@@ -19,7 +19,7 @@ The tests that load into Postgres are skipped unless `TEST_DATABASE_URL` is set 
 
 | | Where | Format |
 |---|---|---|
-| Reads | `normalized/items/<source>/<day>.jsonl`, for every source with a file that day | `Item` records; papers are skipped (`index` loads them) |
+| Reads | `normalized/items/<source>/<day>.jsonl`, for every source with a file that day | `Item` records; papers and announcements are skipped (`index` loads them) |
 | Reads | `derived/links/<source>/<day>.jsonl`, when the source wrote one | `ItemLink` records |
 | Writes | Postgres table `posts` | one row per post: its source, kind, title, text, URL and `details` (author, points, comments, its own page; `{}` when the source gives none) |
 | Writes | Postgres table `item_links` | one row per (post, paper): the relation, and how the link was found |
@@ -27,14 +27,14 @@ The tests that load into Postgres are skipped unless `TEST_DATABASE_URL` is set 
 
 - **Re-running a day** replaces each source's posts of that day, and their links, in one transaction per source.
 - **A source whose files are broken** (a record that doesn't fit its schema, the same link twice) keeps its old rows; the others are loaded, then the run fails so it is noticed.
-- **`posts` is apart from `items`:** `items` holds the papers the front page ranks, and `index` replaces it a day at a time.
+- **`posts` is apart from `items`:** `items` is the one place a paper or an announcement is described; a post only points to one.
 - **To read the posts about a paper:** join `item_links` on `dst_item`. Both tables exist only once this step has run: a reader must treat a missing table as "no posts".
 
 ## Adding a source
 
 A source is its own service, like [`ingest_hn`](../ingest_hn/). For one `RUMI_DAY` it writes:
 
-1. `normalized/items/<source>/<day>.jsonl`: one `Item` per post, with `source` equal to the folder's name and an id `<source>:<id>`. `details` is a `PostDetails`, or nothing for a site with no author, points or comments.
+1. `normalized/items/<source>/<day>.jsonl`: one `Item` per post, with `source` equal to the folder's name, an id `<source>:<id>` and a kind that isn't standalone (`post`, `review`, `comment`, `webpage`). `details` is a `PostDetails`, or nothing for a site with no author, points or comments.
 2. `derived/links/<source>/<day>.jsonl`: one `ItemLink` per paper a post is about. [`rumi_common/links.py`](../common/rumi_common/links.py) finds them from a post's title, text and links (`link_post`), and reads the papers to match (`recent_papers`).
 3. A run manifest.
 

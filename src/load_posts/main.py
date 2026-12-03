@@ -4,8 +4,9 @@ Reads:  normalized/items/<source>/<day>.jsonl and derived/links/<source>/<day>.j
         source that wrote items that day
 Writes: the posts and item_links tables in Postgres, plus a run manifest
 
-A post is any Item that isn't a paper: a Hacker News story, a blog post, a review. A new source
-needs no change here: it writes the two files, and this step loads them. Papers are index's.
+A post is a pointer to an item that has its own page: a Hacker News story or a review about a
+paper or an announcement. A new source needs no change here: it writes the two files, and this
+step loads them. The papers and announcements themselves (STANDALONE_KINDS) are index's.
 
 Re-running a day replaces each source's posts of that day, and their links, in one transaction.
 One source's bad file doesn't keep the others' posts out: the run loads the rest, then fails.
@@ -22,7 +23,7 @@ from psycopg.types.json import Jsonb
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl
 from rumi_common.manifest import Run
-from rumi_common.schemas import Item, ItemLink
+from rumi_common.schemas import STANDALONE_KINDS, Item, ItemLink
 
 log = logging.getLogger("load_posts")
 
@@ -31,13 +32,13 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi") 
 PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
 
 SCHEMA = """
--- One row per post about papers, from any source. Not in items: that table holds the papers the
--- front page ranks, index replaces it a day at a time, and the API's "today" is its latest day.
+-- One row per post, from any source: a pointer to a paper or an announcement, never one itself.
+-- Those are in items, the one place each is described; index replaces it a day at a time.
 CREATE TABLE IF NOT EXISTS posts (
     post_id      text PRIMARY KEY,         -- "hn:45000001"
     day          date NOT NULL,            -- the pipeline day it came from; a re-run replaces it
     source       text NOT NULL,            -- "hn"
-    kind         text NOT NULL,            -- post, review, comment or webpage
+    kind         text NOT NULL,            -- post, review, comment or webpage: never standalone
     title        text NOT NULL,
     text         text NOT NULL,            -- the post's own text; empty for a bare link
     url          text NOT NULL,            -- what it links to; its own page when it links nowhere
@@ -68,11 +69,11 @@ def connect() -> psycopg.Connection:
 
 
 def read_source(source: str, day: date, run: Run) -> tuple[list[Item], list[ItemLink]]:
-    """One source's posts of the day and the links they make. Papers are left out (index loads
-    them), and so is a link from anything but one of these posts."""
+    """One source's posts of the day and the links they make. Papers and announcements are left
+    out (index loads them), and so is a link from anything but one of these posts."""
     items_file, links_file = paths.items_file(source, day), paths.links_file(source, day)
     run.add_input(items_file)
-    posts = [item for item in read_jsonl(items_file, Item) if item.kind != "paper"]
+    posts = [item for item in read_jsonl(items_file, Item) if item.kind not in STANDALONE_KINDS]
     if any(post.source != source for post in posts):
         # A re-run finds a source's old rows by its folder's name.
         raise ValueError(f"{items_file} holds posts of another source than {source}")
