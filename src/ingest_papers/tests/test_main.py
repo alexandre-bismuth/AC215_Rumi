@@ -262,3 +262,21 @@ def test_main_reads_the_day_and_the_cap_from_the_environment(monkeypatch):
     monkeypatch.setattr(main, "run_day", lambda *args: seen.update(args=args))
     main.main(["--categories", "cs.CL", "--refresh-listing"])
     assert seen["args"] == (date(2026, 10, 9), ["cs.CL"], 20, True)
+
+
+def test_a_weekend_feed_dated_that_day_with_no_paper_is_an_empty_edition(
+    saved_day, editions, monkeypatch
+):
+    """Saturday's feed may carry Saturday's date and no item (arXiv skips Saturday and Sunday):
+    an empty edition, not a failure. Its real shape is unobserved until Saturday 12/05."""
+    feed = (FIXTURES / "feed.xml").read_text()
+    feed = (
+        feed.split("<item>")[0].replace("Fri, 09 Oct 2026", "Sat, 10 Oct 2026") + "</channel></rss>"
+    )
+    arxiv = FakeFeed(feed.encode())
+    monkeypatch.setattr(main.ArxivClient, "get", lambda self, url, params=None: arxiv.get(url))
+
+    main.run_day(date(2026, 10, 10), ["cs.CL"])
+
+    assert (saved_day / "normalized/items/arxiv/2026-10-10.jsonl").read_text() == ""
+    assert (saved_day / "raw/arxiv/2026-10-10/feed.xml").exists()

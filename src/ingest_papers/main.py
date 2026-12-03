@@ -94,6 +94,10 @@ def list_edition(
             f"{announced}): run it again once arXiv has rebuilt its feed"
         )
     if not ids:
+        if weekend:  # a weekend feed dated that day, with nothing in it
+            save_feed(feed, xml_bytes)
+            log.info("no new paper on a %s", f"{day:%A}")
+            return []
         raise SystemExit(f"arXiv's feed for the edition of {day} lists no new paper")
     save_feed(feed, xml_bytes)
     earlier = recent_papers(day - timedelta(days=1), EARLIER_EDITIONS - 1, run)
