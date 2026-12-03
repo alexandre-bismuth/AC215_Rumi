@@ -188,3 +188,37 @@ def test_recheck_changes_nothing_when_bluesky_fails(papers):
 def test_recheck_looks_back_only_paper_days(papers):
     main.run_day(DAY, client=fake_bluesky())
     assert main.recheck(date(2026, 11, 30), client=NoNetwork()) == []
+
+
+def keep_many(papers, n):
+    """n kept posts on 10/12, each a person's comment."""
+    many = [
+        post(10 + k, f"Comment number {k} on the tiling bound, nicely argued {A}") for k in range(n)
+    ]
+    main.run_day(DAY, client=fake_bluesky(posts=many))
+    assert len(day_items(papers)) == n
+    return many
+
+
+def test_recheck_removes_a_few_as_usual(papers):
+    many = keep_many(papers, 10)
+    main.recheck(date(2026, 10, 13), client=fake_bluesky(shown=many[:5]))  # 5 of 10: at the bound
+    assert len(day_items(papers)) == 5
+
+
+def test_recheck_refuses_to_remove_too_many_at_once(papers):
+    keep_many(papers, 10)
+    before = (papers / "normalized/items/bluesky/2026-10-12.jsonl").read_text()
+    with pytest.raises(RuntimeError, match="remove 10 of 10"):
+        main.recheck(date(2026, 10, 13), client=fake_bluesky(shown=[]))  # {"posts": []}
+    assert (papers / "normalized/items/bluesky/2026-10-12.jsonl").read_text() == before
+    params = [
+        json.loads(m.read_text())["params"] for m in papers.glob("manifests/ingest_bluesky/*")
+    ]
+    assert {"asked": 10, "removed": 10}.items() <= next(p for p in params if "recheck" in p).items()
+
+
+def test_recheck_removes_many_when_allowed(papers):
+    keep_many(papers, 10)
+    main.recheck(date(2026, 10, 13), client=fake_bluesky(shown=[]), allow_removals=True)
+    assert day_items(papers) == []

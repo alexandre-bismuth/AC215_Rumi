@@ -39,6 +39,9 @@ from rumi_common.schemas import Item, ItemLink, PostDetails
 log = logging.getLogger("ingest_bluesky")
 
 PAPER_DAYS = 21  # how far back a post can find its paper: 28 of 30 comments (README)
+# recheck's safety bound (too_many_removed): chosen, not measured.
+MAX_REMOVED = 5
+MAX_REMOVED_SHARE = 0.2
 
 
 def to_item(post: dict, link: str, run_id: str, ingested_at: datetime) -> Item:
@@ -126,13 +129,17 @@ def run_day(day: date, client: BlueskyClient | None = None, refresh: bool = Fals
     log.info("wrote %s", run.save())
 
 
-def recheck(day: date, client: BlueskyClient | None = None, refresh: bool = False) -> list[date]:
+def recheck(
+    day: date, client: BlueskyClient | None = None, refresh: bool = False,
+    allow_removals: bool = False,
+) -> list[date]:  # fmt: skip
     """Read again the posts kept over the PAPER_DAYS before <day>: remove those Bluesky no
     longer shows, update the others' likes and replies. Returns the days rewritten, which
     load_posts must load again.
 
     Every answer is read before any file is written, and a post is removed only when a
-    successful answer leaves it out: a failure raises, and changes nothing.
+    successful answer leaves it out: a failure raises, and changes nothing. So does an answer
+    that would remove too many at once (too_many_removed), unless allow_removals.
     """
     run = Run("ingest_bluesky", params={"recheck": day.isoformat(), "paper_days": PAPER_DAYS})
     kept = {}  # day -> (items, links)
@@ -152,7 +159,8 @@ def recheck(day: date, client: BlueskyClient | None = None, refresh: bool = Fals
     now = current_posts(client, uris, paths.raw_dir("bluesky", day), refresh)
     client.close()
 
-    rewritten, removed = [], 0
+    # Every day's posts as they are now, before anything is written.
+    updated, removed = {}, 0
     for old_day, (items, links) in sorted(kept.items()):
         fresh = []
         for item in items:
@@ -164,8 +172,18 @@ def recheck(day: date, client: BlueskyClient | None = None, refresh: bool = Fals
                 "points": post.get("likeCount") or 0, "comments": post.get("replyCount") or 0,
                 "fetched_at": post["fetched_at"]})  # fmt: skip
             fresh.append(item.model_copy(update={"details": details}))
-        if fresh == items:
-            continue
+        if fresh != items:
+            updated[old_day] = (fresh, links)
+    run.params |= {"asked": len(uris), "removed": removed}  # so the real rate gets measured
+    if too_many_removed(removed, len(uris)) and not allow_removals:
+        log.info("wrote %s", run.save())
+        raise RuntimeError(
+            f"recheck would remove {removed} of {len(uris)} posts: more likely a bad answer "
+            "than real deletions, so nothing was changed. Look at the saved answers, then run "
+            "again with --refresh; if the deletions are real, with --allow-removals"
+        )
+
+    for old_day, (fresh, links) in updated.items():
         ids = {item.item_id for item in fresh}
         write_jsonl(paths.items_file("bluesky", old_day), fresh)
         write_jsonl(
@@ -173,22 +191,30 @@ def recheck(day: date, client: BlueskyClient | None = None, refresh: bool = Fals
         )
         run.add_output(paths.items_file("bluesky", old_day))
         run.add_output(paths.links_file("bluesky", old_day))
-        rewritten.append(old_day)
     log.info("recheck: %d posts read again, %d removed; days rewritten %s", len(uris), removed,
-             [d.isoformat() for d in rewritten])  # fmt: skip
+             [d.isoformat() for d in updated])  # fmt: skip
     log.info("wrote %s", run.save())
-    return rewritten
+    return list(updated)
+
+
+def too_many_removed(removed: int, asked: int) -> bool:
+    """A safety bound, not a measured rate: more than MAX_REMOVED posts and more than
+    MAX_REMOVED_SHARE of those asked. Real deletions are rare (0 of 28 on 10/31), so many at
+    once is more likely a degraded answer, which would otherwise remove comments for good."""
+    return removed > MAX_REMOVED and removed > MAX_REMOVED_SHARE * asked
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Fetch one day of Bluesky posts about our papers.")
     p.add_argument("--refresh", action="store_true", help="ask the API again even if saved")
+    p.add_argument("--allow-removals", action="store_true",
+                   help="let recheck remove more posts than its safety bound")  # fmt: skip
     return p.parse_args()
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    rumi_day, refresh = date.fromisoformat(os.environ["RUMI_DAY"]), parse_args().refresh
-    run_day(rumi_day, refresh=refresh)
-    recheck(rumi_day, refresh=refresh)
+    args, rumi_day = parse_args(), date.fromisoformat(os.environ["RUMI_DAY"])
+    run_day(rumi_day, refresh=args.refresh)
+    recheck(rumi_day, refresh=args.refresh, allow_removals=args.allow_removals)
