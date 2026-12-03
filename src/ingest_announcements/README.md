@@ -62,6 +62,21 @@ Measured on posts labelled by hand. Groups: announcements (a release, a result, 
 - **What is missed** is mostly OpenAI's policy essays filed under "Company" and "Global Affairs", which also hold its partnerships and country deals.
 - **Not measured on held-out data:** NVIDIA (18 posts, one GTC week), Microsoft Research (10), Amazon Science (16), Apple (10), Anthropic.
 
+## Measured: the editions of 27 November to 3 December 2026
+
+Nine labs (Apple left out pending a decision on its terms), run on 12/03, editions in order:
+
+| | |
+|---|---|
+| Posts seen | 105 in 7 editions (1 to 37 a day; Thanksgiving week was quiet) |
+| Kept | 40 announcements: 0 to 13 a day |
+| Left out | 30 already shown the day before (the window before), 19 by category, 10 by address, 4 interviews, 2 under 500 characters (Anthropic's one-paragraph joint statement, twice; OpenAI's copy of it is kept) |
+| Chunks | 411: about 10 per announcement, median 263 tokens, at most 498 |
+| Time | 62 to 79 s per edition; Anthropic takes 50 s of it (its sitemap's changed pages); Amazon Science's 10 s delay adds 10 s per post |
+| Failures | none |
+
+`index` loaded 12/02 (12 announcements from six labs, 136 chunks) with no change, and their pages open in the app, with related items from the same day.
+
 ## Design choices
 
 - **Rules before any model call:** they cost nothing, never change between runs, and say why a post was left out.
