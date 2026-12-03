@@ -80,8 +80,8 @@ def test_a_live_announcement_has_no_category_or_authors():
 
 
 def test_an_unknown_source_shows_as_its_own_name():
-    item = search_client.get_items([NEWS])[0].model_copy(update={"source": "deepmind"})
-    assert item.source_name == "deepmind"
+    item = search_client.get_items([NEWS])[0].model_copy(update={"source": "somelab"})
+    assert item.source_name == "somelab"
 
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "data:text/html,x", "//evil.example", ""])
