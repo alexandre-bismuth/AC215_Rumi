@@ -136,7 +136,7 @@ def test_written_texts_are_not_asked_for_again(fake_home, monkeypatch):
 def test_a_malformed_answer_writes_nothing(fake_home, monkeypatch, answer):
     monkeypatch.setattr(llm, "generate", lambda *args, **kwargs: answer)
     assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
-    assert fake_home.texts == {} and home._writing == set()
+    assert fake_home.texts == {} and fake_home.claims == {}  # the claim is dropped all the same
 
 
 def test_without_gemini_nothing_is_written(fake_home, monkeypatch):
@@ -148,11 +148,26 @@ def test_without_gemini_nothing_is_written(fake_home, monkeypatch):
 
 
 def test_papers_being_written_are_not_asked_for_twice(fake_home, monkeypatch):
+    gemini = FakeGemini([{"id": "arxiv:2", "headline": "H", "summary": "S."}])
+    monkeypatch.setattr(llm, "generate", gemini)
+    fake_home.claims["arxiv:1"] = "another call"
+    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")], ADA.id) == 1
+    assert [p["id"] for p in json.loads(gemini.calls[0][1])] == ["arxiv:2"]
+    assert fake_home.claims == {"arxiv:1": "another call"}  # only its own claim is dropped
+
+
+def test_texts_kept_by_a_call_that_just_ended_are_not_asked_for_again(fake_home, monkeypatch):
     gemini = FakeGemini([])
     monkeypatch.setattr(llm, "generate", gemini)
-    monkeypatch.setattr(home, "_writing", {"arxiv:1"})
+    free = home.claim
+
+    def claim_after_the_other_call_ended(item_ids, owner):
+        fake_home.texts["arxiv:1"] = ("Theirs", "Kept first.")  # kept, then its claim dropped
+        return free(item_ids, owner)
+
+    monkeypatch.setattr(home, "claim", claim_after_the_other_call_ended)
     assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
-    assert gemini.calls == []
+    assert gemini.calls == [] and fake_home.claims == {}
 
 
 def test_mock_search_matches_titles_and_authors_case_blind():

@@ -6,15 +6,19 @@ database). Everything is created in its own schema, dropped at the end.
 """
 
 import contextlib
+import json
 import os
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import home
+import llm
 import psycopg
 import pytest
 import search
 from fastapi.testclient import TestClient
 from main import app
-from models import User
+from models import Item, User
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -194,6 +198,55 @@ def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     found = home.topics_on(["arxiv:1", "arxiv:2", "arxiv:3"], [robotics, deepmind], "2026-10-09")
     assert found == {"arxiv:3": [robotics], "arxiv:2": [deepmind]}
     assert db.embedded == []
+
+
+def test_a_papers_texts_are_claimed_by_one_call_at_a_time(db):
+    first, second = uuid.uuid4(), uuid.uuid4()
+    assert sorted(home.claim(["arxiv:1", "arxiv:2", "arxiv:1"], first)) == ["arxiv:1", "arxiv:2"]
+    assert home.claim(["arxiv:1", "arxiv:2", "arxiv:3"], second) == ["arxiv:3"]
+    home.release(second)  # its own claim only
+    assert home.claim(["arxiv:1", "arxiv:3"], second) == ["arxiv:3"]
+    home.release(first)
+    assert home.claim(["arxiv:1"], second) == ["arxiv:1"]
+
+
+def test_of_many_calls_claiming_a_paper_at_once_one_gets_it(db):
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        got = list(pool.map(lambda _: home.claim(["arxiv:1"], uuid.uuid4()), range(8)))
+    assert sorted(got) == [[]] * 7 + [["arxiv:1"]]
+
+
+def test_a_claim_left_by_a_stopped_call_is_taken_over(db):
+    stopped, next_call = uuid.uuid4(), uuid.uuid4()
+    home.claim(["arxiv:1", "arxiv:2"], stopped)
+    db.execute("UPDATE item_text_claims SET claimed_at = now() - make_interval(secs => %s) "
+               "WHERE item_id = 'arxiv:1'", (home.CLAIM_SECONDS + 1,))  # fmt: skip
+    assert home.claim(["arxiv:1", "arxiv:2"], next_call) == ["arxiv:1"]  # arxiv:2's still holds
+    home.release(stopped)  # the stopped call ends after all: it can't drop the claim it lost
+    owners = db.execute("SELECT item_id, owner FROM item_text_claims").fetchall()
+    assert owners == [{"item_id": "arxiv:1", "owner": next_call}]
+
+
+def test_two_calls_at_once_pay_gemini_once(db, monkeypatch):
+    """A second page asks for the same papers while Gemini is writing them for the first, as on
+    another copy of the API: it writes nothing, and the first call's texts are kept."""
+    papers = [Item(id=f"arxiv:{n}", section="relevant", category="cs.CL", title="T", authors=[],
+                   summary="", description="", abstract="A.") for n in (1, 2)]  # fmt: skip
+    calls, meanwhile = [], []
+
+    def gemini(use, contents, **kwargs):
+        calls.append([p["id"] for p in json.loads(contents)])
+        if len(calls) == 1:
+            meanwhile.append(home.write_texts(papers, ADA.id))  # the second page, mid-call
+        answers = [{"id": i, "headline": "H", "summary": "S."} for i in calls[-1]]
+        return json.dumps({"papers": answers})
+
+    monkeypatch.setattr(llm, "generate", gemini)
+    assert home.write_texts(papers, ADA.id) == 2
+    assert calls == [["arxiv:1", "arxiv:2"]] and meanwhile == [0]
+    assert db.execute("SELECT count(*) AS n FROM item_text_claims").fetchone()["n"] == 0
+    # A third page, once the first call ended: the texts are there, so nothing is asked.
+    assert home.write_texts(papers, ADA.id) == 0 and len(calls) == 1
 
 
 def test_only_the_latest_days_papers_get_texts(db, monkeypatch):

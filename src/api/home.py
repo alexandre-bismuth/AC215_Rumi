@@ -20,7 +20,7 @@ import json
 import logging
 import os
 import re
-import threading
+import uuid
 from typing import Annotated
 
 import accounts
@@ -65,6 +65,14 @@ CREATE TABLE IF NOT EXISTS item_texts (
     summary    text NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 400),
     model      text NOT NULL,                 -- the Gemini model that wrote them
     created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The papers whose texts a call to Gemini is writing now, so two pages opened at once don't pay
+-- twice, whichever copies of the API serve them. A call deletes its claims when it ends.
+CREATE TABLE IF NOT EXISTS item_text_claims (
+    item_id    text PRIMARY KEY,
+    owner      uuid NOT NULL,                 -- the call that holds it: only that call releases it
+    claimed_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- How close each day's papers are to each topic: the TOPIC_KEEP closest papers per topic and day.
@@ -189,9 +197,19 @@ TEXTS_SCHEMA = {
 # A sentence ends at . ! or ? followed by a space and a capital letter.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
-# Papers whose texts are being written by this API, so two pages opened at once don't pay twice.
-_writing: set[str] = set()
-_writing_lock = threading.Lock()
+# How long a claim on a paper's texts holds (item_text_claims). A call to Gemini lasts at most 3
+# tries of 2 minutes and the waits between them (llm.py), so an older claim was left by a copy of
+# the API that stopped mid-call: another call may take it.
+CLAIM_SECONDS = 600
+# Claim each of these papers that no call holds, or whose claim is too old. One statement, so of
+# two calls made at once only one gets a paper.
+CLAIM_SQL = """
+INSERT INTO item_text_claims (item_id, owner)
+SELECT DISTINCT id, %(owner)s::uuid FROM unnest(%(ids)s::text[]) AS id
+ON CONFLICT (item_id) DO UPDATE SET owner = EXCLUDED.owner, claimed_at = now()
+WHERE item_text_claims.claimed_at < now() - make_interval(secs => %(seconds)s)
+RETURNING item_id
+"""
 
 
 class Topic(BaseModel):
@@ -298,6 +316,20 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
         for row in rows:
             conn.execute("INSERT INTO item_texts (item_id, headline, summary, model) "
                          "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
+
+
+def claim(item_ids: list[str], owner: uuid.UUID) -> list[str]:
+    """Claim these papers' texts for one call to Gemini (`owner`): the ids it got. A paper another
+    call is writing is left out."""
+    with retrieval.connect() as conn:
+        rows = conn.execute(CLAIM_SQL, {"ids": item_ids, "owner": owner, "seconds": CLAIM_SECONDS})
+        return [row["item_id"] for row in rows]
+
+
+def release(owner: uuid.UUID) -> None:
+    """Drop a call's claims, and only its own: a claim another call took over stays."""
+    with retrieval.connect() as conn:
+        conn.execute("DELETE FROM item_text_claims WHERE owner = %s", (owner,))
 
 
 def of_latest_day(item_ids: list[str]) -> list[str]:
@@ -441,13 +473,15 @@ def write_texts(items: list[Item], user_id: str) -> int:
     """Have Gemini write the missing headlines and summaries of these papers, in one call charged
     to `user_id`, and keep them. Returns how many were written; 0 without Gemini, for a user who
     may not use it, or when the call fails, so the page keeps its fallbacks."""
-    written = texts([i.id for i in items])
-    with _writing_lock:
-        todo = [i for i in items if i.id not in _writing and i.id not in written]
-        _writing.update(i.id for i in todo)
-    if not todo:
-        return 0
+    owner = uuid.uuid4()
+    claimed = claim([i.id for i in items], owner)
     try:
+        # Read once the papers are claimed: a call that just ended kept its texts before it
+        # released them, so they are seen here.
+        written = texts(claimed)
+        todo = [i for i in items if i.id in claimed and i.id not in written]
+        if not todo:
+            return 0
         papers = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
         # A cap, so the credit held before the call is its most: 13 headlines and summaries,
         # thinking included, take far less.
@@ -468,8 +502,7 @@ def write_texts(items: list[Item], user_id: str) -> int:
         log.warning("texts not written for %d papers: %s", len(todo), type(error).__name__)
         return 0
     finally:
-        with _writing_lock:
-            _writing.difference_update(i.id for i in todo)
+        release(owner)
 
 
 def search_papers(q: str) -> list[Item]:
