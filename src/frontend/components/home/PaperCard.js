@@ -9,13 +9,14 @@ import MoreLess from "./MoreLess";
 import PaperFigure from "./PaperFigure";
 import SaveButton from "./SaveButton";
 import { capitalized, noun } from "@/lib/format";
-import { metaLine, paperHref } from "./format";
+import { fromDay, metaLine, paperHref } from "./format";
 
-export default function PaperCard({ item, footnote = item.why }) {
+// today: the front page's day, so an older pick says which day it is from (none elsewhere).
+export default function PaperCard({ item, footnote = item.why, today }) {
   return (
     <article className="-mt-px -ml-px flex min-w-0 flex-col gap-2.5 border border-line p-5">
       <PaperFigure item={item} className="h-40" />
-      <p className="text-meta text-grey">{metaLine(item)}</p>
+      <p className="text-meta text-grey">{fromDay(item, today)}{metaLine(item)}</p>
       <h3 className="text-title font-semibold leading-snug text-balance">
         <Link href={paperHref(item)} className="text-ink no-underline hover:text-blue">
           <MathText text={item.headline} />
@@ -43,11 +44,11 @@ export default function PaperCard({ item, footnote = item.why }) {
 
 // Cards side by side, as many columns as fit: 1 on phones, 2, then 3. Each card draws its own
 // frame, pulled 1 px up and left onto its neighbours' so shared lines don't double.
-export function PaperGrid({ items, footnote }) {
+export function PaperGrid({ items, footnote, today }) {
   return (
     <div className="grid pt-px pl-px sm:grid-cols-2 lg:grid-cols-3">
       {items.map((item) => (
-        <PaperCard key={item.id} item={item} {...(footnote && { footnote: footnote(item) })} />
+        <PaperCard key={item.id} item={item} today={today} {...(footnote && { footnote: footnote(item) })} />
       ))}
     </div>
   );

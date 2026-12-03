@@ -1,5 +1,6 @@
-// The signed-in front page, rendered at / by app/page.js: today's picks for the user's research
+// The signed-in front page, rendered at / by app/page.js: the user's picks over the last week
 // (GET /digest), a lead story then a grid, with the sources and the user's topics as filters.
+// Older picks, kept while people still talk about them, say which day they are from.
 // Filters are links (/?topic=…, /?source=…), so they work before any script loads and can be
 // shared. The picks load inside a <Suspense>: the page's frame shows at once, a skeleton until then.
 import Link from "next/link";
@@ -78,14 +79,14 @@ async function FrontPage({ source, topic }) {
       </div>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_260px]">
-        {lead ? <LeadStory item={lead} /> : <NoPicks filtered={total > 0} />}
+        {lead ? <LeadStory item={lead} today={page.date} /> : <NoPicks filtered={total > 0} />}
         <TopicsToday topics={page.topics} source={source} topic={topic} />
       </div>
 
       {rest.length > 0 && (
         <section aria-labelledby="more-for-you" className="mt-12">
           <h2 id="more-for-you" className="mb-4 text-body font-semibold">More for you</h2>
-          <PaperGrid items={rest} />
+          <PaperGrid items={rest} today={page.date} />
         </section>
       )}
       {lead && (

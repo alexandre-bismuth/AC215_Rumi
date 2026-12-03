@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import MathText from "../components/MathText";
 import { apiGet } from "../lib/api";
 import { checkItemId, checkPathId, itemHref } from "../lib/ids";
+import { fromDay } from "../components/home/format";
 
 test.skip(({ isMobile }) => isMobile, "runs in Node: the desktop run is enough");
 
@@ -110,4 +111,11 @@ test.describe("the API client on Cloud Run", () => {
     expect(await apiGet("/digest", { token: "user" })).toEqual({ status: 0, data: null });
     expect(calls).toEqual({ metadata: 1, api: 2 });
   });
+});
+
+test("an older front page pick says which day it is from; today's and newer ones don't", () => {
+  expect(fromDay({ day: "2026-11-20" }, "2026-11-23")).toBe("From Friday 20 November. ");
+  expect(fromDay({ day: "2026-11-23" }, "2026-11-23")).toBe("");
+  expect(fromDay({ day: "2026-11-24" }, "2026-11-23")).toBe(""); // a weekend's announcement
+  expect(fromDay({ day: null }, "2026-11-23")).toBe(""); // an example paper
 });
