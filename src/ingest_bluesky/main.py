@@ -1,4 +1,4 @@
-"""ingest_bluesky: the Bluesky posts of one edition that comment on our papers -> Items and
+"""ingest_bluesky: the Bluesky posts of one day that comment on our papers -> Items and
 ItemLinks; then the posts kept over the PAPER_DAYS before it, read again.
 
 A Bluesky post is never an item of its own: like a Hacker News story, it is a comment on one of
@@ -11,7 +11,7 @@ Writes: raw/bluesky/<day>/ (the API's answers), normalized/items/bluesky/<day>.j
         files of each of the PAPER_DAYS before that has posts
 
 run_day:
-1. every post of <day>'s edition that names one of those papers' arXiv ids
+1. every post of <day> (rumi_common.days.day_window) that names one of those papers' arXiv ids
 2. link each one to papers (rules.py) and keep only links to our papers
 3. leave out what adds nothing for a reader (rules.left_out): posts Bluesky hides from
    logged-out readers, automated accounts, posts with no words of their own
@@ -81,7 +81,7 @@ def run_day(day: date, client: BlueskyClient | None = None, refresh: bool = Fals
     if refresh and raw.exists():
         shutil.rmtree(raw)  # ask again, and keep no answer about posts no longer shown
 
-    # 1. The edition's posts naming our papers. A refusal stops here, before anything is written.
+    # 1. The day's posts naming our papers. A refusal stops here, before anything is written.
     client = client or BlueskyClient()
     posts = posts_naming(client, arxiv_ids, day, raw, refresh)
 

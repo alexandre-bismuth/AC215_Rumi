@@ -32,12 +32,23 @@ def test_an_answer_is_saved_then_reused(tmp_path):
     assert saved["params"]["q"] == "2610.00001"
 
 
-def test_the_search_covers_the_edition(tmp_path):
-    """8:00 am Eastern on 10/11 to 8:00 am on 10/12: 12:00 UTC in October (daylight time)."""
+@pytest.mark.parametrize(
+    "kind, since, until",
+    [
+        (None, "2026-10-12T00:00:00Z", "2026-10-13T00:00:00Z"),  # unset: a UTC day
+        ("utc", "2026-10-12T00:00:00Z", "2026-10-13T00:00:00Z"),
+        # 8:00 am Eastern on 10/11 to 8:00 am on 10/12: 12:00 UTC in October (daylight time)
+        ("edition", "2026-10-11T12:00:00Z", "2026-10-12T12:00:00Z"),
+    ],
+)
+def test_the_search_covers_the_day(tmp_path, monkeypatch, kind, since, until):
+    monkeypatch.delenv("RUMI_DAY_KIND", raising=False)
+    if kind:
+        monkeypatch.setenv("RUMI_DAY_KIND", kind)
     calls = []
     posts_naming(api(lambda p: answer(), calls=calls), ["2610.00001"], DAY, tmp_path)
     params = calls[0][1]
-    assert (params["since"], params["until"]) == ("2026-10-11T12:00:00Z", "2026-10-12T12:00:00Z")
+    assert (params["since"], params["until"]) == (since, until)
 
 
 def test_refresh_asks_again(tmp_path):

@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
-from rumi_common.days import edition_window
+from rumi_common.days import day_window
 from rumi_common.files import atomic
 
 log = logging.getLogger("ingest_bluesky")
@@ -98,7 +98,7 @@ def saved_answer(client: BlueskyClient, method: str, params, raw: Path, refresh:
 def posts_naming(
     client: BlueskyClient, arxiv_ids: list[str], day: date, raw: Path, refresh: bool = False
 ) -> list[dict]:
-    """Every post of <day>'s edition (8:00 am Eastern the day before to 8:00 am on the day)
+    """Every post of <day> (a UTC day, or an edition, as RUMI_DAY_KIND says: rumi_common/days.py)
     that names one of these arXiv ids, in its text or its links. Each post gets `fetched_at`,
     the time its likes were read."""
     found: dict[str, dict] = {}
@@ -109,7 +109,7 @@ def posts_naming(
 
 
 def _search(client, ids: list[str], day: date, raw: Path, refresh: bool) -> list[dict]:
-    start, end = edition_window(day)
+    start, end = day_window(day)
     params = {
         "q": " | ".join(ids),
         "sort": "top",  # if one id alone has over 100 posts, keep the most liked
