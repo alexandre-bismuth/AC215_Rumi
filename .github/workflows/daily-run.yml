@@ -1,0 +1,124 @@
+# The daily run (src/daily_run/README.md): each morning's edition, fetched and loaded by Cloud Run
+# jobs that this workflow starts in order and waits for. It also builds the jobs' images and
+# updates the jobs when their code changes on main.
+name: Daily run
+
+on:
+  schedule:
+    # GitHub's schedules are in UTC and may start some minutes late. Eastern winter time (EST):
+    # move each one an hour earlier when the clocks go forward (Sunday 2027-03-14).
+    - cron: "47 5 * * *" # 00:47 ET: the paper steps, once arXiv's feed is rebuilt (~00:20 ET)
+    - cron: "33 14 * * *" # 09:33 ET: the posts, once the edition's window (to 9:30 ET) has closed
+  workflow_dispatch: # the Run button
+    inputs:
+      day:
+        description: "The edition, YYYY-MM-DD (empty: today, Eastern time)"
+        required: false
+        default: ""
+      steps:
+        description: "Which steps"
+        type: choice
+        options: [all, papers, posts]
+        default: all
+      deploy:
+        description: "Build the images and update the jobs first"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    # What the jobs' images are built from, and how the jobs are set up.
+    paths:
+      - "src/common/**"
+      - "src/ingest_papers/**"
+      - "src/process_papers/**"
+      - "src/index/**"
+      - "src/ingest_hn/**"
+      - "src/load_posts/**"
+      - "src/daily_run/**"
+      - "src/.dockerignore"
+      - ".github/workflows/daily-run.yml"
+
+jobs:
+  # The same checks as on every pull request (ci.yml): no image is built unless they pass.
+  ci:
+    if: github.event_name == 'push' || inputs.deploy
+    uses: ./.github/workflows/ci.yml
+
+  # Builds each job's image from its Dockerfile, as Compose does, tagged with the commit, then
+  # creates or updates the jobs to use them (src/daily_run/jobs.py).
+  deploy:
+    needs: ci
+    if: github.event_name == 'push' || inputs.deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency: daily-run-deploy # one at a time; a newer push waits for the running one
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+      - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      # PyTorch (process_papers, index) takes most of the runner's free disk. These preinstalled
+      # toolchains aren't ours: ~20 GB back, as in ci.yml.
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      # One image at a time, removed once pushed, so the disk holds only one.
+      - name: Build and push
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          python3 src/daily_run/jobs.py --images | while read -r IMG FOLDER; do
+            docker build -f "src/$FOLDER/Dockerfile" --build-arg GIT_COMMIT="$SHA" -t "$IMG:$SHA" src
+            docker push "$IMG:$SHA"
+            docker rmi "$IMG:$SHA" && docker builder prune -af > /dev/null
+          done
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+      # arXiv's contact address is a repository secret, never in the repository. EMBED_MODEL and
+      # EMBED_MODEL_REVISION are repository variables: unset means the base model, the one
+      # deploy-embed.yml builds.
+      - name: Create or update the jobs
+        env:
+          ARXIV_CONTACT_EMAIL: ${{ secrets.ARXIV_CONTACT_EMAIL }}
+          EMBED_MODEL: ${{ vars.EMBED_MODEL }}
+          EMBED_MODEL_REVISION: ${{ vars.EMBED_MODEL_REVISION }}
+        run: python3 src/daily_run/jobs.py --tag "$SHA"
+
+  # Runs the edition's jobs in order and waits for each (src/daily_run/run.py). A failing step
+  # fails this job at the end, after every step that could run did.
+  run:
+    needs: [ci, deploy]
+    # After the deploy if one was asked for, and only if it worked; never on a push.
+    if: >-
+      always() && github.event_name != 'push' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240 # the paper steps take about an hour
+    concurrency: daily-run # one edition at a time; the next waits
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+      # The edition is named by its Eastern date. The night schedule runs the paper steps, the
+      # morning one the posts; the Run button runs what it is given.
+      - name: Run the edition
+        env:
+          DAY: ${{ inputs.day }}
+          STEPS: ${{ inputs.steps || 'all' }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          DAY=${DAY:-$(TZ=America/New_York date +%F)}
+          case "$SCHEDULE" in
+            "47 5 * * *") STEPS=papers ;;
+            "33 14 * * *") STEPS=posts ;;
+          esac
+          echo "Edition $DAY, steps: $STEPS" >> "$GITHUB_STEP_SUMMARY"
+          python3 src/daily_run/run.py --day "$DAY" --steps "$STEPS"
