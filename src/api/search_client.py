@@ -18,8 +18,8 @@ text or the model changes, so the front page doesn't wake the GPU every time.
 
 A user's 👍/👎 reorder the papers that pass the cutoff (ADR 0043): they never change how many show.
 
-The front page (front()) searches each day of its window (ranking.py) and keeps today's items and
-older ones that are hot enough, ordered by relevance and hot.
+The front page (front()) covers the last 4 editions (ranking.py): it searches today's and newer
+ones, adds the older ones' items that are hot enough, and orders them by relevance and hot.
 """
 
 import json

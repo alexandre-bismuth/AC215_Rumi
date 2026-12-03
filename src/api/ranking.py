@@ -5,8 +5,10 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
   evenings, so Saturday's and Sunday's editions have none, and once labs' announcements load, a
   day can hold only those: today must not become such a day. One definition, TODAY, which
   /search and /context-search use too.
-- **The window:** the front page covers the editions from WINDOW_DAYS - 1 days before today to the
-  newest, so a weekend's announcements show beside Friday's papers.
+- **The window:** the front page covers the newest edition and the WINDOW_DAYS - 1 before it, and
+  nothing older: the database keeps passages and vectors only for those (its memory is small).
+  On Monday that is Friday's, the weekend's and Monday's; on Saturday, Friday's papers and
+  Saturday's announcements.
 - **Hot** is how much an item matters now, the same for every reader: the likes and replies of the
   posts about it (Hacker News, Bluesky) and the number of sources they come from, Rumi's own saves
   and 👍, all on a log scale, divided by a power of its age, counted from its edition (a
@@ -28,8 +30,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
-# The days the front page covers: today and the 6 before (a week), plus any newer edition.
-WINDOW_DAYS = 7
+# The editions the front page covers: the newest and the 3 before. Alexandre, 12/03: "a bit more
+# than 24 hours of saved news", "4 days is a good limit". A hard limit too: only these editions
+# keep their passages in the database, so no query here reads an older item's chunks.
+WINDOW_DAYS = 4
 # An edition ends at 8:00 am Eastern on its day, when the daily run starts (rumi_common.days):
 # what a reader saved or voted on before the newest edition ended was on an earlier front page.
 EDITION_END = time(8)
@@ -77,12 +81,12 @@ TODAY = today_sql()  # what /search, /context-search and the front page call tod
 # The newest edition is the newest day anything was loaded for: a Saturday may have posts only.
 NEWEST_SQL = "(SELECT max(day) FROM {table} WHERE day <= coalesce(%(as_of)s::date, 'infinity'))"
 DAYS_SQL = f"""
-SELECT {today_sql("%(as_of)s")} AS today,
-       greatest({{newest}}) AS newest,
+WITH newest AS (SELECT greatest({{newest}}) AS day)
+SELECT {today_sql("%(as_of)s")} AS today, newest.day AS newest,
        ARRAY(SELECT DISTINCT day FROM items
-             WHERE day >= {today_sql("%(as_of)s")} - %(back)s
-               AND day <= coalesce(%(as_of)s::date, 'infinity')
+             WHERE day BETWEEN newest.day - %(back)s AND newest.day
              ORDER BY day DESC) AS days
+FROM newest
 """
 
 # Each item's likes and replies over the posts about it, and how many sources reached ENGAGED.
