@@ -1,0 +1,26 @@
+[project]
+name = "daily-run"
+version = "0.1.0"
+description = "The daily run: its Cloud Run jobs and their order"
+requires-python = "==3.12.*"
+dependencies = ["rumi-common"]  # RUN_TIME and EASTERN, for run.py --scheduled
+
+[dependency-groups]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+
+[tool.uv]
+package = false  # scripts run on GitHub's runner, not a library to install
+
+[tool.uv.sources]
+rumi-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # lets tests import the modules
+
+# make test's coverage (docs/testing.md): of this service's own code, not of its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails
