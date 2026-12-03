@@ -4,6 +4,7 @@ counts and filters, and Gemini's headlines, with the database (fake_home) and Ge
 import json
 
 import home
+import invites
 import llm
 import pytest
 import search_client
@@ -110,6 +111,7 @@ class FakeGemini:
     def __call__(self, use, contents, system=None, schema=None, user_id=None,
                  max_output_tokens=None):  # fmt: skip
         self.calls.append((use, contents))
+        assert user_id == invites.PLATFORM  # shared texts: never charged to the reader
         assert max_output_tokens  # a cap, so the credit held is the call's most
         return json.dumps({"papers": self.papers})
 
@@ -118,7 +120,7 @@ def test_texts_are_written_from_the_paper_alone_and_kept(fake_home, monkeypatch)
     gemini = FakeGemini([{"id": "arxiv:1", "headline": " X does Y. ", "summary": "Because Z."},
                          {"id": "arxiv:9", "headline": "Not asked for", "summary": "Dropped."}])  # fmt: skip
     monkeypatch.setattr(llm, "generate", gemini)
-    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")], ADA.id) == 1
+    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")]) == 1
     assert fake_home.texts == {"arxiv:1": ("X does Y", "Because Z.")}
     use, contents = gemini.calls[0]
     assert use == "suggest"
@@ -130,7 +132,7 @@ def test_written_texts_are_not_asked_for_again(fake_home, monkeypatch):
     fake_home.texts["arxiv:1"] = ("Old", "Old.")
     gemini = FakeGemini([])
     monkeypatch.setattr(llm, "generate", gemini)
-    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
+    assert home.write_texts([paper("arxiv:1")]) == 0
     assert gemini.calls == []
 
 
@@ -139,8 +141,8 @@ def test_written_texts_are_not_asked_for_again(fake_home, monkeypatch):
                                                             "summary": "x"}]})])  # fmt: skip
 def test_a_malformed_answer_writes_nothing(fake_home, monkeypatch, answer):
     monkeypatch.setattr(llm, "generate", lambda *args, **kwargs: answer)
-    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
-    assert fake_home.texts == {} and home._writing == set()
+    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert fake_home.texts == {} and fake_home.claims == {}  # the claim is dropped all the same
 
 
 def test_without_gemini_nothing_is_written(fake_home, monkeypatch):
@@ -148,15 +150,30 @@ def test_without_gemini_nothing_is_written(fake_home, monkeypatch):
         raise llm.Unavailable("no key")
 
     monkeypatch.setattr(llm, "generate", unavailable)
-    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
+    assert home.write_texts([paper("arxiv:1")]) == 0
 
 
 def test_papers_being_written_are_not_asked_for_twice(fake_home, monkeypatch):
+    gemini = FakeGemini([{"id": "arxiv:2", "headline": "H", "summary": "S."}])
+    monkeypatch.setattr(llm, "generate", gemini)
+    fake_home.claims["arxiv:1"] = "another call"
+    assert home.write_texts([paper("arxiv:1"), paper("arxiv:2")]) == 1
+    assert [p["id"] for p in json.loads(gemini.calls[0][1])] == ["arxiv:2"]
+    assert fake_home.claims == {"arxiv:1": "another call"}  # only its own claim is dropped
+
+
+def test_texts_kept_by_a_call_that_just_ended_are_not_asked_for_again(fake_home, monkeypatch):
     gemini = FakeGemini([])
     monkeypatch.setattr(llm, "generate", gemini)
-    monkeypatch.setattr(home, "_writing", {"arxiv:1"})
-    assert home.write_texts([paper("arxiv:1")], ADA.id) == 0
-    assert gemini.calls == []
+    free = home.claim
+
+    def claim_after_the_other_call_ended(item_ids, owner):
+        fake_home.texts["arxiv:1"] = ("Theirs", "Kept first.")  # kept, then its claim dropped
+        return free(item_ids, owner)
+
+    monkeypatch.setattr(home, "claim", claim_after_the_other_call_ended)
+    assert home.write_texts([paper("arxiv:1")]) == 0
+    assert gemini.calls == [] and fake_home.claims == {}
 
 
 def test_mock_search_matches_titles_and_authors_case_blind():

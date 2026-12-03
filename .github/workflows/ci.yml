@@ -14,7 +14,7 @@ jobs:
   python:
     runs-on: ubuntu-24.04 # pinned: ubuntu-latest moves to Ubuntu 26 on 2026-10-19
     timeout-minutes: 30 # 5-7 min usually; a hung test fails instead of running for 6 hours
-    # A throwaway Postgres with pgvector for the tests of /search's SQL (src/api).
+    # A throwaway Postgres with pgvector for the tests that need one (src/api, src/load_posts).
     services:
       db:
         image: pgvector/pgvector:0.8.5-pg17

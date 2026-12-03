@@ -12,7 +12,8 @@ Gemini is invite-only (invites.py): every call names the user whose request make
 with `NotAllowed` unless they are approved with credit left, holds its most against their credit
 while it runs, and is then charged to them at list price (PRICES); a call that fails before any
 answer is charged nothing, as Vertex bills none. `NotAllowed` is an `Unavailable`, so every
-caller's fallback applies to it too.
+caller's fallback applies to it too. What every reader shares (a paper's headline and summary) is
+charged to the platform instead of a user: `invites.PLATFORM`, with a limit per day.
 """
 
 import functools

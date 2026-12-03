@@ -48,6 +48,15 @@ def test_a_post_keeps_its_post_details(data_dir):
     assert isinstance(read.details, PostDetails) and read.details.points == 42
 
 
+def test_a_post_from_a_site_without_points_says_none():
+    # A review: no points, no comments, an anonymous author. The fields must still be given.
+    review = PostDetails(author=None, points=None, comments=None, fetched_at=NOW,
+                         discussion_url="https://reviews.example.com/1")  # fmt: skip
+    assert make_item(item_id="reviews:1", kind="review", details=review).details.points is None
+    with pytest.raises(ValidationError):
+        PostDetails(discussion_url="https://reviews.example.com/1", fetched_at=NOW)
+
+
 def test_a_paper_keeps_its_paper_details():
     details = PaperDetails(authors=["A"], categories=["cs.CL"], primary_category="cs.CL", version=1,
                            updated_at=NOW, fulltext_format="html", license=None)  # fmt: skip

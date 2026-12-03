@@ -3,7 +3,7 @@ name = "rumi-common"
 version = "0.1.0"
 description = "Schemas, data paths and run manifests shared by every Rumi service"
 requires-python = "==3.12.*"
-dependencies = ["pydantic>=2.14,<3"]
+dependencies = ["pydantic>=2.14,<3", "rapidfuzz>=3.9"]  # rapidfuzz: links.py's title matching
 
 [dependency-groups]
 dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
