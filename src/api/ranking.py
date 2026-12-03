@@ -50,7 +50,11 @@ TYPE_PRIOR: dict[str, float] = {}
 GRAVITY = 1.0
 
 # The front page: an item older than today stays only with this much hot; once on the page, its
-# relevance is multiplied by 1 + HOT_BOOST * hot.
+# relevance is multiplied by 1 + HOT_BOOST * hot. Choices: at 1, Friday's paper is on Monday's
+# page with about 20 likes on one site; at 0.05, a hot of 2 is worth a 10% closer passage. On the
+# week above, of 2,100 papers before Monday, 2 had a hot of 1 or more on Monday. Halving or
+# doubling any one setting moved at most 3 of 106 picks in or out of 9 pages (3 profiles, Friday
+# to Monday); GRAVITY, HOT_MIN and LIKES moved the most.
 HOT_MIN = 1.0
 HOT_BOOST = 0.05
 
