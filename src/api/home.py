@@ -4,8 +4,10 @@ and paper search (/search/papers).
 - **The front page** covers the last week's editions: today's items, and older ones only while
   they are hot enough, ordered by relevance to the user and hot (ranking.py, search_client.front).
 
-- **Headlines and summaries** are written by Gemini once per paper and shared by every user, so
-  the prompt holds only the paper's title and abstract, never anything about a user.
+- **Headlines and summaries** are written by Gemini once per item and shared by every user, so
+  the prompt holds only the item's own text, never anything about a user: a paper's title and
+  abstract (13 papers a call), or an announcement's title and text, from which Gemini also writes
+  its type and 3 or 4 takeaways (one announcement a call). They are charged to the platform.
   GET /digest never waits for Gemini: it sends what is cached, else the title and the summary's
   first sentence, plus the ids still without texts. The page then asks POST /digest/texts to
   write those, and reloads.
@@ -26,6 +28,7 @@ import logging
 import os
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Annotated
 
@@ -71,6 +74,13 @@ CREATE TABLE IF NOT EXISTS item_texts (
     model      text NOT NULL,                 -- the Gemini model that wrote them
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- An announcement's type and its 3 or 4 takeaways, written with its headline and summary; NULL
+-- for a paper.
+ALTER TABLE item_texts ADD COLUMN IF NOT EXISTS type text
+    CHECK (type IN ('research', 'release', 'policy', 'customer', 'other'));
+ALTER TABLE item_texts ADD COLUMN IF NOT EXISTS takeaways text[]
+    CHECK (cardinality(takeaways) BETWEEN 3 AND 4);
 
 -- The papers whose texts a call to Gemini is writing now, so two pages opened at once don't pay
 -- twice, whichever copies of the API serve them. A call deletes its claims when it ends.
@@ -211,6 +221,41 @@ TEXTS_SCHEMA = {
     "required": ["papers"],
 }
 
+# For Gemini: an announcement's type, headline, summary and takeaways, from its own text only.
+# Tuned on 18 real announcements, then run on 19 it had never seen: the 65 numbers it stated were
+# all in the source text (numbers only were checked); about 25 s and 2.5 cents an announcement.
+ANNOUNCEMENT_PROMPT = """You write the front page of a daily digest of AI research news, for researchers who skim it in the morning. You get one announcement from a lab or a company: its source, its title and its full text. Most readers will never open the post, so what you write must stand in for it. Write:
+- type: "research" (a result, a paper, a method, an evaluation), "release" (a model, a product, a dataset, a tool made available), "policy" (a position, a safety or governance statement), "customer" (a customer story, a partnership, an event, an interview) or "other".
+- headline: what was found, released or decided, as a news headline: a subject and a verb in the present tense, plain words, at most 90 characters. Say the result rather than rewording the title. If it carries a number, the number must be the main result, and the headline must say what it measures. No hype ("groundbreaking", "revolutionary", "most capable", "uniquely", "first-ever"), no question, no colon, no full stop at the end.
+- summary: one sentence that adds what the headline leaves out, such as the method, the data or the main number, at most 160 characters.
+- takeaways: 3 or 4 points a researcher would repeat to a colleague, each one full sentence of at most 125 characters, in this order:
+  1. The one thing to remember: the main finding, or what was released and what someone can now do with it. Everyday words only, so that a researcher from another subfield understands it at once: no term of art, no acronym, no name the reader hasn't met.
+  2. The evidence: the strongest result, with its number, its unit and what it is compared to.
+  3. If it matters to the reader: how it works in one line, or what is available and how (weights, API, code, paper, licence, price, date).
+  4. The main limit or caveat, if the text itself states one. Leave this point out rather than invent one.
+  One idea per point, and at most two numbers in a point. A point never repeats the headline or the summary. When the text lists many methods, features or partners, don't list them: say what they have in common and give the strongest one.
+Use only what the text says: never add a number, a name or a claim that isn't in it. Report the company's claims as its claims when they can't be checked from the text ("OpenAI says ..."). Keep the announcement's own names for models, datasets and benchmarks, but explain in a few words any name a reader wouldn't know. Leave out thanks, quotes from executives, calls to action and anything that sells rather than informs: the same ban on hype holds for the summary and the points. When the announcement is about an event (a suspension, a return, a decision), the first point says what happened and when. Write any math as LaTeX between $ signs."""
+ANNOUNCEMENT_TYPES = ["research", "release", "policy", "customer", "other"]
+ANNOUNCEMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "type": {"type": "string", "enum": ANNOUNCEMENT_TYPES},
+        "headline": {"type": "string"},
+        "summary": {"type": "string"},
+        "takeaways": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["type", "headline", "summary", "takeaways"],
+}
+# Nothing is written from less of an announcement's text: such a page holds a title and a link,
+# not an announcement (2 of the 19 unseen pages above had 47 and 76 characters).
+ANNOUNCEMENT_MIN_CHARS = 500
+ANNOUNCEMENT_MAX_CHARS = 24_000  # of its text sent, as measured: ~6,000 tokens
+TAKEAWAY_CHARS = 300  # the prompt asks for 125; the longest measured was 126
+# Calls to Gemini at once for one page: two at once passed the rate limit where six did not.
+TEXT_CALLS = 2
+# An announcement's text: its chunks, in order (its body; `abstract` holds only its lead).
+BODY_SQL = "SELECT text FROM chunks WHERE item_id = %s ORDER BY ord"
+
 # A sentence ends at . ! or ? followed by a space and a capital letter.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
@@ -258,6 +303,10 @@ class Card(Item):
     headline: str  # written for skimming; the title until Gemini has written one
     # The topics the user follows that it is on, closest first.
     topics: list[Topic] = Field(default_factory=list)
+    # An announcement's, once Gemini has written them: research, release, policy, customer or
+    # other; and 3 or 4 points a researcher would repeat. None and [] for a paper.
+    type: str | None = None
+    takeaways: list[str] = Field(default_factory=list)
     why: str | None = None  # why it is on the front page, one sentence
     saved: bool = False
     # How much it matters now, the same for every reader (ranking.py); 0 off the front page.
@@ -317,6 +366,25 @@ def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
     return {row["item_id"]: (row["headline"], row["summary"]) for row in rows}
 
 
+def announcement_texts(item_ids: list[str]) -> dict[str, tuple[str, list[str]]]:
+    """The written type and takeaways of these announcements, by id; others are left out."""
+    if not item_ids:
+        return {}
+    with retrieval.connect() as conn:
+        rows = conn.execute("SELECT item_id, type, takeaways FROM item_texts WHERE item_id = ANY(%s) "
+                            "AND takeaways IS NOT NULL", (item_ids,)).fetchall()  # fmt: skip
+    return {row["item_id"]: (row["type"], row["takeaways"]) for row in rows}
+
+
+def body(item: Item) -> str:
+    """An announcement's text, for Gemini: its chunks, or its lead without any (mock mode)."""
+    if os.environ.get("SEARCH_MODE") != "live":
+        return item.abstract
+    with retrieval.connect() as conn:
+        chunks = [row["text"] for row in conn.execute(BODY_SQL, (item.id,))]
+    return "\n\n".join(chunks) or item.abstract
+
+
 def saved_ids(user_id: str, item_ids: list[str] | None = None) -> list[str]:
     """The papers the user saved, newest first: all of them, or those among item_ids."""
     with retrieval.connect() as conn:
@@ -334,6 +402,15 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
         for row in rows:
             conn.execute("INSERT INTO item_texts (item_id, headline, summary, model) "
                          "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
+
+
+def store_announcement_texts(rows: list[tuple[str, str, str, str, list[str]]], model: str) -> None:
+    """Keep written (id, headline, summary, type, takeaways) rows of announcements. One written
+    meanwhile keeps its first texts."""
+    with retrieval.connect() as conn:
+        for row in rows:
+            conn.execute("INSERT INTO item_texts (item_id, headline, summary, type, takeaways, model) "
+                         "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
 
 
 def claim(item_ids: list[str], owner: uuid.UUID) -> list[str]:
@@ -452,6 +529,7 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
     picks: they are the user's picks of the front page, so each says why. hot: their hot scores."""
     ids = [item.id for item in items]
     written = texts(ids)
+    extra = announcement_texts([i.id for i in items if i.kind == "announcement"])
     votes = accounts.get_votes(user.id, ids)
     saved = set(saved_ids(user.id, ids))
     topics, hot = topics or {}, hot or {}
@@ -459,8 +537,10 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
     for item in items:
         headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
         on = topics.get(item.id, [])
+        written_type, takeaways = extra.get(item.id, (None, []))
         result.append(Card(**item.model_dump(exclude={"summary", "vote", "source_name"}),
-                           summary=summary, headline=headline, topics=on,
+                           summary=summary, headline=headline, topics=on, type=written_type,
+                           takeaways=takeaways,
                            why=why(item, on) if picks else None, vote=votes.get(item.id),
                            saved=item.id in saved, hot=hot.get(item.id, 0.0)))  # fmt: skip
     return result
@@ -497,28 +577,44 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
                      topics=counts, texts_pending=pending)  # fmt: skip
 
 
+# Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
+GEMINI_ERRORS = (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
+                 ValueError, KeyError, TypeError, AttributeError)  # fmt: skip
+
+
 def write_texts(items: list[Item]) -> int:
-    """Have Gemini write the missing headlines and summaries of these papers, in one call charged
-    to the platform, and keep them. Returns how many were written; 0 without Gemini, once the
-    platform's limit for the day is spent, or when the call fails, so the page keeps its
-    fallbacks."""
+    """Have Gemini write the missing texts of these items, charged to the platform, and keep them:
+    one call for the papers' headlines and summaries, one per announcement for its type, headline,
+    summary and takeaways, TEXT_CALLS at a time. Returns how many items were written; 0 without
+    Gemini, once the platform's limit for the day is spent, or when the calls fail, so the page
+    keeps its fallbacks."""
     owner = uuid.uuid4()
     claimed = claim([i.id for i in items], owner)
     try:
-        # Read once the papers are claimed: a call that just ended kept its texts before it
+        # Read once the items are claimed: a call that just ended kept its texts before it
         # released them, so they are seen here.
         written = texts(claimed)
         todo = [i for i in items if i.id in claimed and i.id not in written]
-        if not todo:
-            return 0
-        papers = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
+        papers = [i for i in todo if i.kind != "announcement"]
+        calls = [lambda: write_papers(papers)] if papers else []
+        calls += [lambda a=a: write_announcement(a) for a in todo if a.kind == "announcement"]
+        with ThreadPoolExecutor(TEXT_CALLS) as pool:
+            return sum(pool.map(lambda call: call(), calls))
+    finally:
+        release(owner)
+
+
+def write_papers(papers: list[Item]) -> int:
+    """Write these papers' headlines and summaries in one call; how many were kept."""
+    try:
+        sent = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in papers]
         # A cap, so the credit held before the call is its most: 13 headlines and summaries,
         # thinking included, take far less.
-        answer = llm.generate("suggest", json.dumps(papers, ensure_ascii=False),
+        answer = llm.generate("suggest", json.dumps(sent, ensure_ascii=False),
                               system=TEXTS_PROMPT, schema=TEXTS_SCHEMA,
                               max_output_tokens=llm.RESERVE_OUTPUT,
                               user_id=invites.PLATFORM)  # fmt: skip
-        wanted = {i.id for i in todo}
+        wanted = {i.id for i in papers}
         rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
                 for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
         rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
@@ -526,13 +622,39 @@ def write_texts(items: list[Item]) -> int:
         return len(rows)
     except llm.Unavailable:  # no key, or the platform's day is spent (llm.NotAllowed)
         return 0
-    # Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
-    except (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
-            ValueError, KeyError, TypeError, AttributeError) as error:  # fmt: skip
-        log.warning("texts not written for %d papers: %s", len(todo), type(error).__name__)
+    except GEMINI_ERRORS as error:
+        log.warning("texts not written for %d papers: %s", len(papers), type(error).__name__)
         return 0
-    finally:
-        release(owner)
+
+
+def write_announcement(item: Item) -> int:
+    """Write an announcement's type, headline, summary and takeaways from its text, in one call:
+    1 if they were kept. Nothing is asked for a text under ANNOUNCEMENT_MIN_CHARS."""
+    text = body(item)
+    if len(text) < ANNOUNCEMENT_MIN_CHARS:
+        return 0
+    try:
+        sent = {"source": item.source, "title": item.title, "text": text[:ANNOUNCEMENT_MAX_CHARS]}
+        answer = llm.generate("suggest", json.dumps(sent, ensure_ascii=False),
+                              system=ANNOUNCEMENT_PROMPT, schema=ANNOUNCEMENT_SCHEMA,
+                              max_output_tokens=llm.RESERVE_OUTPUT,
+                              user_id=invites.PLATFORM)  # fmt: skip
+        out = json.loads(answer)
+        headline, summary = out["headline"].strip().rstrip("."), out["summary"].strip()
+        kind = out["type"] if out["type"] in ANNOUNCEMENT_TYPES else "other"
+        points = [p.strip() for p in out["takeaways"] if p.strip()][:4]
+        if not (0 < len(headline) <= 200 and 0 < len(summary) <= 400 and len(points) >= 3
+                and all(len(p) <= TAKEAWAY_CHARS for p in points)):  # fmt: skip
+            log.warning("texts not kept for an announcement: out of bounds")
+            return 0
+        store_announcement_texts([(item.id, headline, summary, kind, points)],
+                                 os.environ.get("SUGGEST_MODEL", ""))  # fmt: skip
+        return 1
+    except llm.Unavailable:
+        return 0
+    except GEMINI_ERRORS as error:
+        log.warning("texts not written for an announcement: %s", type(error).__name__)
+        return 0
 
 
 def search_papers(q: str) -> list[Item]:

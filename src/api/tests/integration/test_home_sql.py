@@ -231,6 +231,30 @@ def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     assert db.embedded == []
 
 
+def test_an_announcements_type_and_takeaways_are_kept_once(db, monkeypatch):
+    points = ["One.", "Two.", "Three."]
+    home.store_announcement_texts([("lab:1", "H", "S.", "release", points)], "model-a")
+    home.store_announcement_texts([("lab:1", "H2", "S2.", "policy", points)], "model-b")
+    home.store_texts([("arxiv:1", "A paper", "Its summary.")], "model-a")
+    assert home.texts(["lab:1"]) == {"lab:1": ("H", "S.")}
+    assert home.announcement_texts(["lab:1", "arxiv:1"]) == {"lab:1": ("release", points)}
+    assert home.announcement_texts([]) == {}
+    with pytest.raises(psycopg.errors.CheckViolation):  # 3 or 4 points, a known type
+        home.store_announcement_texts([("lab:2", "H", "S.", "release", ["One."])], "m")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        home.store_announcement_texts([("lab:3", "H", "S.", "hype", points)], "m")
+
+
+def test_an_announcements_text_is_its_chunks_in_order(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    db.execute("INSERT INTO chunks VALUES ('arxiv:1#c0001', 'arxiv:1', 1, 'Second.', '[1,0,0]')")
+    item = Item(id="arxiv:1", kind="announcement", source="lab", url="https://lab.example/1",
+                section="relevant", category="", title="T", authors=[], summary="",
+                description="", abstract="Lead.")  # fmt: skip
+    assert home.body(item).endswith("MIT\n\nSecond.")
+    assert home.body(item.model_copy(update={"id": "lab:none"})) == "Lead."  # no chunks
+
+
 def test_a_papers_texts_are_claimed_by_one_call_at_a_time(db):
     first, second = uuid.uuid4(), uuid.uuid4()
     assert sorted(home.claim(["arxiv:1", "arxiv:2", "arxiv:1"], first)) == ["arxiv:1", "arxiv:2"]

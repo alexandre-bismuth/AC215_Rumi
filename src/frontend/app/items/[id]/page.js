@@ -116,6 +116,12 @@ export default async function ItemPage({ params }) {
           <section aria-labelledby="short" className="flex flex-col gap-2">
             <h2 id="short" className="text-title font-semibold">In short</h2>
             <p className="max-w-[68ch]"><MathText text={item.summary} /></p>
+            {/* An announcement's 3 or 4 takeaways, once Gemini has written them (home.py). */}
+            {item.takeaways?.length > 0 && (
+              <ul aria-label="Takeaways" className="flex max-w-[68ch] list-disc flex-col gap-1.5 pl-5">
+                {item.takeaways.map((point) => <li key={point}><MathText text={point} /></li>)}
+              </ul>
+            )}
             {/* <details> is collapsed until clicked: no JavaScript needed. */}
             <details className="mt-1 max-w-[68ch]">
               {/* A paper's abstract; an announcement's first lines, never its body. */}

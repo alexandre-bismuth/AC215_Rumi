@@ -176,6 +176,91 @@ def test_texts_kept_by_a_call_that_just_ended_are_not_asked_for_again(fake_home,
     assert gemini.calls == [] and fake_home.claims == {}
 
 
+def announcement(item_id="openai:news", text="A long announcement. " * 40) -> Item:
+    return Item(id=item_id, kind="announcement", source="openai", url="https://openai.com/x",
+                section="relevant", category="", title="News", authors=[], summary="Lead.",
+                description="", abstract=text)  # fmt: skip
+
+
+WRITTEN = {"type": "release", "headline": " Lab releases a model. ", "summary": "It is open.",
+           "takeaways": ["One.", " Two. ", "Three.", "Four.", "Five."]}  # fmt: skip
+
+
+def test_an_announcement_gets_its_type_headline_summary_and_takeaways(fake_home, monkeypatch):
+    calls = []
+
+    def gemini(use, contents, *, system, schema, max_output_tokens, user_id):
+        calls.append((use, json.loads(contents), system, user_id))
+        return json.dumps(WRITTEN)
+
+    monkeypatch.setattr(llm, "generate", gemini)
+    item = announcement()
+    assert home.write_announcement(item) == 1
+    (use, sent, system, user_id), = calls
+    assert (use, system, user_id) == ("suggest", home.ANNOUNCEMENT_PROMPT, invites.PLATFORM)
+    assert sent == {"source": "openai", "title": "News", "text": item.abstract}  # mock: its lead
+    # Kept with the first 4 points; the headline loses its full stop.
+    assert fake_home.texts["openai:news"] == (
+        "Lab releases a model", "It is open.", "release", ["One.", "Two.", "Three.", "Four."])
+    card = home.cards(ADA, [item])[0]
+    assert (card.headline, card.type, card.takeaways[1]) == ("Lab releases a model", "release", "Two.")
+    assert home.cards(ADA, [paper()])[0].takeaways == []
+
+
+def test_nothing_is_written_from_a_short_text(fake_home, monkeypatch):
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: pytest.fail("Gemini was called"))
+    assert home.write_announcement(announcement(text="x" * 499)) == 0
+
+
+def test_a_long_text_is_cut_before_it_is_sent(fake_home, monkeypatch):
+    sent = []
+    monkeypatch.setattr(llm, "generate",
+                        lambda use, contents, **k: sent.append(json.loads(contents)) or json.dumps(WRITTEN))  # fmt: skip
+    home.write_announcement(announcement(text="y" * 30_000))
+    assert len(sent[0]["text"]) == home.ANNOUNCEMENT_MAX_CHARS
+
+
+@pytest.mark.parametrize("change", [{"takeaways": ["One.", "Two."]}, {"headline": ""},
+                                    {"takeaways": ["x" * 301, "Two.", "Three."]},
+                                    {"summary": "s" * 401}, {"takeaways": None}])  # fmt: skip
+def test_an_answer_out_of_bounds_writes_nothing(fake_home, monkeypatch, change):
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN | change))
+    assert home.write_announcement(announcement()) == 0
+    assert fake_home.texts == {} and fake_home.claims == {}
+
+
+def test_an_unknown_type_is_kept_as_other(fake_home, monkeypatch):
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN | {"type": "hype"}))
+    assert home.write_announcement(announcement()) == 1
+    assert fake_home.texts["openai:news"][2] == "other"
+
+
+def test_papers_and_announcements_are_written_in_their_own_calls(fake_home, monkeypatch):
+    systems = []
+
+    def gemini(use, contents, *, system, **kwargs):
+        systems.append(system)
+        if system == home.TEXTS_PROMPT:
+            return json.dumps({"papers": [{"id": "arxiv:1", "headline": "H", "summary": "S."}]})
+        if json.loads(contents)["title"] == "Broken":
+            raise ValueError("malformed")  # one failed call keeps the others' texts
+        return json.dumps(WRITTEN)
+
+    monkeypatch.setattr(llm, "generate", gemini)
+    broken = announcement("openai:broken").model_copy(update={"title": "Broken"})
+    assert home.write_texts([paper("arxiv:1"), announcement(), broken]) == 2
+    assert sorted(systems) == sorted([home.TEXTS_PROMPT] + [home.ANNOUNCEMENT_PROMPT] * 2)
+    assert set(fake_home.texts) == {"arxiv:1", "openai:news"} and fake_home.claims == {}
+
+
+def test_without_gemini_no_announcement_is_written(fake_home, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise llm.Unavailable("no key")
+
+    monkeypatch.setattr(llm, "generate", unavailable)
+    assert home.write_texts([announcement()]) == 0
+
+
 def test_mock_search_matches_titles_and_authors_case_blind():
     assert [i.id for i in home.search_papers("colbert")] == ["arxiv:2112.01488"]
     assert [i.id for i in home.search_papers("DEEPSEEK")] == ["arxiv:2501.12948"]

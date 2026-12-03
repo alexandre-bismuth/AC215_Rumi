@@ -48,7 +48,8 @@ SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and r
 ENGAGED = 5
 SAVES = 2.0  # Rumi's readers who saved it
 UPVOTES = 2.0  # Rumi's readers who gave it 👍 ("More like this")
-# An announcement's type, once announcements have one ("release": 1.0): added to its score.
+# An announcement's type, as Gemini wrote it with its texts (item_texts.type), added to its score:
+# for example {"release": 1.0}. Empty: no reader data says how much a type matters.
 TYPE_PRIOR: dict[str, float] = {}
 # Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
 # of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
@@ -109,6 +110,8 @@ WHERE vote = 'up' AND item_id = ANY(%(ids)s)
   AND voted_at::date <= coalesce(%(as_of)s::date, 'infinity')
 GROUP BY item_id
 """
+# Announcements' types (home.py writes them with their texts).
+TYPES_SQL = "SELECT item_id, type FROM item_texts WHERE item_id = ANY(%(ids)s) AND type IS NOT NULL"
 # The window's items that anything above counts, with their day: those whose hot can be above 0.
 SIGNALLED_SQL = """
 SELECT item_id, day FROM items
@@ -172,6 +175,9 @@ def signals(conn, item_ids: list[str], as_of: date | None = None) -> dict[str, S
         s = found.setdefault(row["item_id"], Signals())
         s.saves += row["saves"]
         s.upvotes += row["upvotes"]
+    if TYPE_PRIOR:
+        for row in conn.execute(TYPES_SQL, params):
+            found.setdefault(row["item_id"], Signals()).type = row["type"]
     return found
 
 
@@ -188,6 +194,8 @@ def window_hot(conn, as_of: date | None = None) -> tuple[Days, dict[str, tuple[d
     sources = ["SELECT item_id FROM saved", "SELECT item_id FROM feedback WHERE vote = 'up'"]
     if _exists(conn, "posts") and _exists(conn, "item_links"):
         sources.append("SELECT dst_item FROM item_links")
+    if TYPE_PRIOR:
+        sources.append("SELECT item_id FROM item_texts WHERE type IS NOT NULL")
     rows = conn.execute(SIGNALLED_SQL.format(sources=" UNION ".join(sources)),
                         {"days": window.window}).fetchall()  # fmt: skip
     counted = signals(conn, [r["item_id"] for r in rows], as_of)

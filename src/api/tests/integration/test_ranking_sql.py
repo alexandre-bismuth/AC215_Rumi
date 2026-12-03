@@ -174,6 +174,14 @@ def test_readers_saves_and_upvotes_are_counted_never_downvotes(db):
     assert ranking.signals(db, ["arxiv:mon"], date(2026, 11, 1)) == {}  # saved since
 
 
+def test_an_announcements_type_adds_its_prior_when_one_is_set(db, monkeypatch):
+    home_texts = "INSERT INTO item_texts (item_id, headline, summary, model, type, takeaways) "
+    db.execute(home_texts + "VALUES ('lab:sat', 'H', 'S.', 'm', 'release', '{a,b,c}')")
+    assert ranking.window_hot(db, SATURDAY)[1] == {}  # no prior set: the type counts nothing
+    monkeypatch.setattr(ranking, "TYPE_PRIOR", {"release": 1.0})
+    assert ranking.window_hot(db, SATURDAY)[1] == {"lab:sat": (SATURDAY, 1.0)}
+
+
 def test_without_the_posts_tables_hot_is_zero(db):
     assert ranking.window_hot(db)[1] == {}
     assert ranking.top(db, 5) == []

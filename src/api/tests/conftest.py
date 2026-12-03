@@ -97,9 +97,13 @@ def fake_home(monkeypatch):
 
     monkeypatch.delenv("SUGGEST_MODEL", raising=False)
     monkeypatch.setattr(
-        home, "texts", lambda ids: {i: data.texts[i] for i in ids if i in data.texts}
+        home, "texts", lambda ids: {i: data.texts[i][:2] for i in ids if i in data.texts}
     )
     monkeypatch.setattr(home, "store_texts",
+                        lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
+    monkeypatch.setattr(home, "announcement_texts", lambda ids: {
+        i: data.texts[i][2:] for i in ids if len(data.texts.get(i, ())) == 4})  # fmt: skip
+    monkeypatch.setattr(home, "store_announcement_texts",
                         lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
     monkeypatch.setattr(home, "claim", claim)
     monkeypatch.setattr(home, "release", release)
