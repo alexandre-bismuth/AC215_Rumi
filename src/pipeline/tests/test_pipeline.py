@@ -78,3 +78,32 @@ def test_comparison_runs_skip_register_and_pass_the_weighting(tmp_path):
 def test_register_alone_for_a_chosen_run(tmp_path):
     spec = compile_spec(tmp_path, snapshot="run1", prepare=False, steps="register")
     assert set(spec["root"]["dag"]["tasks"]) == {"register"}
+
+
+def test_images_of_one_run_replace_the_defaults(tmp_path):
+    spec = compile_spec(
+        tmp_path, snapshot="run1", prepare=True, train_image="t:abc", prepare_image="p:abc"
+    )
+    executors = spec["deploymentSpec"]["executors"]
+    by_step = {s: next(e["container"] for n, e in executors.items() if s in n) for s in
+               ("prepare", "train", "evaluate")}  # fmt: skip
+    assert by_step["prepare"]["image"] == "p:abc"
+    assert by_step["train"]["image"] == by_step["evaluate"]["image"] == "t:abc"
+    assert by_step["evaluate"]["command"] == ["python", "evaluate.py"]
+
+
+def test_main_passes_the_image_flags_to_the_compiled_pipeline(tmp_path, monkeypatch):
+    # No --run: main only compiles pipeline.yaml. gcloud and git are replaced by a fake.
+    def fake_run(cmd, **kwargs):
+        out = "embed:serving" if cmd[0] == "gcloud" else "abc1234"
+        return type("Done", (), {"stdout": out + "\n"})()
+
+    monkeypatch.setattr(pipeline.subprocess, "run", fake_run)
+    monkeypatch.chdir(tmp_path)
+    argv = ["pipeline.py", "--snapshot", "20261106-200", "--train-image", "t:abc1234"]
+    monkeypatch.setattr("sys.argv", argv)
+    pipeline.main()
+    spec = yaml.safe_load((tmp_path / "pipeline.yaml").read_text())
+    images = {e["container"]["image"] for e in spec["deploymentSpec"]["executors"].values()
+              if "container" in e and "image" in e["container"]}  # fmt: skip
+    assert "t:abc1234" in images and pipeline.TRAIN_IMAGE not in images
