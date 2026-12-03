@@ -58,6 +58,18 @@ def test_passages_of_editions_older_than_21_days_are_deleted_and_nothing_else(db
 
 
 @needs_db
+def test_the_newest_day_keeps_its_passages_however_old(db):
+    """The first run on a database whose latest day is old: the front page still searches it."""
+    db.execute(SCHEMA)
+    for item, day in [("arxiv:old", date(2026, 10, 9)), ("arxiv:latest", date(2026, 11, 16))]:
+        db.execute("INSERT INTO items VALUES (%s, %s)", (item, day))
+        db.execute("INSERT INTO chunks VALUES (%s, %s)", (f"{item}#c0", item))
+
+    assert retention.run_day(DAY) == 1
+    assert db.execute("SELECT item_id FROM chunks").fetchall() == [("arxiv:latest",)]
+
+
+@needs_db
 def test_a_database_without_chunks_is_left_alone(db):
     assert retention.run_day(DAY) == 0
 

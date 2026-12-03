@@ -6,12 +6,13 @@ Each day's edition, fetched and loaded in the cloud: one Cloud Run job per pipel
 
 | Schedule (Eastern) | Steps | Why then |
 |---|---|---|
-| 00:47 | `ingest-papers` → `process-papers` → `index` | arXiv's feed holds the edition's papers from about 00:20, so the front page has them well before morning |
+| 03:07 | `ingest-papers` → `process-papers` → `index` | arXiv's feed holds the edition's papers from about 00:20, so the front page has them well before morning |
 | 09:33 | every source (`ingest-hn`), for the edition and again for the edition before → `load-posts` for both → `retention` | The edition's window closes at 9:30; points are young when first read, so the edition before is read again |
 
 The **Run button** (Actions → Daily run → Run workflow) takes an edition (empty: today), the steps (`all`, `papers` or `posts`), and whether to build the images and update the jobs first.
 
 - **Papers never wait on posts.** A failing paper step skips the paper steps after it; a failing source skips nothing. The workflow fails at the end, once every step that could run did, and GitHub emails the failure.
+- **A weekday with no arXiv batch fails** `ingest-papers` (the feed isn't rebuilt yet, or an arXiv holiday); Saturday's and Sunday's editions are empty and succeed. After a failed night, press Run with the steps `papers`.
 - GitHub may start a schedule some minutes late. Its schedules are in UTC: move both an hour earlier when the clocks go forward (2027-03-14).
 
 ## The jobs
@@ -41,7 +42,7 @@ A source of posts is one line in `SOURCES` ([`run.py`](run.py)) and one job in [
 
 ## Retention
 
-[`retention.py`](retention.py) deletes the passages (`chunks`) of the items of editions older than 21 days: the run of 12/24 deletes those of 12/03 and before. Nothing else is deleted: the item keeps its page, figures and discussion, and the bucket keeps its files, so a day can be indexed again. Re-running a day deletes the same rows.
+[`retention.py`](retention.py) deletes the passages (`chunks`) of the items of editions older than 21 days: the run of 12/24 deletes those of 12/03 and before. The newest day in the database keeps its passages whatever its age, so the front page's search always works. Nothing else is deleted: the item keeps its page, figures and discussion, and the bucket keeps its files, so a day can be indexed again. Re-running a day deletes the same rows.
 
 ## Run and test
 

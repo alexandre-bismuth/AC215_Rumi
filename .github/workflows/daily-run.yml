@@ -7,7 +7,7 @@ on:
   schedule:
     # GitHub's schedules are in UTC and may start some minutes late. Eastern winter time (EST):
     # move each one an hour earlier when the clocks go forward (Sunday 2027-03-14).
-    - cron: "47 5 * * *" # 00:47 ET: the paper steps, once arXiv's feed is rebuilt (~00:20 ET)
+    - cron: "7 8 * * *" # 03:07 ET: the paper steps, well after arXiv rebuilds its feed (~00:20 ET)
     - cron: "33 14 * * *" # 09:33 ET: the posts, once the edition's window (to 9:30 ET) has closed
   workflow_dispatch: # the Run button
     inputs:
@@ -57,6 +57,11 @@ jobs:
       id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
     steps:
       - uses: actions/checkout@v7
+      # ingest-papers can't run without arXiv's contact address: stop before building anything.
+      - name: Check the contact address
+        env:
+          ARXIV_CONTACT_EMAIL: ${{ secrets.ARXIV_CONTACT_EMAIL }}
+        run: test -n "$ARXIV_CONTACT_EMAIL" || { echo "::error::Set the repository secret ARXIV_CONTACT_EMAIL"; exit 1; }
       - uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
@@ -71,9 +76,10 @@ jobs:
         run: |
           SHA=$(git rev-parse --short HEAD)
           python3 src/daily_run/jobs.py --images | while read -r IMG FOLDER; do
-            docker build -f "src/$FOLDER/Dockerfile" --build-arg GIT_COMMIT="$SHA" -t "$IMG:$SHA" src
-            docker push "$IMG:$SHA"
-            docker rmi "$IMG:$SHA" && docker builder prune -af > /dev/null
+            # </dev/null: docker must not read the list this loop reads.
+            docker build -f "src/$FOLDER/Dockerfile" --build-arg GIT_COMMIT="$SHA" -t "$IMG:$SHA" src </dev/null
+            docker push "$IMG:$SHA" </dev/null
+            docker rmi "$IMG:$SHA" </dev/null && docker builder prune -af </dev/null > /dev/null
           done
           echo "SHA=$SHA" >> "$GITHUB_ENV"
       # arXiv's contact address is a repository secret, never in the repository. EMBED_MODEL and
@@ -117,7 +123,7 @@ jobs:
         run: |
           DAY=${DAY:-$(TZ=America/New_York date +%F)}
           case "$SCHEDULE" in
-            "47 5 * * *") STEPS=papers ;;
+            "7 8 * * *") STEPS=papers ;;
             "33 14 * * *") STEPS=posts ;;
           esac
           echo "Edition $DAY, steps: $STEPS" >> "$GITHUB_STEP_SUMMARY"

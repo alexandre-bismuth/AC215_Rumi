@@ -3,6 +3,9 @@
 Reads and writes: Postgres, the chunks of items whose day is 21 days or more before RUMI_DAY;
                   plus a run manifest
 
+The newest day in the database always keeps its passages, whatever its age: the front page
+shows it, and its search must keep working until a newer day is loaded.
+
 Everything else stays: the items themselves, their figures, posts and links, and the bucket's
 files, so an old item keeps its page and a day can be indexed again. Without its passages, an
 old item has no chat, no related papers and no search by meaning.
@@ -31,7 +34,8 @@ def connect() -> psycopg.Connection:
 
 
 def run_day(day: date) -> int:
-    """Delete the chunks of the items of days before day - 20. Returns how many were deleted."""
+    """Delete the chunks of the items of days before day - 20, except the newest day's. Returns
+    how many were deleted."""
     oldest_kept = day - timedelta(days=KEEP_DAYS - 1)
     run = Run("retention", params={"day": day.isoformat(), "keep_days": KEEP_DAYS,
                                    "oldest_kept": oldest_kept.isoformat()})  # fmt: skip
@@ -41,7 +45,8 @@ def run_day(day: date) -> int:
             deleted = 0
         else:
             deleted = conn.execute(
-                "DELETE FROM chunks WHERE item_id IN (SELECT item_id FROM items WHERE day < %s)",
+                "DELETE FROM chunks WHERE item_id IN (SELECT item_id FROM items"
+                " WHERE day < %s AND day < (SELECT max(day) FROM items))",
                 (oldest_kept,),
             ).rowcount
     run.outputs.append({"table": "chunks", "deleted": deleted})
