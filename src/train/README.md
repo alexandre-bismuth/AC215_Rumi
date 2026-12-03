@@ -123,4 +123,4 @@ docker buildx build --platform linux/amd64 -f src/train/Dockerfile \
   --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA --provenance=false --push src
 ```
 
-Then set the image in `IMAGES` in [`src/pipeline/pipeline.py`](../pipeline/pipeline.py).
+Then run the pipeline with it (`--train-image $IMG:$SHA`, [`src/pipeline/`](../pipeline/README.md#run)), or make it the default in `TRAIN_IMAGE` in [`src/pipeline/pipeline.py`](../pipeline/pipeline.py).

@@ -15,7 +15,7 @@ The training pipeline, run on **Vertex AI Pipelines**: prepare the data, fine-tu
 
 Every real model is recorded in the **Vertex AI Model Registry** as a version of `rumi-embedder`, with the decision's reason in the description; the champion carries the `champion` alias and is the default version, both set in the same call. Nothing is deployed automatically: to serve the champion, see [`embed`'s README](../embed/README.md#serve-a-fine-tuned-model).
 
-**Status:** all four steps run real code: `prepare-data` from [`src/prepare_data/`](../prepare_data/), `train` and `evaluate` from [`src/train/`](../train/) (one image for both), and `register` here. A step's image is set in `IMAGES` in [`pipeline.py`](pipeline.py).
+**Status:** all four steps run real code: `prepare-data` from [`src/prepare_data/`](../prepare_data/), `train` and `evaluate` from [`src/train/`](../train/) (one image for both), and `register` here. The pipeline runs the code inside the images, not your checkout: a change in `src/train` or `src/prepare_data` reaches a run only through a new image, tagged with its commit. `TRAIN_IMAGE` and `PREPARE_IMAGE` in [`pipeline.py`](pipeline.py) are the defaults; `--train-image` and `--prepare-image` pick others for one run.
 
 ## Run
 
@@ -28,7 +28,10 @@ uv run python pipeline.py --run --snapshot <snapshot>  # reuse existing data, sk
 uv run python pipeline.py --run --no-gpu               # train on CPU (quick test)
 uv run python pipeline.py --run --flex-start           # wait up to a day for an L4
 uv run python pipeline.py --run --region us-east4      # our other L4 region
+uv run python pipeline.py --run --train-image <registry>/train:<commit>  # train and evaluate's image
 ```
+
+Build an image from your commit first, as in [`src/train/`](../train/README.md#build-and-push); for `prepare-data`, the same command with `-f src/prepare_data/Dockerfile` and `rumi/prepare-data`.
 
 Follow a run in the console under **Vertex AI > Pipelines** (us-central1 by default: us-east4 rarely has a free L4).
 
