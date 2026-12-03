@@ -59,10 +59,10 @@ class LabFailed(RuntimeError):
 
 
 def item_id(lab: Lab, url: str) -> str:
-    """ "<source>:<slug>", the slug from the post's address: its last segment, or owner.post."""
-    segments = [s for s in urlparse(url).path.split("/") if s]
-    keep = 2 if lab.owner_in_path and len(segments) >= 3 else 1
-    slug = UNSAFE.sub("-", ".".join(segments[-keep:]) or "index").lstrip(".")
+    """The item's id, "<source>:<slug>": the post's path without the lab's id_root, "/" written
+    ".", unsafe characters "-"."""
+    path = urlparse(url).path.removeprefix(lab.id_root)
+    slug = UNSAFE.sub("-", ".".join(s for s in path.split("/") if s) or "index").lstrip(".")
     if len(lab.source) + 1 + len(slug) > MAX_ID:  # too long: cut, made unique by the address
         digest = hashlib.sha256(url.encode()).hexdigest()[:8]
         slug = f"{slug[: MAX_ID - len(lab.source) - 10]}-{digest}"
@@ -85,7 +85,8 @@ def entries(lab: Lab, web: Web, day: date, start: datetime, end: datetime, count
     found = []
     for url, changed in feeds.sitemap_urls(web.get(lab.url, raw / "sitemap.xml", refresh)):
         path = urlparse(url).path
-        if not path.startswith(lab.sitemap_paths) or not changed or changed < start:
+        posts = path.startswith(lab.sitemap_paths) and not path.startswith(lab.drop_paths)
+        if not posts or not changed or changed < start:
             continue
         page = fetch(web, url, raw, counts, refresh)
         entry = feeds.page_entry(url, page) if page else None

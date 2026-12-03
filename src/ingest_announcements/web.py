@@ -29,12 +29,12 @@ RETRIES = 3  # a rate limit (429) or a server error (5xx) is asked again, up to 
 
 
 class Unreachable(RuntimeError):
-    """The site did not answer, or kept answering with an error: the lab fails for the day."""
+    """The site did not answer, kept answering with an error, or refused us (401, 403 or any
+    other client error): the lab fails for the day, so a site that starts refusing is noticed."""
 
 
 class Gone(RuntimeError):
-    """The page is not there (404, 410), refuses us (401, 403) or any other client error:
-    skipped, not a failure."""
+    """The page is not there (404, 410): skipped, not a failure."""
 
 
 class Disallowed(RuntimeError):
@@ -87,7 +87,7 @@ class Web:
             try:
                 parser.parse(self.request(f"https://{host}/robots.txt").decode().splitlines())
             except Gone:
-                parser.parse([])  # no robots file: everything is allowed
+                parser.parse([])  # no robots file (404, 410): everything is allowed
             self.robots[host] = parser
         return self.robots[host].can_fetch(USER_AGENT, url)
 
@@ -112,8 +112,10 @@ class Web:
                 self.sleep(5 * attempt)
                 continue
             status = response.status_code
-            if 400 <= status < 500 and status != 429:
+            if status in (404, 410):
                 raise Gone(f"{url}: {status}")
+            if 400 <= status < 500 and status != 429:
+                raise Unreachable(f"{url}: refused ({status})")
             if status < 400:
                 return response.content
             log.warning("%s answered %d (attempt %d)", url, status, attempt)

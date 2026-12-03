@@ -11,10 +11,12 @@ from rumi_common.schemas import Chunk, Item
 
 DAY = date(2026, 12, 2)
 NOON = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-FEED = Lab("alpha", "https://alpha.example.test/feed.xml", drop_paths=("/customers/",))
-OWNERS = Lab("beta", "https://beta.example.test/feed.xml", body_in_feed=True, owner_in_path=True)
+FEED = Lab("alpha", "https://alpha.example.test/feed.xml", drop_paths=("/customers/",),
+           id_root="/blog/")  # fmt: skip
+OWNERS = Lab("beta", "https://beta.example.test/feed.xml", body_in_feed=True, id_root="/blog/")
 SITEMAP = Lab("gamma", "https://gamma.example.test/sitemap.xml", sitemap_paths=("/news/",),
-              keep_categories=frozenset({"Models"}))  # fmt: skip
+              drop_paths=("/news/team/",), keep_categories=frozenset({"Models"}),
+              id_root="/news/")  # fmt: skip
 QUIET = Lab("delta", "https://delta.example.test/feed.xml")
 
 
@@ -53,6 +55,7 @@ def web_of_labs():
             ("https://gamma.example.test/news/models", "2026-12-02T03:00:00Z"),
             ("https://gamma.example.test/news/untouched", "2026-10-01T00:00:00Z"),
             ("https://gamma.example.test/careers", "2026-12-02T03:00:00Z"),
+            ("https://gamma.example.test/news/team/someone", "2026-12-02T03:00:00Z"),
         ]),
         "https://gamma.example.test/news/model-x": gamma_page("Model X", "2026-12-02T00:00:00Z"),
         "https://gamma.example.test/news/deal": gamma_page("A deal", "2026-12-02T00:00:00Z",
@@ -97,6 +100,7 @@ def test_a_day_of_labs(data):
     assert model_x.item_id == "gamma:model-x" and model_x.title == "Model X"
     assert "https://gamma.example.test/news/untouched" not in site.asked  # unchanged since
     assert "https://gamma.example.test/careers" not in site.asked  # not a post's address
+    assert "https://gamma.example.test/news/team/someone" not in site.asked  # left out first
 
     for kind in ("normalized/items", "derived/chunks", "derived/figures"):
         assert (data / kind / "delta" / "2026-12-02.jsonl").read_text() == ""  # empty, not failed
@@ -152,9 +156,20 @@ def test_what_the_day_before_showed_is_not_shown_again(data):
     assert items("alpha", date(2026, 12, 3)) == []  # in its lookback, but shown on 12/02
 
 
-def test_item_ids_are_safe_and_short():
+def test_item_ids_are_unique_safe_and_short():
     assert main.item_id(FEED, "https://alpha.example.test/blog/a b(c)/") == "alpha:a-b-c-"
     assert main.item_id(OWNERS, "https://beta.example.test/blog/own-post") == "beta:own-post"
-    assert main.item_id(FEED, "https://alpha.example.test/.hidden") == "alpha:hidden"
-    long = main.item_id(FEED, "https://alpha.example.test/" + "x" * 300)
-    assert len(long) == main.MAX_ID and long != main.item_id(FEED, "https://a.test/" + "x" * 301)
+    assert main.item_id(OWNERS, "https://beta.example.test/blog/org/post") == "beta:org.post"
+    assert main.item_id(FEED, "https://alpha.example.test/blog/one/post") != main.item_id(
+        FEED, "https://alpha.example.test/blog/two/post")  # fmt: skip
+    assert main.item_id(FEED, "https://alpha.example.test/customers/x") == "alpha:customers.x"
+    assert main.item_id(FEED, "https://alpha.example.test/blog/.hidden") == "alpha:hidden"
+    long = main.item_id(FEED, "https://alpha.example.test/blog/" + "x" * 300)
+    assert len(long) == main.MAX_ID
+    assert long != main.item_id(FEED, "https://alpha.example.test/blog/" + "x" * 301)
+
+
+def test_a_site_that_refuses_us_fails_the_lab(data):
+    site = web_of_labs()
+    site.pages["https://alpha.example.test/blog/new-model"] = (403, "no")
+    assert main.run_day(DAY, site.web(), count, [FEED, QUIET]) == ["alpha"]

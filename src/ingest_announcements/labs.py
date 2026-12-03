@@ -26,28 +26,36 @@ class Lab:
     sitemap_paths: tuple[str, ...] = ()
     # The post's text is in the feed itself (content:encoded): no page to fetch.
     body_in_feed: bool = False
-    # Its addresses name an owner before the post (/blog/<org>/<post>): both go in the id.
-    owner_in_path: bool = False
+    # The address prefix most of its posts share, left out of their ids: "/index/" makes
+    # openai.com/index/gpt-6 "openai:gpt-6". The rest of the path is kept, so two addresses
+    # never share an id (/index/nvidia/chatgpt-work: "openai:nvidia.chatgpt-work").
+    id_root: str = "/"
 
 
 LABS = [
     Lab("openai", "https://openai.com/news/rss.xml", drop_paths=("/business/", "/ads/", "/form/"),
         keep_categories=frozenset({"Research", "Publication", "Product", "Release", "API",
                                    "Science", "Engineering", "Safety", "Safety and Alignment",
-                                   "Safety & Alignment", "Security", "Intelligence Age"})),
-    Lab("deepmind", "https://deepmind.google/blog/rss.xml"),
-    Lab("googleresearch", "https://research.google/blog/rss/"),
+                                   "Safety & Alignment", "Security", "Intelligence Age"}),
+        id_root="/index/"),
+    Lab("deepmind", "https://deepmind.google/blog/rss.xml", id_root="/blog/"),
+    Lab("googleresearch", "https://research.google/blog/rss/", id_root="/blog/"),
     # Its feed's text is flattened (no paragraphs; headings run into sentences): read the page.
-    Lab("amazonscience", "https://www.amazon.science/index.rss", drop_paths=("/news/",)),
+    Lab("amazonscience", "https://www.amazon.science/index.rss", drop_paths=("/news/",),
+        id_root="/blog/"),
     Lab("microsoftresearch", "https://www.microsoft.com/en-us/research/feed/",
-        drop_paths=("/en-us/research/podcast/",), body_in_feed=True),
+        drop_paths=("/en-us/research/podcast/",), body_in_feed=True,
+        id_root="/en-us/research/blog/"),
     Lab("nvidia", "https://blogs.nvidia.com/feed/", body_in_feed=True,
-        drop_categories=frozenset({"Customer Stories", "Events", "Gaming", "GeForce NOW"})),
-    Lab("huggingface", "https://huggingface.co/blog/feed.xml", owner_in_path=True),
-    Lab("mistral", "https://mistral.ai/news/rss"),
-    Lab("apple", "https://machinelearning.apple.com/rss.xml"),
+        drop_categories=frozenset({"Customer Stories", "Events", "Gaming", "GeForce NOW"}),
+        id_root="/blog/"),
+    Lab("huggingface", "https://huggingface.co/blog/feed.xml", id_root="/blog/"),
+    Lab("mistral", "https://mistral.ai/news/rss", id_root="/news/"),
+    # Apple (machinelearning.apple.com, RSS) is left out: apple.com's site terms forbid any
+    # robot. Adding it back is one line: Lab("apple", ".../rss.xml", id_root="/research/").
     Lab("anthropic", "https://www.anthropic.com/sitemap.xml",
         sitemap_paths=("/news/", "/research/"), drop_paths=("/research/team/",),
         any_category_paths=("/research/",),
-        keep_categories=frozenset({"Product", "Models", "Policy", "Security", "Safeguards"})),
+        keep_categories=frozenset({"Product", "Models", "Policy", "Security", "Safeguards"}),
+        id_root="/news/"),
 ]  # fmt: skip

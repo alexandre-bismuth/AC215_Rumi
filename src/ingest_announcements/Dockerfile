@@ -1,5 +1,5 @@
 # Image for the ingest_announcements step. It is built from src/ so it can include common/:
-#   docker build -f ingest_announcements/Dockerfile src
+#   docker build -f src/ingest_announcements/Dockerfile src   (from the repository root)
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 

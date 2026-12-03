@@ -54,6 +54,11 @@ def test_server_errors_are_retried_then_the_site_is_unreachable(tmp_path):
     assert not (tmp_path / "b").exists() and not (tmp_path / "c").exists()
 
 
+def test_a_refusal_is_a_failure_not_a_missing_page(tmp_path):
+    with pytest.raises(Unreachable):
+        Site({URL: (403, "no")}).web().get(URL, tmp_path / "a")
+
+
 def test_a_missing_page_is_gone_and_the_reader_names_itself(tmp_path):
     seen = []
 
