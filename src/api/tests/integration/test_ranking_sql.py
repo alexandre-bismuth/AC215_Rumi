@@ -61,7 +61,8 @@ ITEMS = [
 # id, day, source, likes, replies, the items it links.
 POST_ROWS = [
     ("hn:1", "2026-11-21", "hn", 50, 20, ["arxiv:fri"]),
-    ("bluesky:a", "2026-11-20", "bluesky", 3, 0, ["arxiv:fri"]),
+    ("bluesky:a", "2026-11-20", "bluesky", 4, 1, ["arxiv:fri"]),  # ENGAGED: 5 likes and replies
+    ("bluesky:b", "2026-11-20", "bluesky", 3, 1, ["arxiv:tue"]),  # one short of it
     ("bluesky:feed1", "2026-11-20", "bluesky", 0, 0, ["arxiv:fri-quiet", "arxiv:tue"]),
     ("bluesky:feed2", "2026-11-21", "bluesky", 0, 0, ["arxiv:fri-quiet"]),
     ("hn:old", "2026-11-11", "hn", 400, 300, ["arxiv:old"]),
@@ -151,7 +152,9 @@ def test_likes_count_not_posts_and_sources_need_engagement(db):
     add_posts(db)
     counted = ranking.signals(db, ["arxiv:fri", "arxiv:fri-quiet", "arxiv:tue", "arxiv:mon"])
     fri = counted["arxiv:fri"]
-    assert (fri.likes, fri.replies, fri.sources) == (53, 20, 2)  # hn:1 once, despite two links
+    assert (fri.likes, fri.replies, fri.sources) == (54, 21, 2)  # hn:1 once, despite two links
+    tue = counted["arxiv:tue"]
+    assert (tue.likes, tue.replies, tue.sources) == (3, 1, 0)  # under ENGAGED: no site
     quiet = counted["arxiv:fri-quiet"]
     assert (quiet.likes, quiet.replies, quiet.sources) == (0, 0, 0)  # two unliked feed posts
     assert ranking.hot(quiet, 0) == 0.0
@@ -180,14 +183,15 @@ def test_without_the_posts_tables_hot_is_zero(db):
 def test_hot_decays_from_the_items_edition(db):
     add_posts(db)
     scores = ranking.scores(db, {"arxiv:fri": FRIDAY}, MONDAY, MONDAY)
-    raw = ranking.Signals(likes=53, replies=20, sources=2).raw()
+    raw = ranking.Signals(likes=54, replies=21, sources=2).raw()
     assert scores["arxiv:fri"] == pytest.approx(raw / 4)  # three days old: (1 + 3) ** 1
 
 
 def test_the_top_by_hot_covers_the_window_only(db):
     add_posts(db)
     best = ranking.top(db, 5, MONDAY)
-    assert [i for i, _ in best] == ["arxiv:fri"]  # arxiv:old is hotter but outside the window
+    # arxiv:old is hotter but outside the window; two unliked feed posts give arxiv:fri-quiet none.
+    assert [i for i, _ in best] == ["arxiv:fri", "arxiv:tue"]
     assert search_client.hot_top(5)[0][0].id == "arxiv:mon"  # with 11/24's story, as of now
 
 
