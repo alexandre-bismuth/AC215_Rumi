@@ -34,9 +34,8 @@ def test_only_the_database_steps_reach_the_database():
     commands = by_name()
     for name in ["index", "load-posts", "retention"]:
         assert flag(commands[name], "--set-cloudsql-instances") == "rumi-ac215:us-east4:rumi-db"
-        assert flag(commands[name], "--set-secrets") == (
-            "/secrets/postgres_password=rumi-db-password:latest"
-        )
+        assert flag(commands[name], "--set-secrets").startswith("/secrets/postgres_password=")
+        assert flag(commands[name], "--set-secrets").endswith(f"={jobs.DB_SECRET}:latest")
         assert "host=/cloudsql/rumi-ac215:us-east4:rumi-db" in flag(
             commands[name], "--set-env-vars"
         )

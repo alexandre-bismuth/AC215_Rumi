@@ -25,6 +25,7 @@ REPO = f"{REGION}-docker.pkg.dev/{PROJECT}/rumi"
 ACCOUNT = f"rumi-daily-run@{PROJECT}.iam.gserviceaccount.com"
 BUCKET = "rumi-ac215-data"
 DB = f"{PROJECT}:{REGION}:rumi-db"
+DB_SECRET = "rumi-db-password"  # the Secret Manager secret's name (not its value), as in deploy-app
 EMBED_URL = "https://embed-924630456969.us-east4.run.app"  # fixed: <service>-<project number>
 # The steps' user in every image is uid 1000 (their Dockerfiles): the bucket's files are its own.
 # implicit-dirs: a folder written by one job is seen by the next.
@@ -79,7 +80,7 @@ def deploy_command(job: Job, tag: str) -> list[str]:
     command += ["--set-env-vars", f"^;^{env}"] if env else ["--clear-env-vars"]
     if job.database:
         command += ["--set-cloudsql-instances", DB,
-                    "--set-secrets", "/secrets/postgres_password=rumi-db-password:latest"]  # fmt: skip
+                    "--set-secrets", f"/secrets/postgres_password={DB_SECRET}:latest"]  # fmt: skip
     return command
 
 
