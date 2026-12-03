@@ -27,7 +27,7 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-12 uv run python main.py
 ## People's posts
 
 - **Deleted posts:** Bluesky's [developer guidelines](https://github.com/bluesky-social/bsky-docs/blob/main/docs/support/developer-guidelines.md) ask every service to delete what an author deleted. Each run reads again every post kept over the 21 days before: a post missing from a successful answer, or now hidden from logged-out readers, is removed from its day's files, and `load_posts` on that day removes it from the database. A failed or doubtful answer (an error, no `posts`, a post that wasn't asked) changes nothing. Posts older than 21 days are not read again.
-- **What is saved:** `raw/bluesky/<day>/` keeps Bluesky's answers unchanged, to reproduce a run. They hold the profiles and posts of every account found, including those left out: **`raw/bluesky/` must not be kept more than 21 days.**
+- **What is saved:** `raw/bluesky/<day>/` keeps Bluesky's answers unchanged, to reproduce a run. They hold more than Rumi shows: bios, avatars and post counts of every account found, the posts left out, and posts their authors deleted later (the recheck removes those from Rumi's files and database, not from `raw/`).
 
 ## Which posts are kept
 
@@ -73,7 +73,7 @@ The days of 10/09 to 10/30, as editions (`RUMI_DAY_KIND=edition`), against the 1
 | Time | 88 questions, 15 s for the 22 days; recheck under a second |
 
 - **What the 17 from people are,** read one by one: 6 a person's own take, 1 an author announcing their paper, 9 a summary in someone's words, 1 a review written by a model.
-- **Why 21 days back:** of the 30 comments kept on 10/09's papers up to 12/03, 18 came within a week of the paper's day, 26 within two, 28 within three.
+- **Why 21 days back** (how far back comments are looked for and read again; nothing to do with how long files are kept): of the 30 comments kept on 10/09's papers up to 12/03, 18 came within a week of the paper's day, 26 within two, 28 within three.
 - **Most posts are machines':** 8 in 10 come from bots or feeds.
 
 ## Inputs and outputs
@@ -81,7 +81,7 @@ The days of 10/09 to 10/30, as editions (`RUMI_DAY_KIND=edition`), against the 1
 | Layer | Path | Content |
 |---|---|---|
 | reads | `normalized/items/arxiv/<day>.jsonl`, for the day and the 21 before it | our papers |
-| raw | `raw/bluesky/<day>/searchPosts_<hash>.json`, `getProfiles_<hash>.json`, `getPosts_<hash>.json` | Bluesky's answers, unchanged, with the question and when it was asked. Keep 21 days at most |
+| raw | `raw/bluesky/<day>/searchPosts_<hash>.json`, `getProfiles_<hash>.json`, `getPosts_<hash>.json` | Bluesky's answers, unchanged, with the question and when it was asked |
 | normalized | `normalized/items/bluesky/<day>.jsonl` | One `Item` per post kept: id `bluesky:<account>-<post>` (a hash when they don't fit an id), no title, `text` the comment as written, `url` the paper link it gives, `PostDetails` (handle, likes as points, replies as comments, the post's page) |
 | derived | `derived/links/bluesky/<day>.jsonl` | One `ItemLink` per (post, paper) |
 | manifest | `manifests/ingest_bluesky/<run_id>.json` | Parameters, papers read, output checksums, code version; one for the day, one for the recheck |
