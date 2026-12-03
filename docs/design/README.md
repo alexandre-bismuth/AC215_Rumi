@@ -218,7 +218,7 @@ FastAPI on port 9000. Every route needs a sign-in (a Firebase token), except `/h
 |---|---|
 | **Frontend** | [`src/frontend`](../../src/frontend/) |
 | **Backend** | [`src/api`](../../src/api/), [`src/embed`](../../src/embed/) |
-| **Data science** | Daily pipeline: [`src/ingest_papers`](../../src/ingest_papers/), [`src/process_papers`](../../src/process_papers/), [`src/index`](../../src/index/), [`src/ingest_hn`](../../src/ingest_hn/) (Hacker News). Training: [`src/prepare_data`](../../src/prepare_data/), [`src/train`](../../src/train/), [`src/pipeline`](../../src/pipeline/) |
+| **Data science** | Daily pipeline: [`src/ingest_papers`](../../src/ingest_papers/), [`src/process_papers`](../../src/process_papers/), [`src/index`](../../src/index/), [`src/ingest_hn`](../../src/ingest_hn/) (Hacker News), [`src/load_posts`](../../src/load_posts/). Training: [`src/prepare_data`](../../src/prepare_data/), [`src/train`](../../src/train/), [`src/pipeline`](../../src/pipeline/) |
 | **Shared and operations** | [`src/common`](../../src/common/), [`src/monitoring`](../../src/monitoring/), [`src/deployment`](../../src/deployment/) (Kubernetes), [`src/loadtest`](../../src/loadtest/), [`docker-compose.yml`](../../docker-compose.yml), [`.github/workflows`](../../.github/workflows/) |
 
 - **Each service** has its own folder, Dockerfile, dependencies, README and tests.
