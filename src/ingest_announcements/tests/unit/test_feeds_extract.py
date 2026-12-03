@@ -23,9 +23,9 @@ def test_rss_entries_read_titles_dates_categories_and_bodies():
 
 def test_rss_entries_skip_items_without_an_address_or_a_date():
     xml = b"<rss><channel><item><title>T</title><pubDate>Wed, 02 Dec 2026 00:00:00 GMT</pubDate>"
-    xml += (
-        b"</item><item><title>T</title><link>https://x.example.test/</link></item></channel></rss>"
-    )
+    xml += b"</item><item><title>T</title><link>https://x.example.test/</link></item>"
+    xml += b"<item><title>T</title><link>https://x.example.test/</link><pubDate>soon</pubDate>"
+    xml += b"</item></channel></rss>"
     assert feeds.rss_entries(xml) == []
 
 

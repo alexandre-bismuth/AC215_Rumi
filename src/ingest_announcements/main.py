@@ -54,7 +54,8 @@ UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class LabFailed(RuntimeError):
-    """The lab's site failed: nothing is written for it that day."""
+    """The lab's site failed (its feed or sitemap, or a page after 3 tries): nothing is written
+    for it that day."""
 
 
 def item_id(lab: Lab, url: str) -> str:
@@ -140,7 +141,7 @@ def run_lab(lab: Lab, web: Web, day: date, count, run_id: str, refresh: bool,
             items.append(item)
             chunks.extend(chunk_post(item, parts, count, run_id))
             counts["kept"] += 1
-    except (Unreachable, Disallowed) as error:
+    except (Unreachable, Disallowed, Gone) as error:  # its feed or a page: the lab's site failed
         raise LabFailed(str(error)) from error
     return items, chunks
 
@@ -157,8 +158,8 @@ def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LAB
         counts, started = Counter(), time.monotonic()
         try:
             items, chunks = run_lab(lab, web, day, count, run.run_id, refresh, counts)
-        except LabFailed as error:
-            log.error("%s failed, nothing written for %s: %s", lab.source, day, error)
+        except Exception as error:  # its site, or a page our code can't read: this lab only
+            log.exception("%s failed, nothing written for %s", lab.source, day)
             failed.append(lab.source)
             run.params["labs"][lab.source] = {"failed": str(error), **counts}
             continue

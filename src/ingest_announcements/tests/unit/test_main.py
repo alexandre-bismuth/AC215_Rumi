@@ -128,7 +128,19 @@ def test_a_lab_whose_feed_is_down_or_disallowed_fails(data):
     site = web_of_labs()
     site.pages[FEED.url] = (500, "down")
     site.pages["https://delta.example.test/robots.txt"] = "User-agent: *\nDisallow: /\n"
-    assert main.run_day(DAY, site.web(), count, [FEED, QUIET]) == ["alpha", "delta"]
+    del site.pages[OWNERS.url]  # 404
+    site.pages[SITEMAP.url] = "<urlset><url><loc>https://gamma.example.test/news/x</loc>"
+    site.pages[SITEMAP.url] += "<lastmod>yesterday</lastmod></url></urlset>"  # read, never fetched
+    assert main.run_day(DAY, site.web(), count, [FEED, QUIET, OWNERS, SITEMAP]) == [
+        "alpha", "delta", "beta"]  # fmt: skip
+    assert items("gamma") == []
+
+
+def test_a_lab_our_code_cannot_read_fails_alone(data, monkeypatch):
+    site = web_of_labs()
+    monkeypatch.setattr(main.feeds, "rss_entries", lambda xml: 1 / 0)
+    assert main.run_day(DAY, site.web(), count, [FEED, SITEMAP]) == ["alpha"]
+    assert [i.item_id for i in items("gamma")] == ["gamma:model-x"]
 
 
 def test_what_the_day_before_showed_is_not_shown_again(data):

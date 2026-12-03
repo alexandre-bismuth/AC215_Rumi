@@ -32,12 +32,16 @@ def to_utc(moment: datetime) -> datetime:
 
 
 def rss_entries(xml: bytes) -> list[Entry]:
-    """The posts of an RSS 2.0 feed. A post without an address, a title or a date is skipped:
-    it can't be dated or linked to."""
+    """The posts of an RSS 2.0 feed. A post without an address, a title or a date (or with one
+    that doesn't parse) is skipped: it can't be dated or linked to."""
     entries = []
     for item in BeautifulSoup(xml, "xml").find_all("item"):
         link, title, date = item.find("link"), item.find("title"), item.find("pubDate")
-        if not (link and link.text.strip() and title and date):
+        try:
+            published = to_utc(parsedate_to_datetime(date.text.strip())) if date else None
+        except ValueError:  # a date that doesn't parse: as if it had none
+            published = None
+        if not (link and link.text.strip() and title and published):
             continue
         description, body = item.find("description"), item.find("encoded")  # content:encoded
         entries.append(
@@ -45,7 +49,7 @@ def rss_entries(xml: bytes) -> list[Entry]:
                 url=link.text.strip(),
                 # Some feeds escape twice ("&amp;#8217;"): unescape what the parser left.
                 title=" ".join(html.unescape(title.text).split()),
-                published_at=to_utc(parsedate_to_datetime(date.text.strip())),
+                published_at=published,
                 categories=[c.text.strip() for c in item.find_all("category") if c.text.strip()],
                 description=text_of(description.text) if description else "",
                 body_html=body.text if body and body.text.strip() else None,
@@ -60,8 +64,11 @@ def sitemap_urls(xml: bytes) -> list[tuple[str, datetime | None]]:
     for url in BeautifulSoup(xml, "xml").find_all("url"):
         loc, lastmod = url.find("loc"), url.find("lastmod")
         if loc and loc.text.strip():
-            changed = datetime.fromisoformat(lastmod.text.strip()) if lastmod else None
-            urls.append((loc.text.strip(), to_utc(changed) if changed else None))
+            try:
+                changed = to_utc(datetime.fromisoformat(lastmod.text.strip())) if lastmod else None
+            except ValueError:
+                changed = None  # never read: a page is read only when it says it changed
+            urls.append((loc.text.strip(), changed))
     return urls
 
 
