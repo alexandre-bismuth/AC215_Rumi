@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import invites
 import llm
 import psycopg
 import pytest
@@ -104,10 +105,11 @@ def approve(name: str, decision: str = "approve"):
 
 
 def spend(name: str) -> list[dict]:
+    """A person's spend rows, or the platform's (name "platform")."""
     with connect() as conn:
         return conn.execute("SELECT kind, model, input_tokens, output_tokens, thinking_tokens, "
                             "estimated, dollars::float FROM gemini_spend WHERE user_id = %s",
-                            (PEOPLE[name],)).fetchall()  # fmt: skip
+                            (PEOPLE.get(name, name),)).fetchall()  # fmt: skip
 
 
 def test_a_request_waits_for_an_admin_then_brings_ten_dollars(gemini):
@@ -162,9 +164,6 @@ def test_without_access_no_feature_reaches_gemini_and_the_app_still_works(gemini
     assert response.status_code == 403 and response.json()["detail"] == {"state": "none"}
     suggested = client.get(f"/chat/{PAPER}/suggestions?mode=paper", headers=headers).json()
     assert len(suggested) == 3  # the fixed questions
-    assert client.post("/digest/texts", json={"ids": [PAPER]}, headers=headers).json() == {
-        "written": 0
-    }
     client.put("/sources/description", json={"text": "I work on dense retrieval."},
                headers=headers)  # fmt: skip
     assert client.get("/topics/picks", headers=headers).status_code == 200  # keyword topics
@@ -186,12 +185,13 @@ def test_every_feature_is_charged_to_the_user_who_asked(gemini, monkeypatch):
     response = client.post(f"/chat/{PAPER}", json={"mode": "paper", "text": "Why?"},
                            headers=headers)  # fmt: skip
     assert response.status_code == 200
-    # Source summary, texts, suggestions, the answer and its follow-ups: one row each.
+    # Source summary, suggestions, the answer and its follow-ups: one row each. The paper's
+    # texts, which every reader shares, are the platform's row.
     rows = spend("grace")
-    assert gemini.calls == 5 and [r["kind"] for r in rows] == ["suggest"] * 3 + ["chat", "suggest"]
+    assert gemini.calls == 5 and [r["kind"] for r in rows] == ["suggest"] * 2 + ["chat", "suggest"]
     assert all(r["dollars"] == pytest.approx(2.25) and not r["estimated"] for r in rows)
-    assert state("grace")["left"] == pytest.approx(20 - 5 * 2.25)
-    assert spend("alan") == []
+    assert state("grace")["left"] == pytest.approx(20 - 4 * 2.25)
+    assert [r["kind"] for r in spend("platform")] == ["suggest"] and spend("alan") == []
     # Counts and dollars only: no column could hold a prompt or an answer.
     with connect() as conn:
         columns = {r["column_name"] for r in conn.execute(
@@ -216,6 +216,30 @@ def test_once_the_credit_is_spent_the_features_turn_off(gemini, monkeypatch):
     assert response.status_code == 403 and response.json()["detail"] == {"state": "used_up"}
     assert client.get(f"/chat/{PAPER}", headers=headers).json()["access"]["state"] == "used_up"
     assert gemini.calls == 2  # the answer and its follow-ups; nothing after
+
+
+def test_a_papers_texts_are_asked_for_any_reader_and_charged_to_the_platform(gemini):
+    # Grace never asked for Gemini: her page still has Gemini write the paper's texts, which
+    # every reader shares, and she pays nothing.
+    client.post("/digest/texts", json={"ids": [PAPER]}, headers=as_("grace"))
+    assert gemini.calls == 1
+    assert spend("grace") == [] and state("grace")["state"] == "none"
+    assert [r["dollars"] for r in spend("platform")] == [pytest.approx(2.25)]
+
+
+def test_the_platform_stops_at_its_limit_for_the_day_and_starts_again_the_next(gemini, monkeypatch):
+    monkeypatch.setenv("GEMINI_PLATFORM_DAILY", "2")
+    assert invites.access(invites.PLATFORM).left == 2
+    with connect() as conn:  # yesterday's spend doesn't count against today
+        conn.execute("INSERT INTO gemini_spend (user_id, kind, model, input_tokens, output_tokens,"
+                     " thinking_tokens, dollars, spent_at) VALUES ('platform', 'suggest', 'm', 0, 0,"
+                     " 0, 50, now() - interval '1 day')")  # fmt: skip
+    assert invites.access(invites.PLATFORM).state == "on"
+    client.post("/digest/texts", json={"ids": [PAPER]}, headers=as_("grace"))  # $2.25: past $2
+    assert invites.access(invites.PLATFORM).state == "used_up"
+    assert not llm.available("suggest", invites.PLATFORM)  # so no page has texts pending
+    client.post("/digest/texts", json={"ids": [PAPER]}, headers=as_("grace"))
+    assert gemini.calls == 1  # nothing more is asked today
 
 
 def test_locally_everyone_counts_as_approved(gemini, monkeypatch):

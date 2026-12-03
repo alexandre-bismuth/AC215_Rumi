@@ -26,6 +26,7 @@ from typing import Annotated
 import accounts
 import google.auth.exceptions
 import httpx
+import invites
 import llm
 import search as retrieval
 import search_client
@@ -457,9 +458,10 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
                for s in dict.fromkeys(c.source for c in shown)]  # fmt: skip
     counts = [TopicToday(**t.model_dump(), count=sum(t in c.topics for c in shown))
               for t in followed]  # fmt: skip
-    # The picks still showing their title as headline, which Gemini can write.
-    # Only for a user who may use Gemini (invites.py); the texts already written show to everyone.
-    gemini = llm.available("suggest", user.id)
+    # The picks still showing their title as headline, which Gemini can write. The texts are
+    # shared by every reader, so the platform pays for them, not this reader (invites.py): none
+    # are pending once its limit for the day is spent.
+    gemini = llm.available("suggest", invites.PLATFORM)
     pending = [c.id for c in shown if c.headline == c.title] if gemini else []
     if source:
         shown = [c for c in shown if c.source == source]
@@ -469,10 +471,11 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
                      topics=counts, texts_pending=pending)  # fmt: skip
 
 
-def write_texts(items: list[Item], user_id: str) -> int:
+def write_texts(items: list[Item]) -> int:
     """Have Gemini write the missing headlines and summaries of these papers, in one call charged
-    to `user_id`, and keep them. Returns how many were written; 0 without Gemini, for a user who
-    may not use it, or when the call fails, so the page keeps its fallbacks."""
+    to the platform, and keep them. Returns how many were written; 0 without Gemini, once the
+    platform's limit for the day is spent, or when the call fails, so the page keeps its
+    fallbacks."""
     owner = uuid.uuid4()
     claimed = claim([i.id for i in items], owner)
     try:
@@ -487,14 +490,15 @@ def write_texts(items: list[Item], user_id: str) -> int:
         # thinking included, take far less.
         answer = llm.generate("suggest", json.dumps(papers, ensure_ascii=False),
                               system=TEXTS_PROMPT, schema=TEXTS_SCHEMA,
-                              max_output_tokens=llm.RESERVE_OUTPUT, user_id=user_id)  # fmt: skip
+                              max_output_tokens=llm.RESERVE_OUTPUT,
+                              user_id=invites.PLATFORM)  # fmt: skip
         wanted = {i.id for i in todo}
         rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
                 for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
         rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
         store_texts(rows, os.environ.get("SUGGEST_MODEL", ""))
         return len(rows)
-    except llm.Unavailable:  # no key, or a user who may not use Gemini (llm.NotAllowed)
+    except llm.Unavailable:  # no key, or the platform's day is spent (llm.NotAllowed)
         return 0
     # Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
     except (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
@@ -526,7 +530,7 @@ def digest(user: CurrentUser, source: str | None = None, topic: str | None = Non
 def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
     """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
     they are of the latest day."""
-    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)), user.id)}
+    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)))}
 
 
 @router.get("/saved")
