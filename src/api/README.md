@@ -145,7 +145,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 ## The front page over several days (`ranking.py`)
 
 - **Today** is the newest edition that has papers: Saturday's and Sunday's editions have none, and a day can hold only labs' announcements. `/search` and `/context-search` use the same definition (`ranking.TODAY`).
-- **The window:** the editions from 6 days before today to the newest (`WINDOW_DAYS`). `search_client.front` searches each day apart, so no day's papers crowd out another's, and keeps each item's best passage over `MIN_SCORE`.
+- **The window:** the newest edition and the 3 before it (`WINDOW_DAYS = 4`), and nothing older: only those editions keep their passages in the database. `search_client.front` searches today's and newer editions, each apart so no day's papers crowd out another's; of the older ones in the window, it compares only the items hot enough to stay with the profile. It keeps each item's best passage over `MIN_SCORE`.
 - **Hot**, the same for every reader: the likes and replies of the posts about an item (`posts`, `item_links`, from `load_posts`) and the number of sites whose posts reached 2 likes and replies, Rumi's saves and 👍 (counts, never who), each on a log scale, divided by (1 + days since its edition). Likes, not posts: summary feeds post a lot and are liked little. Without the `posts` table (mock mode, CI, the example day) posts count zero.
 - **The order:** today's items (and newer ones), plus older ones while their hot reaches `HOT_MIN`, by relevance times (1 + `HOT_BOOST` × hot). What the reader saved or voted on before today's edition is left out; what they act on today stays until tomorrow. An older pick shows its day.
 - **"Must see"'s candidates:** `search_client.hot_top(n)`, the window's top by hot.

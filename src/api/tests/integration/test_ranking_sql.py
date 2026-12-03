@@ -117,10 +117,10 @@ def db(monkeypatch):
 def test_today_is_the_newest_edition_with_papers(db):
     days = ranking.days(db, SATURDAY)  # Saturday's edition holds an announcement only
     assert (days.today, days.newest) == (FRIDAY, SATURDAY)
-    assert days.window == [SATURDAY, FRIDAY, date(2026, 11, 17)]  # 11/14 to 11/21, with items
+    assert days.window == [SATURDAY, FRIDAY]  # 11/18 to 11/21, the days with items
     days = ranking.days(db)
     assert (days.today, days.newest) == (MONDAY, MONDAY)
-    assert date(2026, 11, 17) in days.window  # Monday - 6 days
+    assert days.window == [MONDAY, SATURDAY, FRIDAY]  # Friday to Monday: not Tuesday 11/17
     assert search_client.day() == "2026-11-23"
 
 
@@ -130,6 +130,24 @@ def test_the_newest_edition_counts_a_day_of_posts_only(db):
     assert ranking.days(db, SATURDAY).newest == FRIDAY
     add_posts(db)
     assert ranking.days(db, SATURDAY).newest == SATURDAY  # hn:1 and bluesky:feed2
+
+
+def test_after_a_long_break_in_papers_the_window_still_ends_at_the_newest_edition(db):
+    """Five days of announcements only after Friday: Friday's papers are out of the window (and of
+    the database's passages), so the page has the announcements alone."""
+    for day in ("2026-11-24", "2026-11-25"):
+        db.execute("INSERT INTO items SELECT 'lab:' || %s, %s, 'announcement', source, url, "
+                   "title, abstract, published_at, details, categories, run_id FROM items "
+                   "WHERE item_id = 'lab:sat'", (day, day))  # fmt: skip
+        db.execute("INSERT INTO chunks SELECT 'lab:' || %s || '#c0000', 'lab:' || %s, ord, "
+                   "section_path, text, embedding FROM chunks WHERE item_id = 'lab:sat'",
+                   (day, day))  # fmt: skip
+    db.execute("DELETE FROM items WHERE day = %s", (MONDAY,))
+    days = ranking.days(db)
+    assert (days.today, days.newest) == (FRIDAY, date(2026, 11, 25))
+    assert FRIDAY not in days.window
+    _, found = search_client.front("speech")
+    assert {item.id for item, _, _ in found} == {"lab:2026-11-24", "lab:2026-11-25"}
 
 
 def test_without_papers_today_is_the_newest_edition(db):
@@ -197,8 +215,8 @@ def test_hot_decays_from_the_items_edition(db):
 def test_the_top_by_hot_covers_the_window_only(db):
     add_posts(db)
     best = ranking.top(db, 5, MONDAY)
-    # arxiv:old is hotter but outside the window; two unliked feed posts give arxiv:fri-quiet none.
-    assert [i for i, _ in best] == ["arxiv:fri", "arxiv:tue"]
+    # arxiv:old and arxiv:tue are outside the window; unliked feed posts give arxiv:fri-quiet none.
+    assert [i for i, _ in best] == ["arxiv:fri"]
     assert search_client.hot_top(5)[0][0].id == "arxiv:mon"  # with 11/24's story, as of now
 
 
