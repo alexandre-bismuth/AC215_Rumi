@@ -5,6 +5,7 @@ description = "Fetch one day of the AI labs' announcements as Items, with their 
 requires-python = "==3.12.*"
 dependencies = [
     "beautifulsoup4>=4.12",
+    "google-genai>=2.31",
     "httpx>=0.28",
     "huggingface-hub>=0.30",
     "lxml>=5.0",
