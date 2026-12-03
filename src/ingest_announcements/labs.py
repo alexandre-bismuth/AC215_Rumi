@@ -37,8 +37,8 @@ LABS = [
                                    "Safety & Alignment", "Security", "Intelligence Age"})),
     Lab("deepmind", "https://deepmind.google/blog/rss.xml"),
     Lab("googleresearch", "https://research.google/blog/rss/"),
-    Lab("amazonscience", "https://www.amazon.science/index.rss", drop_paths=("/news/",),
-        body_in_feed=True),
+    # Its feed's text is flattened (no paragraphs; headings run into sentences): read the page.
+    Lab("amazonscience", "https://www.amazon.science/index.rss", drop_paths=("/news/",)),
     Lab("microsoftresearch", "https://www.microsoft.com/en-us/research/feed/",
         drop_paths=("/en-us/research/podcast/",), body_in_feed=True),
     Lab("nvidia", "https://blogs.nvidia.com/feed/", body_in_feed=True,

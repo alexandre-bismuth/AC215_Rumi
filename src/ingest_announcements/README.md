@@ -19,8 +19,8 @@ One line each in [`labs.py`](labs.py): adding a lab is one line.
 | Source | Read from | Text from |
 |---|---|---|
 | `openai` | its RSS feed | the post's page |
-| `deepmind`, `googleresearch`, `huggingface`, `mistral`, `apple` | their RSS feeds | the post's page |
-| `amazonscience`, `microsoftresearch`, `nvidia` | their RSS feeds | the feed itself (`content:encoded`): no page is fetched |
+| `deepmind`, `googleresearch`, `amazonscience`, `huggingface`, `mistral`, `apple` | their RSS feeds | the post's page (Amazon's feed carries the text, but flattened: no paragraphs, headings run into sentences) |
+| `microsoftresearch`, `nvidia` | their RSS feeds | the feed itself (`content:encoded`): no page is fetched |
 | `anthropic` | its sitemap (it has no feed): the `/news/` and `/research/` pages changed since the window began | the post's page, which also gives its date and category |
 
 **A polite reader:** one request at a time, at least 1 s between two requests to a site (10 s for Amazon Science, as its robots file asks), each site's robots file obeyed, and a generic client name (`web.py`). All ten robots files allowed this on 12/03.
