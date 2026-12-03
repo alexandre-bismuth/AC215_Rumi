@@ -5,10 +5,11 @@ name: Daily run
 
 on:
   schedule:
-    # GitHub's schedules are in UTC and may start some minutes late. Eastern winter time (EST):
-    # move each one an hour earlier when the clocks go forward (Sunday 2027-03-14).
-    - cron: "7 8 * * *" # 03:07 ET: the paper steps, well after arXiv rebuilds its feed (~00:20 ET)
-    - cron: "33 14 * * *" # 09:33 ET: the posts, once the edition's window (to 9:30 ET) has closed
+    # Every step, 3 minutes after the edition's window closes: RUN_TIME in rumi_common/days.py
+    # (8:00 am ET), which src/daily_run/tests/test_workflow.py checks this against. In UTC, for
+    # Eastern winter time: an hour earlier once the clocks go forward (2027-03-14). GitHub may
+    # start it some minutes late.
+    - cron: "3 13 * * *" # 08:03 ET
   workflow_dispatch: # the Run button
     inputs:
       day:
@@ -101,7 +102,7 @@ jobs:
       always() && github.event_name != 'push' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
-    timeout-minutes: 240 # the paper steps take about an hour
+    timeout-minutes: 240 # about 1.5 h expected
     concurrency: daily-run # one edition at a time; the next waits
     permissions:
       contents: read
@@ -113,18 +114,13 @@ jobs:
           workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v3.0.1
-      # The edition is named by its Eastern date. The night schedule runs the paper steps, the
-      # morning one the posts; the Run button runs what it is given.
+      # The edition is named by its Eastern date. The schedule runs every step; the Run button
+      # runs what it is given.
       - name: Run the edition
         env:
           DAY: ${{ inputs.day }}
           STEPS: ${{ inputs.steps || 'all' }}
-          SCHEDULE: ${{ github.event.schedule }}
         run: |
           DAY=${DAY:-$(TZ=America/New_York date +%F)}
-          case "$SCHEDULE" in
-            "7 8 * * *") STEPS=papers ;;
-            "33 14 * * *") STEPS=posts ;;
-          esac
           echo "Edition $DAY, steps: $STEPS" >> "$GITHUB_STEP_SUMMARY"
           python3 src/daily_run/run.py --day "$DAY" --steps "$STEPS"

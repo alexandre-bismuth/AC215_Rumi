@@ -1,19 +1,23 @@
 # daily_run
 
-Each day's edition, fetched and loaded in the cloud: one Cloud Run job per pipeline step, started in order by the GitHub workflow [`daily-run.yml`](../../.github/workflows/daily-run.yml). An edition is what arrived from 9:30 am Eastern the day before to 9:30 am Eastern (`rumi_common/days.py`).
+Each day's edition, fetched and loaded in the cloud: one Cloud Run job per pipeline step, started in order by the GitHub workflow [`daily-run.yml`](../../.github/workflows/daily-run.yml). An edition is what arrived from the run's hour the day before to that hour on the day: `RUN_TIME` in `rumi_common/days.py`, 8:00 am Eastern.
 
 ## When it runs
 
-| Schedule (Eastern) | Steps | Why then |
-|---|---|---|
-| 03:07 | `ingest-papers` → `process-papers` → `index` | arXiv's feed holds the edition's papers from about 00:20, so the front page has them well before morning |
-| 09:33 | every source (`ingest-hn`), for the edition and again for the edition before → `load-posts` for both → `retention` | The edition's window closes at 9:30; points are young when first read, so the edition before is read again |
+Every day at 08:03 Eastern, just after the edition's window closes, so the front page is complete by 10:30:
+
+1. `ingest-papers` → `process-papers` → `index`;
+2. every source (`ingest-hn`), for the edition and again for the edition before, since points are young when first read;
+3. `load-posts` for both editions;
+4. `retention`.
+
+**To move the hour:** change `RUN_TIME`, then the workflow's `cron` line. GitHub can't read a setting there; `tests/test_workflow.py` fails until the two agree.
 
 The **Run button** (Actions → Daily run → Run workflow) takes an edition (empty: today), the steps (`all`, `papers` or `posts`), and whether to build the images and update the jobs first.
 
 - **Papers never wait on posts.** A failing paper step skips the paper steps after it; a failing source skips nothing. The workflow fails at the end, once every step that could run did, and GitHub emails the failure.
-- **A weekday with no arXiv batch fails** `ingest-papers` (the feed isn't rebuilt yet, or an arXiv holiday); Saturday's and Sunday's editions are empty and succeed. After a failed night, press Run with the steps `papers`.
-- GitHub may start a schedule some minutes late. Its schedules are in UTC: move both an hour earlier when the clocks go forward (2027-03-14).
+- **A weekday with no arXiv batch fails** `ingest-papers` (an arXiv holiday); Saturday's and Sunday's editions are empty and succeed.
+- GitHub may start a schedule some minutes late. Its schedules are in UTC: move the `cron` an hour earlier when the clocks go forward (2027-03-14).
 
 ## The jobs
 
