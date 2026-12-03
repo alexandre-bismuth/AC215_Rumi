@@ -67,35 +67,40 @@ All three, and Locust itself, ran on one cloud machine with **4 vCPUs** and 15 G
 ## Cost per user per day (`cost.py`)
 
 ```
-cost = API time + frontend time + GPU time + Cloud SQL's daily share + Gemini
+cost = API time + frontend time + embed's instance time + Cloud SQL's daily share + Gemini
 ```
 
 | Part | Formula |
 |---|---|
 | API | Σ request seconds × (1 vCPU × $/vCPU-s + 1 GiB × $/GiB-s) + requests × $/request |
 | Frontend | Σ page seconds × (1 vCPU × $/vCPU-s + 0.5 GiB × $/GiB-s) + pages × $/request |
-| `embed` (GPU) | texts embedded × 0.3 s × $/L4-second |
+| `embed` (searches) | hours its instance is up for everyone's searches × $1.05 an hour ÷ users |
+| `embed` (daily run) | (10 min embedding the day's papers + 10 min idle + 45 s start) × $1.05 an hour ÷ users |
 | Cloud SQL | $9 a month ÷ 30 ÷ users |
 | Gemini | 0 in this test; the front page's headlines and summaries are extra |
 
 - **Cloud Run's request-based billing:** a service is billed only while it handles requests. Adding up each request's own time is an upper bound, since requests that overlap on one instance share its time.
 - **Request seconds** come from the load test: each route's mean latency × how often a typical day uses it (`report.py`, `TYPICAL_DAY`): 2 front pages, 4 papers, 3 votes, 2 searches.
-- **GPU time** is per text, at the L4's warm speed, not this CPU's. Cold starts (41–47 s, also billed) are left out.
-- **Prices** (`cost.py`, `Prices`): Cloud SQL is what we're billed (about $9 a month). Cloud Run's per-second prices are Google's list prices for us-east4, checked against [the pricing page](https://cloud.google.com/run/pricing) on 11/29.
+- **`embed` is billed by the instance, not the request.** A GPU needs instance-based billing: its L4, 4 vCPUs and 16 GiB cost about $1.05 an hour for as long as an instance is up, and Cloud Run keeps an idle GPU instance up to 10 minutes after its last request ([its docs](https://cloud.google.com/run/docs/about-instance-autoscaling)). The 0.3 s a search uses hardly matters; how often searches come does. `embed_hours()`: with searches at random times over the day, the instance is up whenever one came in the last 10 minutes, a share 1 − e^(−searches per hour ÷ 6) of the time, plus a 45 s cold start each time it starts again. One instance is enough at these numbers (4 searches at once, 0.3 s each).
+- **When searches come** (`--active-hours`): spread over 24 hours by default (researchers in every time zone). If they all fall in an 8-hour working day, the instance is up a third as long.
+- **Prices** (`cost.py`, `Prices`): Cloud SQL is what we're billed (about $9 a month). Cloud Run's per-second prices are Google's list prices for us-east4 (Tier 1), checked against [the pricing page](https://cloud.google.com/run/pricing) on 11/29 (request-based) and 12/03 (instance-based: L4 $0.0001867, vCPU $0.000018, GiB $0.000002 a second).
 
-For the typical day above, with the latencies measured here (`./run.sh 20 3m`) and 100 users sharing Cloud SQL:
+For the typical day above (2 searches each), with the latencies measured here (`./run.sh 20 3m`):
 
-| Part | $ per user per day |
-|---|---|
-| API | 0.000115 |
-| Frontend | 0.000014 |
-| `embed` (GPU) | 0.000112 |
-| Cloud SQL | 0.003000 |
-| Gemini | 0 (not in this test) |
-| **Total** | **≈ $0.0032** (about 10 cents a month) |
+| Part | 100 users | 1,000 users |
+|---|---|---|
+| API | 0.000115 | 0.000115 |
+| Frontend | 0.000014 | 0.000014 |
+| `embed` (searches): its instance is up | 0.195 (18.6 h a day) | 0.0251 (24 h) |
+| `embed` (daily run) | 0.0036 | 0.00036 |
+| Cloud SQL | 0.0030 | 0.0003 |
+| Gemini | 0 (not in this test) | 0 |
+| **Total, $ per user per day** | **≈ $0.20** (about $6 a month) | **≈ $0.026** (about 80 cents a month) |
+| Searches in an 8-hour day instead | ≈ $0.09 | ≈ $0.009 |
 
-- **A floor, not the bill:** GPUs need instance-based billing, so `embed`'s L4, 4 vCPUs and 16 GiB (about $1.05 an hour) are billed while an instance is up, up to 10 minutes after its last request. One instance up all day costs about $25, or $0.25 per user at 100 users. The formula counts only the 0.3 s each text uses.
-- **Cloud SQL** costs the same with 1 user or 1,000.
+- **`embed`'s instance time is almost the whole bill.** 200 searches a day, one every 7 minutes on average, keep it up 18.6 hours. Past about 1,000 users it is up all day (about $25), so each new user makes everyone's share smaller.
+- **Cloud SQL** and the daily run cost the same with 1 user or 1,000.
+- **To spend less with few users:** a CPU `embed` for searches (one text takes ~0.4 s on 4 vCPUs, measured above) would cost cents a day; the GPU is needed only for the daily run's thousands of chunks.
 - **The API part is an upper bound:** it uses this CPU's `/search` time (1.9 s on average), most of which is waiting for the CPU embedding; on the GPU a search takes well under a second.
 
 ## Code
