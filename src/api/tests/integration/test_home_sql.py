@@ -237,16 +237,16 @@ def test_two_calls_at_once_pay_gemini_once(db, monkeypatch):
     def gemini(use, contents, **kwargs):
         calls.append([p["id"] for p in json.loads(contents)])
         if len(calls) == 1:
-            meanwhile.append(home.write_texts(papers, ADA.id))  # the second page, mid-call
+            meanwhile.append(home.write_texts(papers))  # the second page, mid-call
         answers = [{"id": i, "headline": "H", "summary": "S."} for i in calls[-1]]
         return json.dumps({"papers": answers})
 
     monkeypatch.setattr(llm, "generate", gemini)
-    assert home.write_texts(papers, ADA.id) == 2
+    assert home.write_texts(papers) == 2
     assert calls == [["arxiv:1", "arxiv:2"]] and meanwhile == [0]
     assert db.execute("SELECT count(*) AS n FROM item_text_claims").fetchone()["n"] == 0
     # A third page, once the first call ended: the texts are there, so nothing is asked.
-    assert home.write_texts(papers, ADA.id) == 0 and len(calls) == 1
+    assert home.write_texts(papers) == 0 and len(calls) == 1
 
 
 def test_only_the_latest_days_papers_get_texts(db, monkeypatch):
