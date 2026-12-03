@@ -175,16 +175,15 @@ def test_readers_saves_and_upvotes_are_counted_never_downvotes(db):
 
 
 def test_without_the_posts_tables_hot_is_zero(db):
-    scores = ranking.scores(db, {"arxiv:fri": FRIDAY}, MONDAY)
-    assert scores == {"arxiv:fri": 0.0}
+    assert ranking.window_hot(db)[1] == {}
     assert ranking.top(db, 5) == []
 
 
 def test_hot_decays_from_the_items_edition(db):
     add_posts(db)
-    scores = ranking.scores(db, {"arxiv:fri": FRIDAY}, MONDAY, MONDAY)
+    day, hot = ranking.window_hot(db, MONDAY)[1]["arxiv:fri"]
     raw = ranking.Signals(likes=54, replies=21, sources=2).raw()
-    assert scores["arxiv:fri"] == pytest.approx(raw / 4)  # three days old: (1 + 3) ** 1
+    assert (day, hot) == (FRIDAY, pytest.approx(raw / 4))  # three days old: (1 + 3) ** 1
 
 
 def test_the_top_by_hot_covers_the_window_only(db):
@@ -208,11 +207,15 @@ def test_mondays_page_keeps_fridays_hot_paper_and_drops_the_quiet_one(db):
     assert {item.id for item, _, _ in found} == {"arxiv:fri", "arxiv:fri-quiet", "lab:sat"}
 
 
-def test_what_the_reader_saved_or_voted_on_before_today_is_left_out(db):
+def test_what_the_reader_saved_or_voted_on_before_todays_edition_is_left_out(db):
+    """Monday's edition ends at 8:00 am Eastern (13:00 UTC in November): what Ada did before was
+    on an earlier front page; what she did after is on Monday's, and stays."""
     db.execute("INSERT INTO saved (user_id, item_id, saved_at) VALUES "
-               "('ada', 'arxiv:fri', '2026-11-20 15:00Z'), ('ada', 'arxiv:mon', now())")  # fmt: skip
+               "('ada', 'arxiv:fri', '2026-11-20 15:00Z'), ('ada', 'arxiv:tue', '2026-11-23 12:59Z'), "
+               "('ada', 'arxiv:mon', '2026-11-23 13:01Z')")  # fmt: skip
     db.execute("INSERT INTO feedback (user_id, item_id, vote, voted_at) VALUES "
                "('ada', 'lab:sat', 'down', '2026-11-21 12:00Z')")  # fmt: skip
     ids = ["arxiv:fri", "arxiv:mon", "lab:sat", "arxiv:tue"]
-    assert search_client._dealt_with("ada", ids, MONDAY) == {"arxiv:fri", "lab:sat"}
+    assert search_client._dealt_with("ada", ids, MONDAY) == {"arxiv:fri", "lab:sat", "arxiv:tue"}
     assert search_client._dealt_with("bo", ids, MONDAY) == set()
+    assert search_client._dealt_with("ada", ids, None) == set()  # an empty database

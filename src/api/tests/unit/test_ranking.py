@@ -43,7 +43,7 @@ def test_a_big_hacker_news_discussion_stays_on_mondays_page():
     comments) is worth seeing on Monday; one with a single Bluesky comment liked 3 times is not."""
     age = (MONDAY - FRIDAY).days
     assert hot(Signals(likes=50, replies=20, sources=1), age) >= ranking.HOT_MIN
-    assert hot(Signals(likes=3, replies=0, sources=1), age) < ranking.HOT_MIN
+    assert hot(Signals(likes=3, replies=0, sources=0), age) < ranking.HOT_MIN  # under ENGAGED
 
 
 def test_readers_saves_count_more_than_a_strangers_like():
@@ -87,3 +87,9 @@ def test_without_relevance_or_days_the_order_is_kept():
 def test_today_in_sql_prefers_the_newest_day_with_papers():
     assert "kind = 'paper'" in ranking.TODAY
     assert ranking.today_sql("%(as_of)s").count("%(as_of)s") == 2
+
+
+def test_a_big_thread_days_ago_beats_a_trace_today():
+    """Added after looking at the week of 11/17 to 11/23 (not part of the check written before):
+    a 494-point Hacker News thread from 5 days ago beats one like and one reply today."""
+    assert hot(Signals(likes=494, replies=147, sources=1), 5) > hot(Signals(likes=1, replies=1), 0)

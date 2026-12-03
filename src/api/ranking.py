@@ -25,10 +25,15 @@ Run as a script: the top of the page for a day and a profile, and the day's top 
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 # The days the front page covers: today and the 6 before (a week), plus any newer edition.
 WINDOW_DAYS = 7
+# An edition ends at 8:00 am Eastern on its day, when the daily run starts (rumi_common.days):
+# what a reader saved or voted on before the newest edition ended was on an earlier front page.
+EDITION_END = time(8)
+EASTERN = ZoneInfo("America/New_York")
 
 # The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
 # Hacker News ranks by points and its comments follow them; one more site counts as much as e
@@ -52,9 +57,8 @@ GRAVITY = 1.0
 # The front page: an item older than today stays only with this much hot; once on the page, its
 # relevance is multiplied by 1 + HOT_BOOST * hot. Choices: at 1, Friday's paper is on Monday's
 # page with about 20 likes on one site; at 0.05, a hot of 2 is worth a 10% closer passage. On the
-# week above, of 2,100 papers before Monday, 2 had a hot of 1 or more on Monday. Halving or
-# doubling any one setting moved at most 3 of 106 picks in or out of 9 pages (3 profiles, Friday
-# to Monday); GRAVITY, HOT_MIN and LIKES moved the most.
+# week above, of 2,100 papers before Monday, 2 had a hot of 1 or more on Monday, and no older item
+# reached the pages of three profiles written beforehand, so these two are barely tested there.
 HOT_MIN = 1.0
 HOT_BOOST = 0.05
 
@@ -171,26 +175,32 @@ def signals(conn, item_ids: list[str], as_of: date | None = None) -> dict[str, S
     return found
 
 
-def scores(conn, items: dict[str, date | None], newest: date | None,
-           as_of: date | None = None) -> dict[str, float]:  # fmt: skip
-    """The hot score of these items (id: its edition), as on the newest edition; 0 if nothing
-    counts. An item without a day (an example paper) is as old as the newest."""
-    counted = signals(conn, list(items), as_of)
-    return {i: hot(counted[i], (newest - (day or newest)).days if newest else 0)
-            if i in counted else 0.0 for i, day in items.items()}  # fmt: skip
+def edition_end(day: date) -> datetime:
+    """When an edition ended: 8:00 am Eastern on its day."""
+    return datetime.combine(day, EDITION_END, EASTERN)
 
 
-def top(conn, limit: int, as_of: date | None = None) -> list[tuple[str, float]]:
-    """The window's items with the highest hot score, highest first, without those at 0: "Must
-    see"'s candidates. (id, hot) pairs."""
+def window_hot(conn, as_of: date | None = None) -> tuple[Days, dict[str, tuple[date, float]]]:
+    """The front page's days, as on as_of (None: now), and each window item that anything counts,
+    with its edition and hot score as on the newest edition (id: (edition, hot)). An item without
+    any is at 0."""
     window = days(conn, as_of)
     sources = ["SELECT item_id FROM saved", "SELECT item_id FROM feedback WHERE vote = 'up'"]
     if _exists(conn, "posts") and _exists(conn, "item_links"):
         sources.append("SELECT dst_item FROM item_links")
     rows = conn.execute(SIGNALLED_SQL.format(sources=" UNION ".join(sources)),
                         {"days": window.window}).fetchall()  # fmt: skip
-    hot_of = scores(conn, {r["item_id"]: r["day"] for r in rows}, window.newest, as_of)
-    ranked = sorted(((i, h) for i, h in hot_of.items() if h > 0), key=lambda p: (-p[1], p[0]))
+    counted = signals(conn, [r["item_id"] for r in rows], as_of)
+    return window, {r["item_id"]: (r["day"], hot(counted[r["item_id"]], (window.newest - r["day"]).days))
+                    for r in rows if r["item_id"] in counted}  # fmt: skip
+
+
+def top(conn, limit: int, as_of: date | None = None) -> list[tuple[str, float]]:
+    """The window's items with the highest hot score, highest first, without those at 0: "Must
+    see"'s candidates. (id, hot) pairs. Those under HOT_MIN have a trace of attention (a like or
+    two), not a discussion."""
+    _, found = window_hot(conn, as_of)
+    ranked = sorted(((i, h) for i, (_, h) in found.items() if h > 0), key=lambda p: (-p[1], p[0]))
     return ranked[:limit]
 
 

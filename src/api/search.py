@@ -184,7 +184,7 @@ def search(
 ) -> list[Result]:
     """The chunks of one day's papers closest to the profile, best first.
 
-    day: the pipeline day to search; None means the latest indexed one.
+    day: the pipeline day to search; None means today (ranking.TODAY).
     vector: the profile's vector if it is stored already (search_client.py); else it is embedded.
     """
     start = time.perf_counter()

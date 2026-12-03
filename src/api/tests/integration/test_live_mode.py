@@ -97,15 +97,43 @@ def live(monkeypatch, fake_accounts, fake_home):
     monkeypatch.setattr(search_client, "_paper_rows",
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
     day = date(2026, 10, 9)
-    monkeypatch.setattr(search_client, "_days", lambda as_of=None: ranking.Days(day, day, [day]))
-    monkeypatch.setattr(search_client, "_hot", lambda items, newest, as_of=None: {})
-    monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, day: set())
+    days = ranking.Days(day, day, [day])
+    monkeypatch.setattr(search_client, "_days", lambda as_of=None: days)
+    monkeypatch.setattr(search_client, "_window_hot", lambda as_of=None: (days, {}))
+    monkeypatch.setattr(search_client, "_best_passages", lambda ids, vector: {})
+    monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, newest: set())
 
 
 def test_chunks_become_one_item_per_paper_in_rank_order():
     items = search_client.search("long contexts", limit=5)
     assert [item.id for item in items] == ["arxiv:2610.00001", "arxiv:2610.00002"]
     assert search_client.search("long contexts", limit=1)[0].id == "arxiv:2610.00001"
+
+
+def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
+    """Today is searched; of an older day, only the items hot enough to stay are compared with
+    the profile, and kept if close enough."""
+    today, friday = date(2026, 11, 23), date(2026, 11, 20)
+    old = {**PAPERS["arxiv:2610.00002"], "item_id": "arxiv:old", "day": friday}
+    rows = {**PAPERS, "arxiv:old": old, "arxiv:far": {**old, "item_id": "arxiv:far"}}
+    hot = {"arxiv:old": (friday, 2.0), "arxiv:far": (friday, 2.0), "arxiv:cold": (friday, 0.5)}
+    searched, compared = [], []
+    monkeypatch.setattr(search_client, "_window_hot",
+                        lambda as_of=None: (ranking.Days(today, today, [today, friday]), hot))  # fmt: skip
+    monkeypatch.setattr(retrieval, "search",
+                        lambda query, limit, day, vector: searched.append(day) or [])  # fmt: skip
+
+    def best(ids, vector):
+        compared.extend(ids)
+        return {"arxiv:old": (0.7, ["2 Method"], "A passage."), "arxiv:far": (0.3, [], "Far.")}
+
+    monkeypatch.setattr(search_client, "_best_passages", best)
+    monkeypatch.setattr(search_client, "_paper_rows", lambda ids: {i: rows[i] for i in ids})
+    _, found = search_client.front("long contexts")
+    assert searched == [today] and sorted(compared) == ["arxiv:far", "arxiv:old"]
+    assert [(item.id, item.day, rel, hot) for item, rel, hot in found] == [
+        ("arxiv:old", "2026-11-20", 0.7, 2.0)]  # fmt: skip
+    assert found[0][0].reason_short == "Closest passage: 2 Method"
 
 
 def test_papers_below_the_minimum_score_are_left_out(monkeypatch):
