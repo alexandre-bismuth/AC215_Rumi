@@ -230,8 +230,10 @@ def test_a_claim_left_by_a_stopped_call_is_taken_over(db):
 def test_two_calls_at_once_pay_gemini_once(db, monkeypatch):
     """A second page asks for the same papers while Gemini is writing them for the first, as on
     another copy of the API: it writes nothing, and the first call's texts are kept."""
+    # kind, source and url: what an item also carries once the app shows more than arXiv papers.
     papers = [Item(id=f"arxiv:{n}", section="relevant", category="cs.CL", title="T", authors=[],
-                   summary="", description="", abstract="A.") for n in (1, 2)]  # fmt: skip
+                   summary="", description="", abstract="A.", kind="paper", source="arxiv",
+                   url=f"https://arxiv.org/abs/{n}") for n in (1, 2)]  # fmt: skip
     calls, meanwhile = [], []
 
     def gemini(use, contents, **kwargs):
