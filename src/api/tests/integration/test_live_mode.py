@@ -101,7 +101,7 @@ def live(monkeypatch, fake_accounts, fake_home):
     monkeypatch.setattr(search_client, "_days", lambda: days)
     monkeypatch.setattr(search_client, "_window_hot", lambda: (days, {}))
     monkeypatch.setattr(search_client, "_best_passages", lambda ids, vector: {})
-    monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, newest: set())
+    monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, before: set())
 
 
 def test_chunks_become_one_item_per_paper_in_rank_order():
@@ -137,7 +137,7 @@ def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
 
 def test_what_the_reader_dealt_with_is_left_out_of_the_page(monkeypatch):
     monkeypatch.setattr(search_client, "_dealt_with",
-                        lambda user_id, ids, newest: {"arxiv:2610.00001"})  # fmt: skip
+                        lambda user_id, ids, before: {"arxiv:2610.00001"})  # fmt: skip
     assert [i.id for i in search_client.search("long contexts", user_id="uid-ada")] == [
         "arxiv:2610.00002"]  # fmt: skip
 

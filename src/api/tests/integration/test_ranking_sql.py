@@ -277,6 +277,7 @@ def test_what_the_reader_saved_or_voted_on_before_todays_edition_is_left_out(db)
     db.execute("INSERT INTO feedback (user_id, item_id, vote, voted_at) VALUES "
                "('ada', 'lab:sat', 'down', '2026-11-21 12:00Z')")  # fmt: skip
     ids = ["arxiv:fri", "arxiv:mon", "lab:sat", "arxiv:tue"]
-    assert search_client._dealt_with("ada", ids, MONDAY) == {"arxiv:fri", "lab:sat", "arxiv:tue"}
-    assert search_client._dealt_with("bo", ids, MONDAY) == set()
-    assert search_client._dealt_with("ada", ids, None) == set()  # an empty database
+    ended = ranking.edition_end(MONDAY)
+    assert search_client._dealt_with("ada", ids, ended) == {"arxiv:fri", "lab:sat", "arxiv:tue"}
+    assert search_client._dealt_with("bo", ids, ended) == set()
+    assert search_client._dealt_with("ada", ids, None) == set(ids)  # ever: the email's

@@ -19,6 +19,9 @@
         <p style="margin:4px 0;color:#374151">{{ item.summary | plain_math }}</p>
         <a href="{{ app_url }}{{ item.id | item_path }}" target="_blank" rel="noopener noreferrer" style="color:#0f1216;font-weight:bold">Read in Rumi</a>
       </div>
+    {% else %}
+      {# The preview only: an email with nothing new is not sent. #}
+      <p style="margin:0;color:#374151">Nothing new since your last email yet.</p>
     {% endfor %}
 
     <p style="margin:32px 0 0;font-size:13px;color:#6b7280;text-align:center">

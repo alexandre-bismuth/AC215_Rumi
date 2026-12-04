@@ -26,7 +26,7 @@ email (since()) searches every edition since the reader's last email, and orders
 import json
 import os
 import textwrap
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import accounts
@@ -199,22 +199,25 @@ def _best_passages(ids: list[str], vector: list[float]) -> dict[str, tuple[float
         return {r["item_id"]: (r["score"], r["section_path"], r["text"]) for r in rows}
 
 
-# The items among these that the user voted on or saved before a time: they dealt with them on an
-# earlier front page. What they act on today stays, so the page doesn't change while it is read.
+# The items among these that the user voted on or saved before a time (NULL: ever). The front
+# page's time is when its newest edition ended (ranking.edition_end): what they did before was on
+# an earlier front page; what they act on today stays, so the page doesn't change while it is read.
 DEALT_WITH_SQL = """
 SELECT item_id FROM saved
-WHERE user_id = %(user)s AND item_id = ANY(%(ids)s) AND saved_at < %(before)s
+WHERE user_id = %(user)s AND item_id = ANY(%(ids)s)
+  AND saved_at < coalesce(%(before)s::timestamptz, 'infinity')
 UNION
 SELECT item_id FROM feedback
-WHERE user_id = %(user)s AND item_id = ANY(%(ids)s) AND voted_at < %(before)s
+WHERE user_id = %(user)s AND item_id = ANY(%(ids)s)
+  AND voted_at < coalesce(%(before)s::timestamptz, 'infinity')
 """
 
 
-def _dealt_with(user_id: str, ids: list[str], newest: date | None) -> set[str]:
-    """What the user saved or voted on before the newest edition ended (ranking.edition_end)."""
-    if not (user_id and ids and newest):
+def _dealt_with(user_id: str, ids: list[str], before: datetime | None) -> set[str]:
+    """What the user saved or voted on before a time, or ever (None)."""
+    if not (user_id and ids):
         return set()
-    params = {"user": user_id, "ids": ids, "before": ranking.edition_end(newest)}
+    params = {"user": user_id, "ids": ids, "before": before}
     with retrieval.connect() as conn:
         return {row["item_id"] for row in conn.execute(DEALT_WITH_SQL, params)}
 
@@ -232,9 +235,9 @@ def _search(query: str, vector: list[float], days: list[date]) -> dict[str, tupl
 
 
 def _picks(best: dict[str, tuple], user_id: str, vector: list[float], hot: dict[str, float],
-           today: date | None, newest: date | None, limit: int) -> list[Item]:  # fmt: skip
+           today: date | None, before: datetime | None, limit: int) -> list[Item]:  # fmt: skip
     """These items in the front page's order (ranking.order), by relevance moved by the user's
-    votes, without what they dealt with before the newest edition ended."""
+    votes, without what they dealt with before `before` (None: ever)."""
     ids = list(best)
     relevance = {i: p[0] for i, p in best.items()}
     relevance |= (_vote_scores(ids, user_id, vector) if user_id else None) or {}
@@ -242,7 +245,7 @@ def _picks(best: dict[str, tuple], user_id: str, vector: list[float], hot: dict[
     rows = _paper_rows(ids)
     ids = sorted((i for i in ids if i in rows), key=lambda i: -relevance[i])
     candidates = [(i, rows[i]["day"], relevance[i]) for i in ids]
-    picks = ranking.order(candidates, hot, today, _dealt_with(user_id, ids, newest))[:limit]
+    picks = ranking.order(candidates, hot, today, _dealt_with(user_id, ids, before))[:limit]
     return [_with_reasons(_to_item(rows[i]), best[i][1], best[i][2]) for i in picks]
 
 
@@ -261,7 +264,8 @@ def _live_front(query: str, user_id: str, limit: int):
         if passage[0] >= MIN_SCORE:
             best.setdefault(i, passage)
     hot = {i: h for i, (_, h) in hot_items.items()}
-    return window, _picks(best, user_id, vector, hot, window.today, window.newest, limit)
+    ended = ranking.edition_end(window.newest) if window.newest else None
+    return window, _picks(best, user_id, vector, hot, window.today, ended, limit)
 
 
 # The editions an email covers: those after the newest one the reader's last email covered (any,
@@ -306,8 +310,9 @@ def since(query: str, user_id: str, after: date | None, through: date | None,
     best = _search(query, vector, days)
     with retrieval.connect() as conn:
         hot = {i: ranking.hot(s, 0) for i, s in ranking.signals(conn, list(best)).items()}
-    # Every edition counts as today (days[0]): none needs ranking.HOT_MIN to stay.
-    return _picks(best, user_id, vector, hot, days[0], through, limit)
+    # Every edition counts as today (days[0]): none needs ranking.HOT_MIN to stay. What the reader
+    # saved or voted on, whenever, is left out (None).
+    return _picks(best, user_id, vector, hot, days[0], None, limit)
 
 
 def front(query: str, user_id: str = "", limit: int = 13) -> tuple[ranking.Days, list[Item]]:

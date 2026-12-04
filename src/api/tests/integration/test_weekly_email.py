@@ -522,3 +522,17 @@ def test_the_preview_shows_the_emails_items(week):
     run(MONDAY, resend)
     assert emails(resend) == [("dev-user", ["arxiv:1207", "arxiv:1204", "arxiv:1203"])]
     assert re.findall(r'/items/([^"]+)"', preview) == ["arxiv:1207", "arxiv:1204", "arxiv:1203"]
+    assert "Nothing new since your last email yet." in client.get("/email/preview").text  # sent
+
+
+def test_what_the_reader_saved_or_voted_on_is_left_out_whenever(week):
+    """A 👎 on Thursday's paper and a save of Tuesday's, on Thursday's front page (after its
+    edition ended): neither is in Friday's email."""
+    add_reader(week, "ny", "America/New_York")
+    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10")
+    week.execute("INSERT INTO feedback (user_id, item_id, vote, voted_at) "
+                 "VALUES ('ny', 'arxiv:1210', 'down', '2026-12-10 20:00Z')")  # fmt: skip
+    week.execute("INSERT INTO saved VALUES ('ny', 'arxiv:1208', '2026-12-10 20:00Z')")
+    resend = Resend()
+    run(FRIDAY, resend)
+    assert emails(resend) == [("ny", ["arxiv:1207", "arxiv:1209"])]
