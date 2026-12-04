@@ -277,3 +277,10 @@ def test_main_reads_the_time_and_the_key(db, monkeypatch, caplog):
     assert stop.value.code == 0 and "1 would get one: ny" in caplog.text
     with pytest.raises(SystemExit):
         weekly_email.main(["--now", "2026-12-07T13:30"])  # no time zone
+
+
+def test_only_sends_to_that_reader(db):
+    three_zones(db)
+    resend = Resend()
+    weekly_email.run(MONDAY, KEY, resend.client(), only="paris")
+    assert resend.recipients() == ["paris"]

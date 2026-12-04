@@ -2,6 +2,7 @@
 
     python weekly_email.py                                   # one run: send to the readers due now
     python weekly_email.py --now 2026-12-07T13:30:00+00:00   # as if it were then (a dry run, a test)
+    python weekly_email.py --only <user id>                  # that reader only, if due (a first test)
 
 A Cloud Run job runs it every 15 minutes (email_job.py). Each run:
 - finds the readers due: the weekly email on, on their day (users.email_day) in their time zone,
@@ -54,6 +55,7 @@ WHERE u.weekly_email
   AND rtrim(to_char(%(now)s AT TIME ZONE u.timezone, 'day')) = u.email_day
   AND (%(now)s AT TIME ZONE u.timezone)::time >= u.email_time
   AND (p.last_email_at IS NULL OR p.last_email_at < %(now)s - %(within)s)
+  AND (%(only)s::text IS NULL OR u.user_id = %(only)s)
 ORDER BY u.user_id
 LIMIT %(limit)s
 """
@@ -73,10 +75,11 @@ WHERE user_id = %(user)s RETURNING unsubscribe_token
 """
 
 
-def due(now: datetime) -> list[dict]:
+def due(now: datetime, only: str | None = None) -> list[dict]:
+    params = {"now": now, "model": search.EMBED_MODEL, "within": SENT_WITHIN, "limit": PER_RUN,
+              "only": only}  # fmt: skip
     with search.connect() as conn:
-        return conn.execute(DUE_SQL, {"now": now, "model": search.EMBED_MODEL,
-                                      "within": SENT_WITHIN, "limit": PER_RUN}).fetchall()  # fmt: skip
+        return conn.execute(DUE_SQL, params).fetchall()
 
 
 def claim(reader: dict, now: datetime) -> bool:
@@ -155,9 +158,11 @@ def error_name(response: httpx.Response) -> str:
         return ""
 
 
-def run(now: datetime, key: str | None, client: httpx.Client | None = None) -> int:
-    """One run at `now`. Returns the exit code: 1 if an email due was not sent (the alert)."""
-    readers = due(now)
+def run(now: datetime, key: str | None, client: httpx.Client | None = None,
+        only: str | None = None) -> int:  # fmt: skip
+    """One run at `now` (for one reader only, if given). Returns the exit code: 1 if an email due
+    was not sent (the alert)."""
+    readers = due(now, only)
     if not readers:
         log.info("nobody is due")
         return 0
@@ -202,12 +207,13 @@ def run(now: datetime, key: str | None, client: httpx.Client | None = None) -> i
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Send the weekly email to the readers due now.")
     p.add_argument("--now", type=datetime.fromisoformat, help="run as if it were this time")
+    p.add_argument("--only", help="this reader only (a user id), if they are due")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     now = args.now or datetime.now(UTC)
     if now.tzinfo is None:
         p.error("--now needs a time zone, e.g. 2026-12-07T13:30:00+00:00")
-    sys.exit(run(now, os.environ.get("RESEND_API_KEY")))
+    sys.exit(run(now, os.environ.get("RESEND_API_KEY"), only=args.only))
 
 
 if __name__ == "__main__":
