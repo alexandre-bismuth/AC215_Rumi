@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 from rumi_common.jsonl import read_jsonl, write_jsonl
-from rumi_common.schemas import Item, ItemLink, PaperDetails, PostDetails
+from rumi_common.schemas import AnnouncementDetails, Item, ItemLink, PaperDetails, PostDetails
 
 NOW = datetime(2026, 10, 9, tzinfo=UTC)
 
@@ -61,6 +61,16 @@ def test_a_paper_keeps_its_paper_details():
     details = PaperDetails(authors=["A"], categories=["cs.CL"], primary_category="cs.CL", version=1,
                            updated_at=NOW, fulltext_format="html", license=None)  # fmt: skip
     assert isinstance(make_item(details=details).details, PaperDetails)
+
+
+def test_an_announcement_keeps_its_type(data_dir):
+    news = make_item(item_id="openai:gpt-6", kind="announcement", source="openai",
+                     details=AnnouncementDetails(type="release"))  # fmt: skip
+    write_jsonl(data_dir / "news.jsonl", [news])
+    [read] = read_jsonl(data_dir / "news.jsonl", Item)
+    assert isinstance(read.details, AnnouncementDetails) and read.details.type == "release"
+    with pytest.raises(ValidationError):
+        AnnouncementDetails(type="customer_story")
 
 
 def make_link(**changes) -> ItemLink:
