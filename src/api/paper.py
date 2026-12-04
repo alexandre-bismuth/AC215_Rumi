@@ -229,14 +229,14 @@ def write_summary(item_id: str) -> None:
     ids = sorted(p.id for p in posts)
     key = failure_key(item_id, ids)
     found = search_client.get_items([item_id])
-    if not found or people(posts) < MIN_PEOPLE or home.failed([key]):
+    if not found or people(posts) < MIN_PEOPLE:
         return
     owner = uuid.uuid4()
     if not home.claim([f"discussion:{item_id}"], owner):
         return  # another call is writing it
     try:
-        if stored_summary(item_id, ids) is not None:
-            return  # written meanwhile
+        if stored_summary(item_id, ids) is not None or home.failed([key]):
+            return  # written, or rejected for the last time, meanwhile
         answer = llm.generate("suggest", prompt(found[0].title, posts), system=DISCUSSION_PROMPT,
                               schema=DISCUSSION_SCHEMA, max_output_tokens=llm.RESERVE_OUTPUT,
                               user_id=invites.PLATFORM)  # fmt: skip
