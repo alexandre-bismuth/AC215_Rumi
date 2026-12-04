@@ -82,3 +82,15 @@ def test_a_partnership_named_only_in_the_feed_summary():
     for summary in ["New tools, guidance and partnerships to keep teens safe.",
                     "The new Sales plugin and 30+ new and expanded partner plugins."]:  # fmt: skip
         assert left_out(PLAIN, url, "A safety update", [], summary) is None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "OpenAI and X expand partner\u200bship",
+        "OpenAI and X expand partner\u00adship",
+        "OpenAI and X expand ｐａｒｔｎｅｒｓｈｉｐ",
+    ],
+)
+def test_hidden_or_wide_characters_do_not_hide_a_word(title):
+    assert left_out(PLAIN, "https://lab.example.test/blog/x", title, []) == "business"

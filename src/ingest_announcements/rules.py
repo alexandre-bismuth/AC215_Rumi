@@ -10,6 +10,7 @@ labelled by hand, then on a held-out set (README, "Which posts are kept").
 """
 
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 from labs import Lab
@@ -43,6 +44,17 @@ SUMMARY_BUSINESS = re.compile(
 )
 
 
+# Characters that hide a word from the rules without showing on screen: zero-width spaces and
+# joiners, the word joiner, the byte-order mark, the soft hyphen.
+INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
+
+
+def plain(text: str) -> str:
+    """`text` as the rules read it: compatibility forms folded (NFKC: full-width letters,
+    ligatures), invisible characters removed."""
+    return unicodedata.normalize("NFKC", text).translate(INVISIBLE)
+
+
 def left_out(
     lab: Lab, url: str, title: str, categories: list[str], summary: str = ""
 ) -> str | None:
@@ -57,6 +69,7 @@ def left_out(
     kept = lab.keep_categories is None or any_category or set(categories) & lab.keep_categories
     if not kept:
         return "category"
+    title, summary = plain(title), plain(summary)
     for reason, rule in _TITLE.items():
         if rule.search(title):
             return reason
