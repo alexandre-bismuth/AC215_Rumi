@@ -11,7 +11,7 @@ cd src/ingest_announcements && uv run pytest --cov   # tests, no network
 LLM_KEY_FILE=../../../secrets/llm-service-account.json RUMI_DATA_DIR=../../data RUMI_DAY=2026-12-02 uv run python main.py
 ```
 
-A re-run reads the saved feeds and pages instead of asking again; `--refresh` asks again.
+A re-run of a day reads the saved feeds, pages and Gemini answers, and asks only for what is missing: a saved answer is never replaced. Asking a site again a day later could only lose posts that have left its feed, and the next edition's window before already catches posts that appeared late.
 
 ## The labs
 
@@ -34,11 +34,16 @@ Read on 12/03; each robots file is at the site's `/robots.txt`.
 | `amazonscience` | (RSS feed, then the page) | allows all, 10 s crawl delay | [Conditions of Use](https://www.amazon.com/gp/help/customer/display.html?nodeId=508088), linked from its footer | the license excludes robots and data-gathering tools | **off** (12/03): the terms name robots; nothing more specific allows them; put to Alexandre |
 | `apple` | (RSS feed) | allows all | [Site terms](https://www.apple.com/legal/internet-services/terms/site.html), linked from its footer | no robot, spider or page-scraping access | **off** (Alexandre, 12/03) |
 
-**A polite reader:** one request at a time, at least 1 s between two requests to a site (more if its robots file asks), each site's robots file obeyed, and a generic client name (`web.py`).
+**A polite reader** (`web.py`):
+- one request at a time, at least 1 s between two requests to a site, or more if its robots file asks. A crawl delay over 30 s fails the lab: we couldn't read it politely within a run.
+- each site's robots file obeyed, on every address a redirect leads to;
+- only https addresses on the lab's own hosts (its feed's host, unless `hosts` says more). A link to another site, or a redirect there, is skipped and counted.
+- at most 10 MB and 60 s an answer;
+- a generic client name.
 
 **What Rumi keeps and shows from an announcement:**
 - **Shown on every card and page:** its title, its lead, its lab's name, its date and a link to the post. The lead is the lab's own summary from its feed, or the post's first sentences, at most 600 characters.
-- **In the database:** the post's text in passages, for search and for the chat. The chat quotes a passage with a link to the post. The database keeps passages for the last 4 editions only.
+- **In the database:** the post's text in passages, for search and for the chat. The chat quotes a passage with a link to the post.
 - **In the bucket, unchanged and for good:** the feeds and pages as read, in `raw/`.
 
 ## Inputs and outputs
@@ -47,29 +52,28 @@ Read on 12/03; each robots file is at the site's `/robots.txt`.
 |---|---|---|
 | Reads | the labs' feeds, sitemap and pages | |
 | Reads | `normalized/items/<lab>/<day before>.jsonl` | what the day before showed, not shown again |
-| Writes | `raw/<lab>/<day>/` | the feed (`feed.xml` or `sitemap.xml`) and pages (`pages/`), unchanged; `fetched.jsonl` says when each was read |
-| Writes | `normalized/items/<lab>/<day>.jsonl` | one `Item` per announcement: id `<lab>:<slug>`, its `url`, its lead as `text`, `published_at` from the feed, no `details` |
+| Writes | `raw/<lab>/<day>/` | the feed (`feed.xml` or `sitemap.xml`) and pages (`pages/`), unchanged; `fetched.jsonl` says when each was read; `gemini.jsonl`, Gemini's answers |
+| Writes | `normalized/items/<lab>/<day>.jsonl` | one `Item` per announcement: id `<lab>:<slug>`, its `url`, its lead as `text`, `published_at` from the feed, its type in `details` (`AnnouncementDetails`: release, research or policy) |
 | Writes | `derived/chunks/<lab>/<day>.jsonl` | its text in chunks, each with a section path (its headings, or the title before the first heading) |
 | Writes | `derived/figures/<lab>/<day>.jsonl` | empty for now |
-| Writes | `manifests/ingest_announcements/<run_id>.json` | per lab: posts seen, kept, left out by reason, chunks, seconds, each announcement's type; Gemini's calls, tokens and seconds |
+| Writes | `manifests/ingest_announcements/<run_id>.json` | per lab: posts seen, kept, left out by reason, chunks, seconds; Gemini's calls, failed calls, tokens and seconds |
 
 **Empty is not failed.** A lab that answered and had nothing writes its three files, empty.
 
-A lab whose site failed writes nothing for the day, and keeps the files of an earlier run. A site has failed when:
-- its feed is missing or disallowed;
+A lab that failed writes nothing for the day, so the files of an earlier run stay as they were: a re-run never replaces a loaded day with an empty one. A lab has failed when:
+- its feed is missing, disallowed, or not a feed (an error page served as a success is not saved, and the next run asks again);
 - a page is unreachable after 3 tries;
 - it refuses us (401, 403). A site that starts refusing is noticed, not read as a quiet day.
+- Gemini could not type one of its posts. A customer story shown as news is worse than an announcement that arrives with a later run, which looks again (see below).
 
-The other labs are written, and the step exits 1 at the end. A page that is gone (404, 410), or that robots disallows, is skipped and counted.
-
-A post Gemini could not type is left out and counted; the lab's other posts are written, and the step exits 1. A customer story shown as news is worse than an announcement that arrives with a later run. The next run looks again (see below).
+The other labs are written, and the step exits 1 at the end. A post is skipped and counted, without failing its lab, when: its page is gone (404, 410) or disallowed; its address is on another site or has no path; or it appears twice in the feed.
 
 ## Which day
 
 The posts published in the day's window (`rumi_common/days.py`: a UTC day, or the daily run's edition), **and in the window before**, unless the day before already wrote them.
 - **Late posts:** feeds date some posts before they appear. Anthropic gives only a date (read as midnight UTC), and OpenAI rounds to the hour. Without the window before, a post dated 00:00 on the day of the run but put online after it would fall between two editions.
 - **Catching up:** it also picks up a lab that failed the day before, and a post Gemini could not type.
-- **Run the days in order.**
+- **Run the days in order, once per edition.** An item is in one day's file only. A day skips what the day before already wrote, and a re-run of an older day skips what the day after already holds. Don't use the comment sources' pattern of running the day before again with `--refresh`: there is no `--refresh` here.
 
 ## Which posts are kept
 
@@ -131,8 +135,9 @@ Run on 12/03 with rules only, editions in order, before Amazon was turned off. T
 - **Under 500 characters, no item:** the page didn't load, or holds no post.
 - **Ids from the address:**
   - The post's path, without the prefix most of the lab's posts share (`id_root`), with `/` written `.`: `openai.com/index/gpt-6` is `openai:gpt-6`; others give `huggingface:allenai.molmo3` and `anthropic:research.honeytokens`.
-  - Two addresses never share an id: on OpenAI's feed, last segments alone collide three times.
-  - Letters, digits, `.`, `_` and `-`; cut to 100 characters, with a hash of the address, when longer.
+  - Two addresses never share an id. On OpenAI's feed, last segments alone collide three times.
+  - A path whose segments hold anything but letters, digits, `_` and `-` gets a hash of the path: "/a.b" and "/a/b" would otherwise be one id. So does an id longer than 100 characters, which is cut first.
+  - The query string is not part of the id: no lab's posts differ only by it.
 
 ## Code
 
@@ -146,4 +151,4 @@ Run on 12/03 with rules only, editions in order, before Amazon was turned off. T
 | `feeds.py` | RSS feeds, the sitemap, a page's own date and category |
 | `extract.py` | a post's sections and its lead |
 | `chunking.py` | sections → chunks within the token budget |
-| `tests/unit/` | a made-up web of labs and a stand-in for Gemini: a whole day, a failed lab, the day before, a lab that is off, Gemini's answers and failures, the rules, the extractor, the chunker, the reader |
+| `tests/unit/` | a made-up web of labs and a stand-in for Gemini: a whole day; re-runs that must leave a day's files as they were (a lab that fails, Gemini down, an error page for a feed, posts gone from the feed); the days before and after; repeated and foreign addresses; Gemini's answers and failures; the rules, the extractor, the chunker, the reader (redirects, robots, size) |
