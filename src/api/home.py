@@ -103,7 +103,6 @@ CREATE TABLE IF NOT EXISTS saved (
     saved_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, item_id)
 );
-CREATE INDEX IF NOT EXISTS saved_item ON saved (item_id);  -- the hot score counts an item's
 """
 
 # The topics a user follows (lane A's tables).

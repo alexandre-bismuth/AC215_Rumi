@@ -45,11 +45,6 @@ def test_a_big_hacker_news_discussion_stays_on_mondays_page():
     assert hot(Signals(likes=3, replies=0, sources=0), age) < ranking.HOT_MIN  # under ENGAGED
 
 
-def test_readers_saves_count_more_than_a_strangers_like():
-    """A person would agree: a Rumi reader saving it says more than a like on another site."""
-    assert hot(Signals(readers=3), 0) > hot(Signals(likes=3), 0)
-
-
 def test_an_announcements_type_adds_its_prior(monkeypatch):
     monkeypatch.setattr(ranking, "TYPE_PRIOR", {"release": 1.0})
     assert hot(Signals(type="release"), 0) == 1.0

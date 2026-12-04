@@ -10,9 +10,9 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
   and vectors for those editions only (its memory is small; today it still keeps every edition's).
   On Monday that is Friday's, the weekend's and Monday's; on Saturday, Friday's papers and
   Saturday's announcements.
-- **Hot** is how much an item matters now, the same for every reader: the likes and replies of the
-  posts about it (Hacker News, Bluesky) and the number of sources they come from, Rumi's own saves
-  and 👍 (from 3 readers), all on a log scale, divided by a power of its age, counted from its edition (a
+- **Hot** is how much an item matters now, the same for every reader, from public attention only:
+  the likes and replies of the posts about it (Hacker News, Bluesky) and the number of sources
+  they come from, on a log scale, divided by a power of its age, counted from its edition (a
   cross-listed paper's publication date can be months old). Likes, not posts: summary feeds post
   a lot and are liked little. Without the posts tables (mock mode, CI, the example day) every
   item's posts count zero.
@@ -42,7 +42,7 @@ EASTERN = ZoneInfo("America/New_York")
 
 # The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
 # Hacker News ranks by points and its comments follow them; one more site counts as much as e
-# (2.7) times the likes; Rumi's own readers count twice as much, since they are the audience.
+# (2.7) times the likes.
 LIKES = 1.0  # a post's likes: Hacker News points, Bluesky likes
 REPLIES = 1.0  # its comments or replies
 SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and replies
@@ -50,10 +50,9 @@ SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and r
 # had no like or reply and 9 reached 5. At 2, a single like and reply made a "site", and such
 # papers outranked a 494-point Hacker News thread.
 ENGAGED = 5
-READERS = 2.0  # Rumi's readers who saved it or gave it 👍 ("More like this"), each once
-# Readers count only from this many: with 1 or 2, a reader could tell from the page (an item
-# moving up, or reaching it from an earlier day) what one other person saved or liked.
-READERS_MIN = 3
+# Rumi's own readers' saves and 👍 are not counted: with few readers, a page that moves when they
+# act tells one reader what another did, whatever the threshold. They could count once there are
+# many readers, and never the viewing reader's own actions.
 # An announcement's type, as its source step stores it in items.details ("release", "research",
 # "policy"), added to its score: for example {"release": 1.0}. Empty: no data says how much a type
 # matters.
@@ -96,16 +95,6 @@ FROM (SELECT l.dst_item AS item_id, p.source,
       GROUP BY 1, 2) AS per_source
 GROUP BY item_id
 """
-# How many readers saved each item or gave it 👍, each once, where at least READERS_MIN did (a
-# count, never who).
-READERS_SQL = """
-SELECT item_id, count(DISTINCT user_id)::int AS readers
-FROM (SELECT user_id, item_id FROM saved WHERE item_id = ANY(%(ids)s)
-      UNION ALL
-      SELECT user_id, item_id FROM feedback WHERE vote = 'up' AND item_id = ANY(%(ids)s)) AS acted
-GROUP BY item_id
-HAVING count(DISTINCT user_id) >= %(readers_min)s
-"""
 # Announcements' types (items.details), read only while TYPE_PRIOR gives one a weight.
 TYPES_SQL = """
 SELECT item_id, details ->> 'type' AS type FROM items
@@ -122,14 +111,12 @@ class Signals:
     likes: int = 0
     replies: int = 0
     sources: int = 0
-    readers: int = 0
     type: str | None = None  # an announcement's, once it has one
 
     def raw(self) -> float:
         """The score before decay."""
         return (LIKES * math.log1p(self.likes) + REPLIES * math.log1p(self.replies)
-                + SOURCES * self.sources + READERS * math.log1p(self.readers)
-                + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
+                + SOURCES * self.sources + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
 
 
 def hot(signals: Signals, age_days: int) -> float:
@@ -170,12 +157,10 @@ def _exists(conn, table: str) -> bool:
 def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
     """What each item's hot score counts, by id; items with nothing to count are left out."""
     found: dict[str, Signals] = {}
-    params = {"ids": item_ids, "engaged": ENGAGED, "readers_min": READERS_MIN}
+    params = {"ids": item_ids, "engaged": ENGAGED}
     if _exists(conn, "posts") and _exists(conn, "item_links"):  # made by load_posts
         for row in conn.execute(ATTENTION_SQL, params):
             found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
-    for row in conn.execute(READERS_SQL, params):
-        found.setdefault(row["item_id"], Signals()).readers = row["readers"]
     if TYPE_PRIOR:
         for row in conn.execute(TYPES_SQL, params):
             found.setdefault(row["item_id"], Signals()).type = row["type"]
@@ -191,8 +176,8 @@ def window_hot(conn) -> tuple[Days, dict[str, tuple[date, float]]]:
     """The front page's days, and each window item that anything counts, with its edition and hot
     score as on the newest edition (id: (edition, hot)). An item without any is at 0."""
     window = days(conn)
-    # Every query below reads only the window's items, by id (indexes on item_links.dst_item,
-    # saved.item_id and feedback.item_id), whatever the history.
+    # Every query below reads only the window's items, by id (the index on item_links.dst_item),
+    # whatever the history.
     rows = conn.execute(WINDOW_ITEMS_SQL, {"days": window.window}).fetchall()
     counted = signals(conn, [r["item_id"] for r in rows])
     return window, {r["item_id"]: (r["day"], hot(counted[r["item_id"]], (window.newest - r["day"]).days))

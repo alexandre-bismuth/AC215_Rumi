@@ -196,6 +196,13 @@ def test_likes_count_not_posts_and_sources_need_engagement(db):
     assert counted["arxiv:mon"].likes == 90
 
 
+def test_the_attention_query_reads_only_the_items_asked(db):
+    """Whatever the history, an item outside the ids asked is never read: arxiv:old's 400-point
+    story and arxiv:mon's are there, but only Friday's is asked."""
+    add_posts(db)
+    assert set(ranking.signals(db, ["arxiv:fri"])) == {"arxiv:fri"}
+
+
 def test_one_post_liked_30_times_beats_ten_liked_once(db):
     """The hand check through the database: likes are counted, not posts."""
     add_posts(db)
@@ -204,26 +211,16 @@ def test_one_post_liked_30_times_beats_ten_liked_once(db):
     assert ranking.hot(counted["arxiv:liked"], 0) > ranking.hot(counted["arxiv:reposted"], 0)
 
 
-def test_readers_count_once_each_and_only_from_three(db):
-    """Ada saved and liked Monday's paper, Bo saved it: two readers, so it counts nothing, and
-    neither can see from the page what the other did. Cy's 👍 makes three. 👎 never counts."""
-    db.execute("INSERT INTO users (user_id, email) VALUES ('cy', 'c@x'), ('di', 'd@x')")
-    db.execute("INSERT INTO saved (user_id, item_id) VALUES ('ada', 'arxiv:mon'), "
-               "('bo', 'arxiv:mon')")  # fmt: skip
-    db.execute("INSERT INTO feedback (user_id, item_id, vote) VALUES ('ada', 'arxiv:mon', 'up'), "
-               "('bo', 'arxiv:tue', 'down'), ('cy', 'arxiv:tue', 'down'), "
-               "('di', 'arxiv:tue', 'down')")  # fmt: skip
-    assert ranking.signals(db, ["arxiv:mon", "arxiv:tue"]) == {}  # no posts tables: no error
-    db.execute("INSERT INTO feedback (user_id, item_id, vote) VALUES ('cy', 'arxiv:mon', 'up')")
-    counted = ranking.signals(db, ["arxiv:mon", "arxiv:tue"])
-    assert counted == {"arxiv:mon": ranking.Signals(readers=3)}
-
-
-def test_one_readers_save_moves_nothing_on_anothers_page(db, monkeypatch):
-    """Ada saving Saturday's announcement neither brings it to Bo's Monday page nor gives it hot."""
+def test_readers_saves_and_votes_move_nothing_on_anothers_page(db, monkeypatch):
+    """Readers' saves and 👍 never count: three readers saving and liking Saturday's announcement
+    neither bring it to Bo's Monday page nor give it hot."""
     monkeypatch.setattr(search_client, "_profile_vector", lambda user_id, text: [1.0, 0.0, 0.0])
     monkeypatch.setattr(search_client.accounts, "with_votes", lambda user_id, vector: None)
-    db.execute("INSERT INTO saved (user_id, item_id) VALUES ('ada', 'lab:sat')")
+    db.execute("INSERT INTO users (user_id, email) VALUES ('cy', 'c@x')")
+    for user in ("ada", "bo", "cy"):
+        db.execute("INSERT INTO saved (user_id, item_id) VALUES (%s, 'lab:sat')", (user,))
+        db.execute("INSERT INTO feedback (user_id, item_id, vote) VALUES (%s, 'lab:sat', 'up')",
+                   (user,))  # fmt: skip
     _, found = search_client.front("speech", user_id="bo")
     assert "lab:sat" not in {item.id for item, _, _ in found}
     assert ranking.window_hot(db)[1] == {}
