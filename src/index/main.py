@@ -382,7 +382,7 @@ def upgrade(conn) -> None:
         # the column comments (the models' names) stay.
         conn.execute(f"ALTER TABLE chunks {', '.join(changes)}")
         if "vote_passage" not in types:
-            conn.execute(VOTE_PASSAGES, {"items": None})
+            conn.execute(ALL_VOTE_PASSAGES)
         if old:  # every item still has all its chunks: their mean is its vector
             live = column_model(conn, "embedding")
             if live is None:  # vectors from before the models' names: the base model's
@@ -394,31 +394,40 @@ def upgrade(conn) -> None:
 
 # Each item's vote passage: its Abstract chunk, else its first, as the votes were tested with. The
 # only place the rule is written: the API's VOTE_MEANS reads the flag, and --prune keeps it.
-VOTE_PASSAGES = """
+# {items}: these items' chunks (a load), or every chunk (an upgrade). Two statements, not one
+# with "IS NULL OR": with the OR, the planner read the whole table for one day's items (76,202
+# blocks at 4 editions).
+_VOTE_PASSAGES = """
 UPDATE chunks SET vote_passage = true
-WHERE chunk_id IN (SELECT DISTINCT ON (item_id) chunk_id FROM chunks
-                   WHERE %(items)s::text[] IS NULL OR item_id = ANY(%(items)s)
+WHERE chunk_id IN (SELECT DISTINCT ON (item_id) chunk_id FROM chunks {items}
                    ORDER BY item_id, (section_path[1] ILIKE 'abstract') IS TRUE DESC, ord)
 """
+VOTE_PASSAGES = _VOTE_PASSAGES.format(items="WHERE item_id = ANY(%(items)s)")
+ALL_VOTE_PASSAGES = _VOTE_PASSAGES.format(items="")
 
 
 # Each item's vector for a model: the mean of its chunks' live vectors (cosine ignores the
 # length, so the mean needs no normalizing). The same statement after a load, an upgrade and a
 # switch, so every item vector is computed one way. Items with no chunks get none.
-ITEM_VECTORS = """
+# {items}: these items (a load, a prune) or every item with chunks (an upgrade, a switch), as above.
+_ITEM_VECTORS = """
 INSERT INTO item_vectors (item_id, model, day, embedding)
 SELECT c.item_id, %(model)s, i.day, avg(c.embedding)
-FROM chunks c JOIN items i USING (item_id)
-WHERE %(items)s::text[] IS NULL OR c.item_id = ANY(%(items)s)
+FROM chunks c JOIN items i USING (item_id) {items}
 GROUP BY c.item_id, i.day
 ON CONFLICT (item_id, model) DO UPDATE SET day = excluded.day, embedding = excluded.embedding
 """
+ITEM_VECTORS = _ITEM_VECTORS.format(items="WHERE c.item_id = ANY(%(items)s)")
+ALL_ITEM_VECTORS = _ITEM_VECTORS.format(items="")
 
 
 def save_item_vectors(conn, model: str, item_ids: list[str] | None = None) -> None:
     """The item vectors of these items (None: every item with chunks) for the live vectors,
     which come from `model`."""
-    conn.execute(ITEM_VECTORS, {"model": model, "items": item_ids})
+    if item_ids is None:
+        conn.execute(ALL_ITEM_VECTORS, {"model": model})
+    else:
+        conn.execute(ITEM_VECTORS, {"model": model, "items": item_ids})
 
 
 def prefix(chunk: Chunk) -> str | None:
