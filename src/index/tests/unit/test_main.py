@@ -667,18 +667,11 @@ def test_saved_vectors_let_a_source_load_while_embed_is_down(three_sources, fake
     assert replaced(fake_db[-1:]) == ["hn", "labnews"]
 
 
-def test_prune_refuses_a_day_after_today(monkeypatch):
-    monkeypatch.setattr(main, "connect", lambda: pytest.fail("connected"))
-    with pytest.raises(SystemExit, match="after today"):
-        main.prune(date(2999, 1, 1))
-
-
-def test_the_prune_flag_prunes_the_day_in_rumi_day(monkeypatch):
+def test_the_prune_flag_prunes(monkeypatch):
     calls = []
-    monkeypatch.setattr(main, "prune", calls.append)
-    monkeypatch.setenv("RUMI_DAY", "2026-12-03")
+    monkeypatch.setattr(main, "prune", lambda: calls.append("prune"))
     main.main(["--prune"])
-    assert calls == [date(2026, 12, 3)]
+    assert calls == ["prune"]
 
 
 def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(

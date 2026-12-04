@@ -22,7 +22,7 @@ missing file doesn't keep the others out: the run loads the rest, then fails.
                                  # with the item vectors recomputed from them
     python main.py --upgrade     # only bring an older database to the current layout (README)
     python main.py --prune       # delete the chunks of editions older than the newest 4 with
-                                 # papers, up to RUMI_DAY (the daily run, after index)
+                                 # papers, but each item's vote passage (the daily run)
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
 time as embed's traffic and the API's model move (embed's README). --switch again goes back.
@@ -438,44 +438,49 @@ def prepare(conn) -> None:
     upgrade(conn)
 
 
-KEEP_EDITIONS = 4  # editions with papers whose chunks the database keeps (the bucket keeps all)
-# The newest editions with papers, up to the run's day.
-PAPER_DAYS = """
-SELECT DISTINCT day FROM items WHERE kind = 'paper' AND day <= %s ORDER BY day DESC LIMIT %s
+# The items of older editions that still have chunks other than their vote passage: --prune
+# deletes those chunks. An item already pruned keeps its vote passage and isn't picked again.
+OLD_ITEMS = """
+SELECT DISTINCT item_id FROM chunks JOIN items USING (item_id)
+WHERE day < (SELECT day FROM passages_since) AND NOT vote_passage
 """
-OLD_ITEMS = "SELECT DISTINCT item_id FROM chunks JOIN items USING (item_id) WHERE day < %s"
+# The items of the editions that keep all their chunks (passages_since): every item while fewer
+# than KEEP_EDITIONS have papers.
+WINDOW_ITEMS = """
+SELECT item_id FROM items WHERE day >= coalesce((SELECT day FROM passages_since), '-infinity')
+"""
 
 
-def prune(day: date) -> int:
-    """--prune: delete the chunks of every item older than the newest KEEP_EDITIONS editions
-    with papers, up to `day` (the run's), so re-running a day deletes the same rows and never
-    touches a newer one. Fewer such editions: nothing deleted. Everything else stays: the items,
-    their item vectors, figures and posts, and the bucket's files, so an older item keeps its page
-    and can still be related, and its day can be loaded again. Returns how many chunks
-    were deleted."""
-    if day > datetime.now(EASTERN).date():  # a mistyped day would delete chunks still in use
-        raise SystemExit(f"{day} is after today (Eastern): nothing deleted")
-    run = Run("index", params={"mode": "prune", "day": day.isoformat(),
-                               "keep_editions": KEEP_EDITIONS})  # fmt: skip
+def prune() -> int:
+    """--prune: delete the chunks of the items older than the newest KEEP_EDITIONS editions with
+    papers (passages_since), all but each item's vote passage. Nothing while fewer have papers.
+    Everything else stays: the items, their item vectors, vote passages, figures and posts, and the
+    bucket's files, so an older item keeps its page, its related items and its weight in readers'
+    votes, and its day can be loaded again. Returns how many chunks were deleted."""
+    run = Run("index", params={"mode": "prune", "keep_editions": KEEP_EDITIONS})
     deleted = 0
     with connect() as conn:
-        prepare(conn)  # an older database first gets its item vectors
-        days = [d for (d,) in conn.execute(PAPER_DAYS, (day, KEEP_EDITIONS))]
-        if len(days) == KEEP_EDITIONS:
-            run.params["oldest_kept"] = days[-1].isoformat()
-            with conn.transaction():
-                items = [i for (i,) in conn.execute(OLD_ITEMS, (days[-1],))]
-                # Computed again from the chunks about to go: no item loses its vector with them.
-                save_item_vectors(conn, column_model(conn, "embedding"), items)
-                query = "DELETE FROM chunks WHERE item_id = ANY(%s)"
-                deleted = conn.execute(query, (items,)).rowcount
+        prepare(conn)  # an older database first gets its item vectors and vote passages
+        # A day loaded by mistake after today would make the window skip editions still in use.
+        query = "SELECT max(day) FROM items"
+        if (newest := conn.execute(query).fetchone()[0]) and newest > datetime.now(EASTERN).date():
+            raise SystemExit(f"items of {newest}, after today (Eastern): nothing deleted")
+        since = conn.execute("SELECT day FROM passages_since").fetchone()[0]
+        run.params["oldest_kept"] = since and since.isoformat()
+        with conn.transaction():
+            items = [i for (i,) in conn.execute(OLD_ITEMS)]
+            # From all their chunks, before they go: no item loses its vector, and none is ever
+            # computed again from its vote passage alone.
+            save_item_vectors(conn, column_model(conn, "embedding"), items)
+            query = "DELETE FROM chunks WHERE item_id = ANY(%s) AND NOT vote_passage"
+            deleted = conn.execute(query, (items,)).rowcount
         conn.commit()
-        # The space the deleted rows took goes to the next load (VACUUM runs outside a
-        # transaction). No vector index: nothing to rebuild.
+        # The space the deleted rows took goes to the next load, and the planner's statistics
+        # follow the smaller table (VACUUM runs outside a transaction). No index to rebuild.
         conn.autocommit = True
-        conn.execute("VACUUM chunks")
+        conn.execute("VACUUM (ANALYZE) chunks")
     log.info("deleted %d chunks of the editions before %s (newest %d with papers kept)",
-             deleted, run.params.get("oldest_kept", "none"), KEEP_EDITIONS)  # fmt: skip
+             deleted, since or "none", KEEP_EDITIONS)  # fmt: skip
     run.outputs.append({"table": "chunks", "deleted": deleted})
     log.info("wrote %s", run.save())
     return deleted
@@ -800,7 +805,9 @@ def switch() -> None:
                 )
             conn.execute(SWAP)
             start = time.perf_counter()
-            save_item_vectors(conn, new)
+            # Items whose chunks were pruned keep only the old model's vector: their mean can't be
+            # computed again from the vote passage alone (README).
+            save_item_vectors(conn, new, [i for (i,) in conn.execute(WINDOW_ITEMS)])
             log.info("item vectors computed in %.1f s", time.perf_counter() - start)
         log.info("live: %s (was %s, kept in embedding_next: --switch again goes back)", new, live)
 
@@ -826,7 +833,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.upgrade:
         upgrade_only()
     elif args.prune:
-        prune(date.fromisoformat(os.environ["RUMI_DAY"]))
+        prune()
     else:
         not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
         if not_loaded:
