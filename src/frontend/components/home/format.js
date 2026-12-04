@@ -11,6 +11,12 @@ export function dayName(isoDate) {
   return `${part("weekday")} ${part("day")} ${part("month")}`;
 }
 
+// "From Friday 20 November. ", for a front page item from an edition before the page's day
+// (today); "" for today's, a newer one's, or an item without a day (the example papers).
+export function fromDay(item, today) {
+  return item.day && today && item.day < today ? `From ${dayName(item.day)}. ` : "";
+}
+
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
 // "Seven picks", "One pick", "13 picks": numbers to ten in words, as in running text.

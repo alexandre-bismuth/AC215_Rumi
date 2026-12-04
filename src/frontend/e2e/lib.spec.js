@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import MathText from "../components/MathText";
 import { apiGet } from "../lib/api";
 import { checkItemId, checkPathId, itemHref } from "../lib/ids";
+import { fromDay } from "../components/home/format";
 
 test.skip(({ isMobile }) => isMobile, "runs in Node: the desktop run is enough");
 
@@ -40,6 +41,17 @@ test("prices aren't math, math is", () => {
   expect(math("between $5 and $10 million")).toBe(0);
   expect(math("costs $20,000 or $30,000")).toBe(0);
   expect(math("Evo$^2$ at $\\sim$10 ms, $x$ and $y$")).toBe(4);
+  expect(math("Priced at $3/$15 per million tokens, or $0.0025-$0.298 per clip")).toBe(0);
+  expect(math("$\\pm$3%, $>$90%, $2^{10}$ and $32$--$52%$")).toBe(5); // a digit after math
+  const priced = MathText({ text: "Costs \\$1.50 per hour and runs 2$\\times$ faster" });
+  expect(priced[0]).toBe("Costs $1.50 per hour and runs 2"); // \\$ shows as a dollar
+  expect(priced.filter((part) => typeof part !== "string")).toHaveLength(1);
+});
+
+test("a huge LaTeX box is capped", () => {
+  const html = MathText({ text: "$\\rule{300em}{300em}$" })[1].props.dangerouslySetInnerHTML.__html;
+  expect(html).not.toContain("width:300em");
+  expect(html).toContain("border-right-width:10em");
 });
 
 test.describe("the API client on Cloud Run", () => {
@@ -110,4 +122,11 @@ test.describe("the API client on Cloud Run", () => {
     expect(await apiGet("/digest", { token: "user" })).toEqual({ status: 0, data: null });
     expect(calls).toEqual({ metadata: 1, api: 2 });
   });
+});
+
+test("an older front page pick says which day it is from; today's and newer ones don't", () => {
+  expect(fromDay({ day: "2026-11-20" }, "2026-11-23")).toBe("From Friday 20 November. ");
+  expect(fromDay({ day: "2026-11-23" }, "2026-11-23")).toBe("");
+  expect(fromDay({ day: "2026-11-24" }, "2026-11-23")).toBe(""); // a weekend's announcement
+  expect(fromDay({ day: null }, "2026-11-23")).toBe(""); // an example paper
 });

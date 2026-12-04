@@ -33,7 +33,8 @@ CREATE TABLE items (
     title        text NOT NULL,
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper'
 );
 CREATE TABLE chunks (
     chunk_id     text PRIMARY KEY,
@@ -171,7 +172,8 @@ DROP SCHEMA IF EXISTS blocks_test CASCADE;
 CREATE SCHEMA blocks_test;
 SET search_path = blocks_test, public;
 CREATE TABLE items (item_id text PRIMARY KEY, day date NOT NULL, title text NOT NULL,
-                    url text NOT NULL, published_at timestamptz NOT NULL, details jsonb);
+                    url text NOT NULL, published_at timestamptz NOT NULL, details jsonb,
+                    kind text NOT NULL DEFAULT 'paper', run_id text NOT NULL DEFAULT 'index-1');
 CREATE INDEX items_day ON items (day);
 CREATE TABLE chunks (chunk_id text PRIMARY KEY, item_id text NOT NULL REFERENCES items,
                      ord int NOT NULL, section_path text[] NOT NULL, text text NOT NULL,
@@ -207,7 +209,7 @@ def test_a_search_and_a_topic_read_one_days_chunks_whatever_the_days_loaded(days
         vector = str([1.0] + [0.0] * 1023)
         search_blocks = blocks(conn, search.SQL, {"vector": vector, "day": None, "limit": 50})
         topic = {"topic": "t", "vector": vector, "day": date(2026, 11, 1) + timedelta(days=days),
-                 "keep": 50}  # fmt: skip
+                 "run": "index-1", "keep": 50}  # fmt: skip
         topic_blocks = blocks(conn, home.TAG_AREA_SQL, topic)
         conn.execute("DROP SCHEMA blocks_test CASCADE")
     assert search_blocks < 1.5 * one_day and topic_blocks < 1.5 * one_day
