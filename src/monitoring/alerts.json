@@ -205,5 +205,42 @@
       "mimeType": "text/markdown",
       "content": "A user asked for the Gemini features, which are invite-only. One email an hour at most, however many asked.\n\n1. An admin (a Firebase uid in the repository variable `ADMIN_UIDS`) opens the site's `/admin` page and approves or declines each waiting request. Approving gives that user $10 of Gemini, paid by us.\n2. The same page shows what each user has spent: mind the MS4 cap (ADR 0036) before approving many."
     }
+  },
+  {
+    "displayName": "Rumi: daily run failed",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A run of the daily-run workflow ended without succeeding",
+        "conditionThreshold": {
+          "filter": "resource.type=\"workflows.googleapis.com/Workflow\" AND resource.label.workflow_id=\"daily-run\" AND metric.type=\"workflows.googleapis.com/finished_execution_count\" AND metric.label.status!=\"SUCCEEDED\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "600s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM",
+              "groupByFields": [
+                "metric.label.status"
+              ]
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 0,
+          "duration": "0s",
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "alertStrategy": {
+      "autoClose": "1800s"
+    },
+    "documentation": {
+      "subject": "Rumi: the daily run failed",
+      "mimeType": "text/markdown",
+      "content": "The morning's edition did not finish: the workflow `daily-run` ended ${metric.label.status}. The steps after a failed paper step were skipped; the comments still ran.\n\n1. Which steps failed or were skipped: `gcloud workflows executions list daily-run --location us-east4 --project rumi-ac215 --limit 1 --format 'value(name,error.payload)'`\n2. A step's errors: `gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=JOB AND severity>=ERROR' --project rumi-ac215 --freshness 1d`\n3. Fixed, or worth a retry: Actions > Daily run > Run workflow, with the edition's day. It resumes at the first step the edition hasn't finished. arXiv replaces its feed soon after midnight Eastern, so today's papers can be fetched until then.\n4. Say in the team chat what you found."
+    }
   }
 ]
