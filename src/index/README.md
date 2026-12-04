@@ -25,7 +25,7 @@ mv data/derived/figures/2026-10-09.jsonl data/derived/figures/arxiv/
 
 Two more modes change the model of every stored vector (next section): `--reembed` reads `chunks` and writes `chunks.embedding_next`, and `--switch` swaps the two vector columns.
 
-Every mode first brings an older database to the current layout ([below](#the-layout)).
+Every mode first brings an older database to the current layout ([below](#the-layout)); `--upgrade` does only that.
 
 ## Run
 
@@ -83,7 +83,7 @@ Measured inside 600 MB and 1 CPU (pgvector 0.8.5, Postgres 17, a laptop SSD), wi
 | One edition in `chunks` | 668 MB | 187 MB |
 | Loading one edition (`load()`, with 2 editions there) | 182 s | 6.1 s |
 
-**Upgrading an older database** happens on the first run of any mode, in one transaction: the HNSW index is dropped, `text_for_embedding` is split into `prefix` (every row must split, or nothing changes), the vectors become half precision (`embedding_next` too, with its model's name), and every item with chunks gets its vector. A second run only reads the catalog. On the example day plus 2 editions (99,749 chunks): 7.3 s, during which searches wait (the longest waited 7.5 s, under the API's 10 s limit; none failed), and `chunks` went from 1,482 MB to 417 MB. Today's API queries run unchanged on the new layout, through pgvector's implicit cast from `vector` to `halfvec`.
+**Upgrading an older database** happens on the first run of any mode (`--upgrade` alone needs no `embed`), in one transaction: the HNSW index is dropped, `text_for_embedding` is split into `prefix` (every row must split, or nothing changes), the vectors become half precision (`embedding_next` too, with its model's name), and every item with chunks gets its vector. A second run only reads the catalog. On the example day plus 2 editions (99,749 chunks): 7.3 s, during which searches wait (the longest waited 7.5 s, under the API's 10 s limit; none failed), and `chunks` went from 1,482 MB to 417 MB. Today's API queries run unchanged on the new layout, through pgvector's implicit cast from `vector` to `halfvec`.
 
 ## Configuration
 
@@ -121,7 +121,7 @@ Measured inside 600 MB and 1 CPU (pgvector 0.8.5, Postgres 17, a laptop SSD), wi
 - **Unit tests** (`tests/unit/`), with no network, database or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login.
 - **Tests on a real Postgres** (`tests/integration/`): the made-up day of `tests/day.py` loaded source by source, changing the model, and upgrading a database in the old layout. CI starts a throwaway database; locally they are skipped unless `TEST_DATABASE_URL` is set (the command is at the top of each file). Each test creates its own schema and drops it.
 
-`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (76% without).
+`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (75% without).
 
 - **Tested:**
   - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number; a chunk's prefix (none when its text alone was embedded), and a chunk whose embedded text is neither refused before it is embedded;
@@ -129,7 +129,7 @@ Measured inside 600 MB and 1 CPU (pgvector 0.8.5, Postgres 17, a laptop SSD), wi
   - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
   - `run_day` end to end: the schema first, then the live model's check, then the look for an older layout, then each source's lock on `chunks`, second check, `DELETE` and the inserts of its items, chunks (each with its vector), item vectors and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
   - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk or figure whose item is missing or whose id names another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code;
-  - the `--reembed` and `--switch` flags, which run instead of the day;
+  - the `--reembed`, `--switch` and `--upgrade` flags, which run instead of the day;
   - refusing a day when the live vectors come from another model;
   - on Postgres: the first day names the live model and writes one item vector per item with chunks, as half precision with no vector index; `--reembed` fills `embedding_next` from the rebuilt embedded text and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, computes the new model's item vectors, keeps the old ones, and makes a day indexed with the old model fail; `--switch` again goes back; an item whose chunks were deleted before the switch keeps only its old vector; `--reembed` deletes item vectors of a third model; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing; a `--switch` while a source is being embedded fails that source, which keeps its old rows, and leaves no vector of the old model under the new one's name; a `--switch` waits while a source is being loaded;
   - upgrading the old layout: every chunk kept, its vector the same to half precision and its embedded text rebuildable, no HNSW index, the column's model name kept (or the base model's if it had none), item vectors as the mean of each item's chunks, `embedding_next` upgraded too; a second upgrade rewrites nothing; one chunk whose embedded text can't be split stops it and changes nothing; the daily load upgrades first.

@@ -80,8 +80,7 @@ def db(monkeypatch):
 
 
 def upgrade() -> None:
-    with main.connect() as conn:
-        main.prepare(conn)
+    main.upgrade_only()  # --upgrade
 
 
 def layout(db) -> dict:

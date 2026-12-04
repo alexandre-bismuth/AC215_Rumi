@@ -559,9 +559,11 @@ def test_the_flags_run_reembed_or_switch_instead_of_the_day(monkeypatch):
     monkeypatch.setattr(main, "run_day", lambda day: calls.append("day") or [])
     monkeypatch.setattr(main, "reembed", lambda: calls.append("reembed"))
     monkeypatch.setattr(main, "switch", lambda: calls.append("switch"))
+    monkeypatch.setattr(main, "upgrade_only", lambda: calls.append("upgrade"))
     main.main(["--reembed"])
     main.main(["--switch"])
-    assert calls == ["reembed", "switch"]  # no RUMI_DAY needed
+    main.main(["--upgrade"])
+    assert calls == ["reembed", "switch", "upgrade"]  # no RUMI_DAY needed
 
 
 def test_a_day_is_not_indexed_into_another_models_vectors():

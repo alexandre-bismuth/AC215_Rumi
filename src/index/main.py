@@ -18,6 +18,7 @@ the others out: the run loads the rest, then fails.
                                  # a second column (embedding_next); the live one is untouched
     python main.py --switch      # swap the two columns: the new vectors go live in one step,
                                  # with the item vectors recomputed from them
+    python main.py --upgrade     # only bring an older database to the current layout (README)
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
 time as embed's traffic and the API's model move (embed's README). --switch again goes back.
@@ -386,6 +387,13 @@ def prepare(conn) -> None:
     upgrade(conn)
 
 
+def upgrade_only() -> None:
+    """--upgrade: the layout brought up to date, and nothing else: no embedding, no GPU."""
+    with connect() as conn:
+        prepare(conn)
+        conn.commit()
+
+
 def connect() -> psycopg.Connection:
     return psycopg.connect(DATABASE_URL, password=Path(PASSWORD_FILE).read_text().strip())
 
@@ -653,7 +661,7 @@ def switch() -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The day in RUMI_DAY, or --reembed or --switch (docstring above). argv: the command line's
+    """The day in RUMI_DAY, or --reembed, --switch or --upgrade (docstring above). argv: the command line's
     flags (sys.argv[1:] when run); none if not given, as in the tests."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
@@ -663,11 +671,14 @@ def main(argv: list[str] | None = None) -> None:
         "--reembed", action="store_true", help="every chunk again, into embedding_next"
     )
     mode.add_argument("--switch", action="store_true", help="swap embedding and embedding_next")
+    mode.add_argument("--upgrade", action="store_true", help="only update an older layout")
     args = parser.parse_args(argv or [])
     if args.reembed:
         reembed()
     elif args.switch:
         switch()
+    elif args.upgrade:
+        upgrade_only()
     else:
         not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
         if not_loaded:
