@@ -235,7 +235,7 @@ def test_an_account_error_ends_the_run_and_the_rest_wait(db, status, name):
     assert resend.recipients()[1:] == ["ny", "paris", "tokyo"]
 
 
-def test_a_refused_email_is_not_tried_again_that_week(db):
+def test_a_refused_email_is_not_tried_again_that_day(db):
     three_zones(db)
     resend = Resend((422, {"name": "validation_error"}))
     assert run(MONDAY, resend) == 1  # the alert

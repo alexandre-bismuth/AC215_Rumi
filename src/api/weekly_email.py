@@ -119,7 +119,7 @@ def plain_text(items: list, unsubscribe: str) -> str:
 
 def send(client: httpx.Client, key: str, reader: dict, items: list) -> str:
     """Send one reader's email: "sent", "failed" (a later run tries again), "refused" (Resend
-    refused this email: not again this week) or "stop" (nothing more can be sent: the run ends)."""
+    refused this email: not again that day) or "stop" (nothing more can be sent: the run ends)."""
     query = unsubscribe_query(reader["user_id"])
     link = f"{APP_URL}/unsubscribe{query}"
     day: date = reader["local_day"]
