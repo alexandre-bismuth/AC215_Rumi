@@ -687,3 +687,16 @@ def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(
     assert main.run_day(DAY) == []
     assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]
     assert str(np.load(file)["model"]) == main.LABEL
+
+
+def test_a_vectors_file_that_cannot_be_written_does_not_stop_the_load(arxiv_day, fake_db, data_dir,
+                                                                       caplog):  # fmt: skip
+    (data_dir / "derived").mkdir(parents=True, exist_ok=True)
+    (data_dir / "derived" / "vectors").write_text("a file where the folder goes")
+    assert main.run_day(DAY) == []  # loaded all the same
+    assert "not written" in caplog.text
+    assert [o["table"] for o in saved_manifest(data_dir)["outputs"]] == [
+        "items",
+        "chunks",
+        "figures",
+    ]

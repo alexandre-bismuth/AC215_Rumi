@@ -329,3 +329,16 @@ def test_a_switch_waits_while_a_source_is_being_loaded(database, monkeypatch):
         main.reembed()
     main.switch()
     assert labels() == (NEW, BASE) and set(vectors("live")) == {1}
+
+
+def test_a_chunk_deleted_while_its_batch_is_embedded_is_skipped(database, monkeypatch):
+    class DeletingModel(NewModel):
+        def encode(self, texts, **options):  # meanwhile, the prune deletes one of them
+            with REAL_CONNECT(TEST_DATABASE_URL, options=SCHEMA_PATH, autocommit=True) as other:
+                other.execute("DELETE FROM chunks WHERE chunk_id = 'arxiv:2610.13672#c0002'")
+            return super().encode(texts, **options)
+
+    monkeypatch.setattr(main, "LABEL", NEW)
+    monkeypatch.setattr(main, "cpu_model", lambda: DeletingModel())
+    main.reembed()  # no ForeignKeyViolation
+    assert vectors("next") == [1] * 4  # the four chunks left

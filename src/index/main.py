@@ -652,14 +652,19 @@ def saved_vectors(source: str, day: date, chunks: list[Chunk], run: Run) -> list
 
 def save_vectors(source: str, day: date, chunks: list[Chunk], vectors: list, run: Run) -> None:
     """The vectors, in half precision as in the database, with their model and texts' checksum.
-    Written under another name, then renamed: a stopped write leaves no file that looks whole."""
+    Written under another name, then renamed: a stopped write leaves no file that looks whole. A
+    cache: a write that fails is logged, and the source loads all the same."""
     file = paths.vectors_file(source, day)
-    file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name(file.name + ".part")
-    with part.open("wb") as f:
-        np.savez(f, model=LABEL, texts=texts_digest(chunks),
-                 vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
-    part.replace(file)
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with part.open("wb") as f:
+            np.savez(f, model=LABEL, texts=texts_digest(chunks),
+                     vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
+        part.replace(file)
+    except OSError as error:
+        log.warning("%s: %s not written (%s): loading anyway", source, file, error)
+        return
     run.add_output(file)
 
 
@@ -779,6 +784,13 @@ SELECT c.chunk_id, concat_ws(E'\\n', c.prefix, c.text) FROM chunks c
 WHERE c.chunk_id > %s AND NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
 ORDER BY c.chunk_id LIMIT %s
 """
+# A batch's vectors, for the chunks still there: one deleted while the batch was embedded (the
+# prune, a day loaded again) is skipped. FOR KEY SHARE waits for a delete in progress, then sees it.
+INSERT_NEXT = f"""
+INSERT INTO {NEXT} (chunk_id, embedding)
+SELECT chunk_id, %s FROM chunks WHERE chunk_id = %s FOR KEY SHARE
+ON CONFLICT DO NOTHING
+"""
 MISSING = """
 SELECT count(*) FROM chunks c
 WHERE NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
@@ -825,10 +837,8 @@ def reembed() -> None:
         while rows := conn.execute(NEXT_BATCH, (after, REQUEST_SIZE)).fetchall():
             vectors = vectors_for([text for _, text in rows])
             with conn.cursor() as cur:
-                cur.executemany(
-                    f"INSERT INTO {NEXT} (chunk_id, embedding) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                    [(chunk_id, v) for v, (chunk_id, _) in zip(vectors, rows, strict=True)],
-                )
+                cur.executemany(INSERT_NEXT, [(v, chunk_id) for v, (chunk_id, _) in
+                                              zip(vectors, rows, strict=True)])  # fmt: skip
             conn.commit()
             done, after = done + len(rows), rows[-1][0]
             log.info("embedded %d/%d chunks", done, left)
