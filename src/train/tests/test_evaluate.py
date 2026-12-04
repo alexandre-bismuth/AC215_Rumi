@@ -139,16 +139,38 @@ def eval_row(profile_id, label, title, rated_at, item_id):
             "abstract": "abstract", "label": label, "rated_at": rated_at, "item_id": item_id}  # fmt: skip
 
 
-def test_main_writes_metrics_for_both_splits(tmp_path, monkeypatch):
-    rows = [
-        eval_row("a", 1, "graphs one", "2024-09-02", "arxiv:2409.00001"),
-        eval_row("a", 0, "speech one", "2024-09-03", "arxiv:2408.00002"),
-        eval_row("a", 1, "graphs two", "2024-10-01", "arxiv:2410.00003"),
-        eval_row("b", 0, "speech two", "2024-10-02", "arxiv:2410.00004"),
-        eval_row("b", 1, "graphs three", "2024-10-03", "arxiv:2410.00005"),
+def two_users(first, second):
+    """Two users' rows: the first has a 👎 from before the cutoff, so no fresh 👎."""
+    return [
+        eval_row(first, 1, "graphs one", "2024-09-02", "arxiv:2409.00001"),
+        eval_row(first, 0, "speech one", "2024-09-03", "arxiv:2408.00002"),
+        eval_row(first, 1, "graphs two", "2024-10-01", "arxiv:2410.00003"),
+        eval_row(second, 0, "speech two", "2024-10-02", "arxiv:2410.00004"),
+        eval_row(second, 1, "graphs three", "2024-10-03", "arxiv:2410.00005"),
     ]
-    for split in ("test", "val"):
-        (tmp_path / f"{split}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+
+
+def test_val_halves_are_fixed_and_about_even():
+    assert [evaluate.val_half(p) for p in "abcd"] == ["val2", "val2", "val1", "val1"]
+    ids = [f"scholar_inbox:{i}" for i in range(1000)]
+    assert 450 < sum(evaluate.val_half(p) == "val1" for p in ids) < 550
+
+
+def test_read_split_cuts_val_in_two_and_keeps_test_whole(tmp_path):
+    val = two_users("a", "b") + two_users("c", "d")  # a, b in val2; c, d in val1
+    (tmp_path / "val.jsonl").write_text("\n".join(json.dumps(r) for r in val))
+    (tmp_path / "test.jsonl").write_text("\n".join(json.dumps(r) for r in val))
+    val1, val2 = evaluate.read_split(tmp_path, "val1"), evaluate.read_split(tmp_path, "val2")
+    assert {r["profile_id"] for r in val1} == {"c", "d"}
+    assert {r["profile_id"] for r in val2} == {"a", "b"}
+    assert len(val1) + len(val2) == len(val) == len(evaluate.read_split(tmp_path, "test"))
+
+
+def test_main_writes_metrics_for_every_split(tmp_path, monkeypatch):
+    rows = two_users("a", "b")
+    (tmp_path / "test.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    val = rows + two_users("c", "d")  # a, b in val2; c, d in val1
+    (tmp_path / "val.jsonl").write_text("\n".join(json.dumps(r) for r in val))
     (tmp_path / "manifest.json").write_text(json.dumps({"params": {"cutoff": "2024-09-01"}}))
     loaded = []
     monkeypatch.setattr(
@@ -165,10 +187,12 @@ def test_main_writes_metrics_for_both_splits(tmp_path, monkeypatch):
     metrics = result["metrics"]["ndcg@5"]
     assert {"random", "bm25", "base", "fine_tuned", "fine_tuned_minus_base"} <= set(metrics)
     assert metrics["base"]["mean"] == 1.0  # the fake ranks every graphs paper first
-    val = result["splits"]["val"]
-    assert set(val["by_month"]) == {"2024-09", "2024-10"}
+    assert set(result["splits"]) == {"test", "val1", "val2"}  # no whole "val" to choose on
+    assert result["splits"]["val1"]["all"]["users"] == result["splits"]["val2"]["all"]["users"] == 2
+    val2 = result["splits"]["val2"]
+    assert set(val2["by_month"]) == {"2024-09", "2024-10"}
     # a's only 👎 is from 2024-08, before the cutoff: a has no fresh 👎 left, so only b counts.
-    assert val["fresh"]["users"] == 1
+    assert val2["fresh"]["users"] == 1
 
 
 def test_main_stops_when_no_user_can_be_scored(tmp_path, monkeypatch):

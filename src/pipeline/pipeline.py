@@ -7,6 +7,7 @@ Each step is a container that reads and writes gs://rumi-ac215-ml.
     uv run python pipeline.py                  # compile to pipeline.yaml only
     uv run python pipeline.py --run            # compile and submit to Vertex AI
     uv run python pipeline.py --run --snapshot 20261105-200   # reuse a snapshot, skip prepare
+    uv run python pipeline.py --run --train-image <registry>/train:<commit>   # images of a commit
 """
 
 import argparse
@@ -27,21 +28,26 @@ SERVICE_ACCOUNT = f"rumi-pipeline@{PROJECT}.iam.gserviceaccount.com"
 BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
 BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"  # same as embed and index
 
-# src/train/: one image for both steps, tagged with the commit it was built from.
-TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"
+# The images a run uses unless --train-image / --prepare-image name others. Each is tagged with
+# the commit it was built from: the pipeline runs the code inside the image, not the checkout, so
+# a change in src/train reaches a run only through a new image.
+TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"  # src/train/
 PREPARE_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/prepare-data:b187f58"  # src/prepare_data/
-# Each step's (image, command). An empty command uses the image's own entrypoint, which
-# takes the step's arguments.
-IMAGES = {
-    "prepare-data": (PREPARE_IMAGE, []),  # the image's entrypoint: python main.py
-    "train": (TRAIN_IMAGE, []),  # the image's entrypoint: python train.py
-    "evaluate": (TRAIN_IMAGE, ["python", "evaluate.py"]),
-}
 
 
-def step(name: str, args: list[str]):
-    """A pipeline step running IMAGES[name] with these arguments."""
-    image, command = IMAGES[name]
+def images(train_image: str, prepare_image: str) -> dict[str, tuple[str, list[str]]]:
+    """Each step's (image, command). train and evaluate share one image. An empty command uses
+    the image's own entrypoint, which takes the step's arguments."""
+    return {
+        "prepare-data": (prepare_image, []),  # the image's entrypoint: python main.py
+        "train": (train_image, []),  # the image's entrypoint: python train.py
+        "evaluate": (train_image, ["python", "evaluate.py"]),
+    }
+
+
+def step(name: str, args: list[str], images: dict[str, tuple[str, list[str]]]):
+    """A pipeline step running images[name] with these arguments."""
+    image, command = images[name]
 
     def component():
         return dsl.ContainerSpec(image=image, command=command or None, args=args)
@@ -85,9 +91,12 @@ def build(
     serving_image: str = "",
     flex_start: bool = False,
     steps: str = "all",
+    train_image: str = TRAIN_IMAGE,
+    prepare_image: str = PREPARE_IMAGE,
 ) -> dsl.graph_component.GraphComponent:
-    """steps: "all"; "no-register" to compare runs on val first; "register" to
+    """steps: "all"; "no-register" to compare runs first; "register" to
     register an existing run alone, once it has been chosen."""
+    step_images = images(train_image, prepare_image)
     data = f"{BUCKET}/training-data/{snapshot}/"
     model_dir = f"{BUCKET}/models/{run_id}/"
 
@@ -109,7 +118,7 @@ def build(
         if steps == "register":
             register_task()
             return
-        prepare_task = step("prepare-data", ["--out", data])() if prepare else None
+        prepare_task = step("prepare-data", ["--out", data], step_images)() if prepare else None
         if prepare_task:  # the default machine's size, written out: pandas over 765k ratings
             prepare_task.set_cpu_limit("4").set_memory_limit("16G")
 
@@ -138,6 +147,7 @@ def build(
                 "rumi",
                 *device,
             ],
+            step_images,
         )
         train_task = (on_l4(train, flex_start) if gpu else train)()
         # A failed attempt is run once more; it resumes from train's last checkpoint.
@@ -156,7 +166,7 @@ def build(
             f"{model_dir}metrics.json",
             *device,
         ]
-        evaluate = step("evaluate", eval_args)
+        evaluate = step("evaluate", eval_args, step_images)
         # embeds every test user's papers with two models: hours on a CPU at full size
         eval_task = (on_l4(evaluate, flex_start) if gpu else evaluate)().after(train_task)
         if not gpu:  # two models in memory, one after the other, as on the L4 machine
@@ -187,6 +197,8 @@ def main() -> None:
     parser.add_argument("--label", help="added to the run id, e.g. cap16")
     parser.add_argument("--no-register", action="store_true", help="stop after evaluate")
     parser.add_argument("--register", metavar="RUN_ID", help="register this existing run alone")
+    parser.add_argument("--train-image", default=TRAIN_IMAGE, help="train and evaluate's image")
+    parser.add_argument("--prepare-image", default=PREPARE_IMAGE, help="prepare-data's image")
     args = parser.parse_args()
     if args.flex_start and args.no_gpu:
         parser.error("--flex-start waits for an L4: it makes no sense with --no-gpu")
@@ -220,6 +232,8 @@ def main() -> None:
         flex_start=args.flex_start,
         serving_image=serving_image,
         steps=steps,
+        train_image=args.train_image,
+        prepare_image=args.prepare_image,
     )
     compiler.Compiler().compile(pipeline, "pipeline.yaml")
     print(f"run {run_id}: compiled pipeline.yaml")

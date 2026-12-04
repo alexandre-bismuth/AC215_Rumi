@@ -12,8 +12,17 @@ none), and this step loads them. Posts about these items are load_posts's.
 Re-running a day replaces each source's items of that day, with their chunks and figures, in one
 transaction, right after its chunks are embedded. One source's bad or missing file doesn't keep
 the others out: the run loads the rest, then fails.
+
+    python main.py               # the day in RUMI_DAY
+    python main.py --reembed     # every stored chunk again, with the model in EMBED_MODEL, into
+                                 # a second column (embedding_next); the live one is untouched
+    python main.py --switch      # swap the two columns: the new vectors go live in one step
+
+Changing the model: --reembed through an embed serving the new model, then --switch, at the same
+time as embed's traffic and the API's model move (embed's README). --switch again goes back.
 """
 
+import argparse
 import logging
 import os
 import sys
@@ -31,6 +40,7 @@ import torch
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from pgvector.psycopg import register_vector
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl
@@ -47,6 +57,9 @@ BASE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
 BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 MODEL = os.environ.get("EMBED_MODEL") or BASE_MODEL  # unset or empty: the base model
 MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION") or BASE_REVISION
+# How a vector column names its model, in a comment on the column: the same "model@revision" as
+# the API's search.EMBED_MODEL. A comment stays with its column when the column is renamed.
+LABEL = f"{MODEL}@{MODEL_REVISION}"
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
@@ -170,9 +183,8 @@ def call(client: httpx.Client, method: str, path: str, **kwargs) -> dict:
     raise RuntimeError(f"embed {path} failed 3 times")
 
 
-def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]:
-    """One normalized vector per chunk, in the same order, from the embed service, plus its
-    /health (device, dtype, code version) for the manifest."""
+def check_embed(client: httpx.Client) -> dict:
+    """embed's /health, once it answers, if it serves MODEL at MODEL_REVISION."""
     start = time.perf_counter()
     # Also wakes the service: ~45 s when it has scaled to zero.
     health = call(client, "GET", "/health")
@@ -185,7 +197,13 @@ def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]
             f"embed serves {health['model']}@{health['model_revision']}, index expects "
             f"{MODEL}@{MODEL_REVISION}: set EMBED_MODEL and EMBED_MODEL_REVISION (embed's README)"
         )
+    return health
 
+
+def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]:
+    """One normalized vector per chunk, in the same order, from the embed service, plus its
+    /health (device, dtype, code version) for the manifest."""
+    health = check_embed(client)
     start = time.perf_counter()
     vectors = []
     for i in range(0, len(chunks), REQUEST_SIZE):
@@ -202,14 +220,19 @@ def log_speed(chunks: list[Chunk], seconds: float) -> None:
              len(chunks), tokens, seconds, len(chunks) / seconds, tokens / seconds)  # fmt: skip
 
 
-def embed(chunks: list[Chunk]) -> list:
-    """One normalized vector per chunk, in the same order, computed on CPU."""
+def cpu_model() -> SentenceTransformer:
     # float32, not the bfloat16 the model is saved in: most CPUs (Apple M1, many x86) have no
     # bfloat16 support, and PyTorch's fallback was ~500x slower in our tests.
     model = SentenceTransformer(
         MODEL, revision=MODEL_REVISION, device="cpu", model_kwargs={"dtype": torch.float32}
     )
     model.max_seq_length = MAX_TOKENS
+    return model
+
+
+def embed(chunks: list[Chunk]) -> list:
+    """One normalized vector per chunk, in the same order, computed on CPU."""
+    model = cpu_model()
     # Documents are embedded as they are; only queries get Qwen3's instruction prefix.
     start = time.perf_counter()
     vectors = model.encode(
@@ -220,6 +243,41 @@ def embed(chunks: list[Chunk]) -> list:
     )
     log_speed(chunks, time.perf_counter() - start)
     return list(vectors)
+
+
+COLUMN_LABEL = """
+SELECT col_description('chunks'::regclass, attnum) FROM pg_attribute
+WHERE attrelid = 'chunks'::regclass AND attname = %s AND NOT attisdropped
+"""
+
+
+def column_model(conn, column: str) -> str | None:
+    """The model a vector column of chunks holds (its comment); None if unnamed or missing."""
+    row = conn.execute(COLUMN_LABEL, (column,)).fetchone()
+    return row[0] if row else None
+
+
+def name_column_model(conn, column: str, label: str) -> None:
+    # COMMENT takes no query parameters, so the label is quoted as a literal here.
+    query = sql.SQL("COMMENT ON COLUMN chunks.{} IS {}")
+    conn.execute(query.format(sql.Identifier(column), sql.Literal(label)))
+
+
+class OtherLiveModel(RuntimeError):
+    """The live vectors come from another model than the one index is set to."""
+
+
+def check_live_model(conn) -> None:
+    """Stop before a day's vectors would join live vectors of another model. The first day
+    indexed names the model (databases made before the names: the base model's day)."""
+    live = column_model(conn, "embedding")
+    if live is None:
+        name_column_model(conn, "embedding", LABEL)
+    elif live != LABEL:
+        raise OtherLiveModel(
+            f"the database's vectors come from {live}, index is set to {LABEL}: set EMBED_MODEL "
+            "and EMBED_MODEL_REVISION to the live model (embed's README)"
+        )
 
 
 def connect() -> psycopg.Connection:
@@ -287,6 +345,12 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
     """Replace the source's items of the day, with their chunks and figures. One transaction:
     readers see the old ones or the new ones, never half."""
     with conn.transaction(), conn.cursor() as cur:
+        # The live model again, under a lock on chunks that --switch waits for (it renames the
+        # columns under ACCESS EXCLUSIVE): a switch since the run's first check is seen here, and
+        # none can come before the inserts. Explicit, since the DELETE below locks chunks only
+        # when it deletes rows. ROW EXCLUSIVE, as the inserts take anyway: searches don't wait.
+        cur.execute("LOCK TABLE chunks IN ROW EXCLUSIVE MODE")
+        check_live_model(conn)
         # The source's day (re-runs), and any of these items loaded under another day. Their
         # chunks and figures go with them (ON DELETE CASCADE).
         cur.execute("DELETE FROM items WHERE (day = %s AND source = %s) OR item_id = ANY(%s)",
@@ -327,9 +391,11 @@ def run_day(day: date) -> list[str]:
     embed_down = False
     with connect() as conn:
         conn.execute(SCHEMA)
+        check_live_model(conn)  # before any source, outside their try: another model stops all
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values
-        # Ends the transaction those opened: each source's below is then its own, committed
-        # when it ends, not a savepoint of one transaction kept open for the whole run.
+        # Ends the transaction those opened, keeping the live model's name on a first run: each
+        # source's below is then its own, committed when it ends, not a savepoint of one
+        # transaction kept open for the whole run.
         conn.commit()
         for source in sources:
             try:
@@ -341,6 +407,13 @@ def run_day(day: date) -> list[str]:
                     raise ValueError("embed failed earlier in this run")
                 vectors = embed_source(chunks, run) if chunks else []
                 load(conn, source, day, items, chunks, vectors, figures, run.run_id)
+            # A --switch since the run's first check (load checks again): this source keeps its
+            # old rows, and the ones after it fail the same way. Before EMBED_ERRORS, which
+            # would take it for embed failing.
+            except OtherLiveModel as error:
+                log.error("%s not loaded: %s", source, error)
+                failed.append(source)
+                continue
             # The sources loaded before stay; a source with nothing to embed still loads.
             except EMBED_ERRORS as error:
                 log.error("%s not loaded: embed failed: %s", source, error)
@@ -370,13 +443,126 @@ def run_day(day: date) -> list[str]:
     return failed
 
 
-def main() -> None:
+NEXT_BATCH = """
+SELECT chunk_id, text_for_embedding FROM chunks WHERE embedding_next IS NULL
+ORDER BY chunk_id LIMIT %s
+"""
+
+
+def reembed() -> None:
+    """Every stored chunk embedded again with MODEL, into chunks.embedding_next. Live searches
+    keep using chunks.embedding meanwhile. Chunks are read from the database (no day files), 256
+    at a time, each batch committed: a stopped run resumes where it was, and chunks of days
+    indexed meanwhile are picked up by running it again."""
+    run = Run("index", params={"mode": "reembed", "model": MODEL,
+                               "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
+    if EMBED_URL:
+        client = httpx.Client(base_url=EMBED_URL, auth=add_token, timeout=600)
+        health = check_embed(client)
+        run.params["embedder"] = {"url": EMBED_URL, "device": health["device"],
+                                  "gpu": health["gpu"], "code_version": health["git_commit"]}  # fmt: skip
+
+        def vectors_for(texts: list[str]) -> list:
+            body = {"texts": texts, "kind": "document"}
+            return list(np.array(call(client, "POST", "/embed", json=body)["vectors"], np.float32))
+    else:
+        model = cpu_model()
+        run.params["embedder"] = {"device": "cpu"}
+
+        def vectors_for(texts: list[str]) -> list:
+            return list(model.encode(texts, batch_size=BATCH_SIZE, normalize_embeddings=True))
+
+    with connect() as conn:
+        conn.execute(SCHEMA)
+        conn.execute(
+            f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next vector({DIMENSIONS})"
+        )
+        if column_model(conn, "embedding_next") != LABEL:  # empty, or another model's: start over
+            conn.execute("UPDATE chunks SET embedding_next = NULL")
+            name_column_model(conn, "embedding_next", LABEL)
+        conn.commit()
+        register_vector(conn)
+        query = "SELECT count(*) FROM chunks WHERE embedding_next IS NULL"
+        (left,) = conn.execute(query).fetchone()
+        log.info("%d chunks to embed with %s", left, LABEL)
+        done, start = 0, time.perf_counter()
+        while rows := conn.execute(NEXT_BATCH, (REQUEST_SIZE,)).fetchall():
+            vectors = vectors_for([text for _, text in rows])
+            with conn.cursor() as cur:
+                cur.executemany("UPDATE chunks SET embedding_next = %s WHERE chunk_id = %s",
+                                [(v, chunk_id) for v, (chunk_id, _) in zip(vectors, rows, strict=True)])  # fmt: skip
+            conn.commit()
+            done += len(rows)
+            log.info("embedded %d/%d chunks", done, left)
+    log.info("re-embedded %d chunks in %.0f s", done, time.perf_counter() - start)
+    run.outputs.append({"table": "chunks", "column": "embedding_next", "records": done})
+    log.info("wrote %s", run.save())
+
+
+SWAP = """
+DROP INDEX IF EXISTS chunks_embedding;
+ALTER TABLE chunks ALTER COLUMN embedding DROP NOT NULL;
+ALTER TABLE chunks RENAME COLUMN embedding TO embedding_swap;
+ALTER TABLE chunks RENAME COLUMN embedding_next TO embedding;
+ALTER TABLE chunks RENAME COLUMN embedding_swap TO embedding_next;
+ALTER TABLE chunks ALTER COLUMN embedding SET NOT NULL;
+"""
+HNSW = (
+    "CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops)"
+)
+
+
+def switch() -> None:
+    """Swap chunks.embedding and chunks.embedding_next: the re-embedded vectors go live, the old
+    ones are kept for going back. One transaction, then the HNSW index is rebuilt on the new
+    live column only: two would not fit in the database's memory. Meanwhile searches compare
+    every chunk of the day exactly, which is what Postgres does at one day's size anyway."""
+    with connect() as conn:
+        live, new = column_model(conn, "embedding"), column_model(conn, "embedding_next")
+        if new is None:
+            raise RuntimeError("no re-embedded vectors to switch to: run --reembed first")
+        if live is None:
+            raise RuntimeError(
+                "the live vectors' model is unknown: index a day first, which names it"
+            )
+        conn.commit()  # ends the reads' transaction: the swap below is its own, and so is its lock
+        with conn.transaction():
+            # No day can be indexed between the count and the swap.
+            conn.execute("LOCK TABLE chunks IN ACCESS EXCLUSIVE MODE")
+            query = "SELECT count(*) FROM chunks WHERE embedding_next IS NULL"
+            if missing := conn.execute(query).fetchone()[0]:
+                raise RuntimeError(
+                    f"{missing} chunks have no {new} vector yet: run --reembed again"
+                )
+            conn.execute(SWAP)
+        log.info("live: %s (was %s, kept in embedding_next: --switch again goes back)", new, live)
+        start = time.perf_counter()
+        conn.execute(HNSW)
+        conn.commit()
+        log.info("HNSW index rebuilt in %.0f s", time.perf_counter() - start)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """The day in RUMI_DAY, or --reembed or --switch (docstring above). argv: the command line's
+    flags (sys.argv[1:] when run); none if not given, as in the tests."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
-    not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
-    if not_loaded:
-        sys.exit(f"not loaded: {', '.join(not_loaded)}")  # exit code 1, so the run shows as failed
+    parser = argparse.ArgumentParser(description="Embed chunks into Postgres (docstring above)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--reembed", action="store_true", help="every chunk again, into embedding_next"
+    )
+    mode.add_argument("--switch", action="store_true", help="swap embedding and embedding_next")
+    args = parser.parse_args(argv or [])
+    if args.reembed:
+        reembed()
+    elif args.switch:
+        switch()
+    else:
+        not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
+        if not_loaded:
+            sys.exit(f"not loaded: {', '.join(not_loaded)}")  # exit code 1: the run shows as failed
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

@@ -60,7 +60,7 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 
 ## Serve a fine-tuned model
 
-`embed` serves the model its image was built with: `EMBED_MODEL` and `EMBED_MODEL_REVISION`, by default the base model at its pinned revision. `/health` reports both. `index` reads the same two settings and stops if `embed` serves another model, so the database never mixes vectors from two models.
+`embed` serves the model its image was built with: `EMBED_MODEL` and `EMBED_MODEL_REVISION`, by default the base model at its pinned revision. `/health` reports both. `index` reads the same two settings and stops if `embed` serves another model, or if the database's vectors come from another model, so the database never mixes vectors from two models.
 
 To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo root:
 
@@ -68,18 +68,15 @@ To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo 
    ```bash
    gcloud storage cp -r gs://rumi-ac215-ml/models/<run_id>/model src/embed/
    ```
-2. Build and deploy by hand as above, adding `--build-arg EMBED_MODEL=/app/embed/model --build-arg EMBED_MODEL_REVISION=<run_id>`. The automatic deploy builds the base model.
-3. Give `index` the same two settings, in `.env`: `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`.
-4. Re-index every day in the database (each needs its files in `data/`):
+2. Build and deploy by hand as above, adding `--build-arg EMBED_MODEL=/app/embed/model --build-arg EMBED_MODEL_REVISION=<run_id>` to the build and `--no-traffic --tag next` to the deploy. The new revision gets its own address (`https://next---embed-924630456969.us-east4.run.app`); live searches stay on the old one. The automatic deploy builds the base model.
+3. Re-embed the corpus through `next`, beside the live vectors, then switch ([`index`'s README](../index/README.md#changing-the-model)), moving `embed`'s traffic at the same time:
    ```bash
-   for day in $(docker compose exec -T db psql -U rumi -Atc "SELECT DISTINCT day FROM items"); do
-     docker compose run --rm --no-deps -e RUMI_DAY=$day index
-   done
+   gcloud run services update-traffic embed --region us-east4 --to-tags next=100
    ```
-   Until a day is done, searches on it compare vectors from two models.
+4. Give `index` the same two settings, `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`: in `.env` for runs by hand, and as the repository variables of the same names for the daily job ([`src/daily_run/jobs.py`](../daily_run/jobs.py)).
 5. Give the API the same two settings (`deploy-app.yml`): it recomputes the profile vectors it stored with another model.
 
-To go back: deploy without the two build arguments, remove the two lines from `.env`, and re-index.
+To go back: move the traffic back (`--to-revisions <old revision>=100`), run `index --switch` again (until the next daily load: [`index`'s README](../index/README.md#changing-the-model)), and remove the two settings.
 
 ## Measured
 
