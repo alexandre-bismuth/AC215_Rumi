@@ -492,17 +492,16 @@ def prepare(conn, check=None) -> None:
     conn.commit()
 
 
-# The weekday (Monday 0) of the edition on which --prune also builds the chunks' indexes again:
-# Saturday's, which has no papers, on a quiet morning. A b-tree page is reused only once empty, and
-# the vote passages left on old pages keep them from emptying: the indexes grew 5 MB a day in 12
-# simulated mornings. Rebuilding takes 5 s at 1 CPU, 81 s at the small machine's 0.2.
-REINDEX_WEEKDAY = 5
-
 # The items of older editions that still have chunks other than their vote passage: --prune
 # deletes those chunks. An item already pruned keeps its vote passage and isn't picked again.
 OLD_ITEMS = """
 SELECT DISTINCT item_id FROM chunks JOIN items USING (item_id)
 WHERE day < (SELECT day FROM passages_since) AND NOT vote_passage
+"""
+PRUNE = """
+DELETE FROM chunks c USING items i
+WHERE c.item_id = ANY(%s) AND NOT c.vote_passage
+  AND i.item_id = c.item_id AND i.day < (SELECT day FROM passages_since)
 """
 # The items of the editions that keep all their chunks (passages_since): every item while fewer
 # than KEEP_EDITIONS have papers.
@@ -532,17 +531,13 @@ def prune() -> int:
             # From all their chunks, before they go: no item loses its vector, and none is ever
             # computed again from its vote passage alone.
             save_item_vectors(conn, column_model(conn, "embedding"), items)
-            query = "DELETE FROM chunks WHERE item_id = ANY(%s) AND NOT vote_passage"
-            deleted = conn.execute(query, (items,)).rowcount
+            # The day checked again: an item loaded again under a newer day since keeps its chunks.
+            deleted = conn.execute(PRUNE, (items,)).rowcount
         conn.commit()
         # The space the deleted rows took goes to the next load, and the planner's statistics
         # follow the smaller table (VACUUM runs outside a transaction). No index to rebuild.
         conn.autocommit = True
         conn.execute("VACUUM (ANALYZE) chunks")
-        if newest and newest.weekday() == REINDEX_WEEKDAY:
-            # CONCURRENTLY: searches and loads go on meanwhile.
-            conn.execute("REINDEX TABLE CONCURRENTLY chunks")
-            run.params["reindexed"] = True
     log.info("deleted %d chunks of the editions before %s (newest %d with papers kept)",
              deleted, since or "none", KEEP_EDITIONS)  # fmt: skip
     run.outputs.append({"table": "chunks", "deleted": deleted})
