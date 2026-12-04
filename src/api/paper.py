@@ -1,4 +1,4 @@
-"""The paper page's related papers.
+"""The item page's related papers and its discussion (below).
 
 A paper's vector is the average of its chunks' vectors, already in the index, so this needs no call
 to embed. Related papers are the same day's papers whose vectors are closest (cosine). Tried on the
@@ -26,7 +26,6 @@ from users import get_current_user
 
 log = logging.getLogger("paper")
 router = APIRouter()
-CurrentUser = Annotated[User, Depends(get_current_user)]
 
 LIMIT = 3
 # Below this, papers looked unrelated (4 papers of the example day, 11/26).
@@ -62,32 +61,27 @@ CREATE TABLE IF NOT EXISTS item_discussions (
     item_id    text PRIMARY KEY,
     summary    text NOT NULL CHECK (char_length(summary) <= 700),
     post_ids   text[] NOT NULL,               -- sorted
-    model      text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    model      text NOT NULL
 );
 """
 # The posts about an item, each once whatever its relations, most liked first, then newest.
 POSTS_SQL = """
-SELECT p.post_id, p.source, p.kind, p.title, p.text, p.url, p.published_at, p.details
+SELECT p.post_id, p.source, p.title, p.text, p.url, p.published_at, p.details
 FROM posts p WHERE p.post_id IN (SELECT src_item FROM item_links WHERE dst_item = %s)
 ORDER BY coalesce((p.details ->> 'points')::int, 0) DESC, p.published_at DESC, p.post_id
 """
 STORE_SQL = """
 INSERT INTO item_discussions (item_id, summary, post_ids, model) VALUES (%s, %s, %s, %s)
 ON CONFLICT (item_id) DO UPDATE
-SET summary = EXCLUDED.summary, post_ids = EXCLUDED.post_ids, model = EXCLUDED.model,
-    created_at = now()
+SET summary = EXCLUDED.summary, post_ids = EXCLUDED.post_ids, model = EXCLUDED.model
 """
 
 # A summary needs the words of at least this many people: on the week of 11/17 to 11/23, 149 of
 # the 179 discussed papers had one person's words, mostly a feed restating the paper, and a
 # summary of one post only says it again above it.
 MIN_PEOPLE = 2
-# The sites posts come from, as shown; other sites show as their item sources' names (models.py).
-SITES = {"hn": "Hacker News", "bluesky": "Bluesky"}
 POSTS_SENT = 40  # the most liked; the most any paper had that week was 10
 POST_CHARS = 1_500  # of a post's text sent: a Bluesky post has at most 300
-SUMMARY_CHARS = 700  # the prompt asks for 600
 
 DISCUSSION_PROMPT = """You write the discussion section of a research digest's page about one \
 item (a paper or an announcement). You get its title and the posts people wrote about it on \
@@ -142,11 +136,9 @@ class Post(BaseModel):
     id: str  # "hn:50065692"
     source: str  # "hn"
     source_name: str  # "Hacker News"
-    kind: str  # "post"
     title: str  # "" for a comment (Bluesky)
     text: str  # what the person wrote; "" for a bare link
     url: str  # the post's own page
-    link: str  # what it links to
     author: str | None
     points: int | None
     comments: int | None
@@ -172,9 +164,8 @@ def posts_about(item_id: str) -> list[Post]:
             rows = conn.execute(POSTS_SQL, (item_id,)).fetchall()
     except psycopg.errors.UndefinedTable:
         return []
-    return [Post(id=r["post_id"], source=r["source"], source_name=SITES.get(r["source"]) or name_of(r["source"]),
-                 kind=r["kind"], title=r["title"], text=r["text"],
-                 url=r["details"].get("discussion_url") or r["url"], link=r["url"],
+    return [Post(id=r["post_id"], source=r["source"], source_name=name_of(r["source"]),
+                 title=r["title"], text=r["text"], url=r["details"].get("discussion_url") or r["url"],
                  author=r["details"].get("author"), points=r["details"].get("points"),
                  comments=r["details"].get("comments"), published_at=r["published_at"])
             for r in rows]  # fmt: skip
@@ -225,25 +216,23 @@ def discussion(item_id: str) -> Discussion:
 def write_summary(item_id: str) -> None:
     """Have Gemini write how people reacted to an item, charged to the platform, and keep it: one
     call, claimed just before it, only when no summary was written from its current posts."""
-    posts = posts_about(item_id)
-    ids = sorted(p.id for p in posts)
-    key = failure_key(item_id, ids)
     found = search_client.get_items([item_id])
-    if not found or people(posts) < MIN_PEOPLE:
-        return
     owner = uuid.uuid4()
-    if not home.claim([f"discussion:{item_id}"], owner):
-        return  # another call is writing it
+    if not found or not home.claim([f"discussion:{item_id}"], owner):
+        return  # not an item, or another call is writing it
     try:
-        if stored_summary(item_id, ids) is not None or home.failed([key]):
-            return  # written, or rejected for the last time, meanwhile
+        # Read once claimed, as the texts do: posts loaded or a call ended meanwhile are seen.
+        posts = posts_about(item_id)
+        ids = sorted(p.id for p in posts)
+        key = failure_key(item_id, ids)
+        if (people(posts) < MIN_PEOPLE or stored_summary(item_id, ids) is not None
+                or home.failed([key])):  # fmt: skip
+            return  # too few people, written, or rejected for the last time
         answer = llm.generate("suggest", prompt(found[0].title, posts), system=DISCUSSION_PROMPT,
                               schema=DISCUSSION_SCHEMA, max_output_tokens=llm.RESERVE_OUTPUT,
                               user_id=invites.PLATFORM)  # fmt: skip
         try:
-            summary = home.clean(json.loads(answer)["summary"])
-            if len(summary) > SUMMARY_CHARS:
-                raise ValueError("too long")
+            summary = home.clean(json.loads(answer)["summary"])  # too long: the table refuses it
             model = os.environ.get("SUGGEST_MODEL", "")
             with search.connect() as conn:
                 conn.execute(STORE_SQL, (item_id, summary, ids, model))
@@ -270,14 +259,14 @@ def related(item_id: str, user: Annotated[User, Depends(get_current_user)]) -> l
 
 
 @router.get("/items/{item_id}/discussion")
-def get_discussion(item_id: str, user: CurrentUser) -> Discussion:
+def get_discussion(item_id: str, user: home.CurrentUser) -> Discussion:
     """The posts about an item from every source, most liked first, and the summary of how people
     reacted once it is written. No posts: none, never an error."""
     return discussion(item_id)
 
 
 @router.post("/items/{item_id}/discussion")
-def post_discussion(item_id: str, user: CurrentUser) -> Discussion:
+def post_discussion(item_id: str, user: home.CurrentUser) -> Discussion:
     """Write the summary if it can be (GET's `pending`), then answer as GET."""
     write_summary(item_id)
     return discussion(item_id)
