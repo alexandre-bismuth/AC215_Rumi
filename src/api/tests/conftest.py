@@ -78,7 +78,7 @@ def fake_home(monkeypatch):
     saved papers by user (newest first), topics followed by user, each paper's topic ids, the ids a
     paper search finds, papers outside the front page's window, and the call writing each paper's texts."""
     data = SimpleNamespace(texts={}, saved={}, follows={}, on={}, matches=[], older=set(),
-                           claims={})  # fmt: skip
+                           claims={}, failures={})  # fmt: skip
 
     def save_paper(user, item_id):
         if item_id not in data.saved.setdefault(user.id, []):
@@ -105,6 +105,10 @@ def fake_home(monkeypatch):
         i: data.texts[i][2] for i in ids if len(data.texts.get(i, ())) == 3})  # fmt: skip
     monkeypatch.setattr(home, "store_announcement_texts",
                         lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
+    monkeypatch.setattr(home, "failed", lambda ids: {
+        i for i in ids if data.failures.get(i, 0) >= home.TEXT_TRIES})  # fmt: skip
+    monkeypatch.setattr(home, "record_failure", lambda ids: data.failures.update(
+        {i: data.failures.get(i, 0) + 1 for i in ids}))  # fmt: skip
     monkeypatch.setattr(home, "claim", claim)
     monkeypatch.setattr(home, "release", release)
     monkeypatch.setattr(home, "saved_ids", lambda user_id, ids=None: [

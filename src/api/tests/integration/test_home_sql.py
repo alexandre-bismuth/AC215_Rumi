@@ -286,6 +286,25 @@ def test_an_announcements_takeaways_are_kept_once(db, monkeypatch):
         home.store_announcement_texts([("lab:2", "H", "S.", ["One."])], "m")
 
 
+def test_rejected_answers_are_counted_per_item_across_copies_of_the_api(db):
+    home.record_failure(["lab:1", "lab:2"])
+    assert home.failed(["lab:1", "lab:2", "lab:3"]) == set()
+    home.record_failure(["lab:1"])
+    assert home.failed(["lab:1", "lab:2", "lab:3"]) == {"lab:1"}  # TEXT_TRIES = 2
+    assert home.failed([]) == set()
+    home.record_failure([])
+
+
+def test_the_tables_are_made_again_without_altering_item_texts(db):
+    """A later start finds the takeaways column and only reads the catalog: no ALTER, no lock."""
+    with TestClient(app):
+        pass
+    columns = db.execute("SELECT count(*) AS n FROM information_schema.columns WHERE "
+                         "table_schema = 'home_test' AND table_name = 'item_texts' AND "
+                         "column_name = 'takeaways'").fetchone()["n"]  # fmt: skip
+    assert columns == 1
+
+
 def test_an_announcements_text_is_its_chunks_in_order(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
     db.execute("INSERT INTO chunks VALUES ('arxiv:1#c0001', 'arxiv:1', 1, 'Second.', '[1,0,0]')")

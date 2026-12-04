@@ -119,7 +119,7 @@ export default async function ItemPage({ params }) {
             {/* An announcement's 3 or 4 takeaways, once Gemini has written them (home.py). */}
             {item.takeaways?.length > 0 && (
               <ul aria-label="Takeaways" className="flex max-w-[68ch] list-disc flex-col gap-1.5 pl-5">
-                {item.takeaways.map((point) => <li key={point}><MathText text={point} /></li>)}
+                {item.takeaways.map((point, i) => <li key={i}><MathText text={point} /></li>)}
               </ul>
             )}
             {/* <details> is collapsed until clicked: no JavaScript needed. */}

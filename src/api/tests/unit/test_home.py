@@ -187,7 +187,7 @@ def announcement(item_id="openai:news", text="A long announcement. " * 40) -> It
                 description="", abstract=text)  # fmt: skip
 
 
-WRITTEN = {"type": "release", "headline": " Lab releases a model. ", "summary": "It is open.",
+WRITTEN = {"headline": " Lab releases a model. ", "summary": "It is open.",
            "takeaways": ["One.", " Two. ", "Three.", "Four.", "Five."]}  # fmt: skip
 
 
@@ -208,8 +208,9 @@ def test_an_announcement_gets_its_headline_summary_and_takeaways(fake_home, monk
     four = ["One.", "Two.", "Three.", "Four."]
     kept = ("Lab releases a model", "It is open.", four)  # Gemini's type is not kept
     assert fake_home.texts["openai:news"] == kept
-    card = home.cards(ADA, [item.model_copy(update={"type": "release"})])[0]
-    assert (card.headline, card.type, card.takeaways) == ("Lab releases a model", "release", four)
+    card = home.cards(ADA, [item], takeaways=True)[0]  # the item page's card
+    assert (card.headline, card.takeaways) == ("Lab releases a model", four)
+    assert home.cards(ADA, [item])[0].takeaways == []  # the front page's: not sent
     assert home.cards(ADA, [paper()])[0].takeaways == []
 
 
@@ -262,7 +263,7 @@ def test_papers_and_announcements_are_written_in_their_own_calls(fake_home, monk
         if system == home.TEXTS_PROMPT:
             return json.dumps({"papers": [{"id": "arxiv:1", "headline": "H", "summary": "S."}]})
         if json.loads(contents)["title"] == "Broken":
-            raise ValueError("malformed")  # one failed call keeps the others' texts
+            return '{"headline": "cut sho'  # one rejected answer keeps the others' texts
         return json.dumps(WRITTEN)
 
     monkeypatch.setattr(llm, "generate", gemini)
@@ -278,6 +279,94 @@ def test_without_gemini_no_announcement_is_written(fake_home, monkeypatch):
 
     monkeypatch.setattr(llm, "generate", unavailable)
     assert home.write_texts([announcement()]) == 0
+
+
+@pytest.mark.parametrize("answer", [json.dumps(WRITTEN | {"takeaways": ["One.", "Two."]}),
+                                    "",  # a safety block: no text
+                                    '{"headline": "Lab releases', ])  # fmt: skip
+def test_a_rejected_answer_is_paid_for_at_most_twice(ada_with_profile, monkeypatch, answer):
+    """Ten page loads, each asking again: two calls, then the announcement keeps its fallback and
+    is no longer pending."""
+    calls = []
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: calls.append(1) or answer)
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
+    news = next(i for i in search_client.search("x", 13) if i.kind == "announcement")
+    news = news.model_copy(update={"abstract": "A long announcement. " * 40})
+    for _ in range(10):
+        home.write_texts([news])
+    assert len(calls) == home.TEXT_TRIES and ada_with_profile.claims == {}
+    monkeypatch.setattr(
+        search_client, "front", lambda *a, **k: (search_client._days(), [(news, 0.7, 0.0)])
+    )
+    assert news.id not in home.front_page(ADA).texts_pending
+
+
+def test_rejected_papers_are_paid_for_at_most_twice(fake_home, monkeypatch):
+    gemini = FakeGemini([{"id": "arxiv:1", "headline": "", "summary": "Empty headline."},
+                         {"id": "arxiv:2", "headline": "Fine", "summary": "Kept."}])  # fmt: skip
+    monkeypatch.setattr(llm, "generate", gemini)
+    for _ in range(10):
+        home.write_texts([paper("arxiv:1"), paper("arxiv:2")])
+    assert [[p["id"] for p in json.loads(c)] for _, c in gemini.calls] == [
+        ["arxiv:1", "arxiv:2"], ["arxiv:1"]]  # fmt: skip
+    assert fake_home.texts == {"arxiv:2": ("Fine", "Kept.")}
+
+
+def test_a_gemini_outage_is_not_counted_against_the_item(fake_home, monkeypatch):
+    def down(*args, **kwargs):
+        raise home.httpx.ConnectError("unreachable")
+
+    monkeypatch.setattr(llm, "generate", down)
+    for _ in range(3):
+        assert home.write_texts([announcement(), paper("arxiv:1")]) == 0
+    assert fake_home.failures == {}
+
+
+def test_a_nul_in_an_answer_is_dropped_and_a_refused_text_is_counted(fake_home, monkeypatch):
+    nul = WRITTEN | {"headline": "Lab\u0000 releases a model"}
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(nul))
+    assert home.write_announcement(announcement()) == 1
+    assert fake_home.texts["openai:news"][0] == "Lab releases a model"
+
+    def refused(rows, model):
+        raise home.psycopg.errors.CharacterNotInRepertoire("refused")
+
+    monkeypatch.setattr(home, "store_announcement_texts", refused)
+    assert home.write_announcement(announcement("openai:other")) == 0  # no 500
+    assert fake_home.failures == {"openai:other": 1}
+
+
+def test_each_announcement_is_claimed_just_before_its_call(fake_home, monkeypatch):
+    """A second page asks for the same three announcements during the first one's first call: of
+    the six asks, three calls are made, one per announcement."""
+    news = [announcement(f"openai:n{n}") for n in range(3)]
+    asked = []
+
+    def gemini(use, contents, **kwargs):
+        title = json.loads(contents)["title"]
+        asked.append(title)
+        if len(asked) == 1:
+            home.write_texts(news)  # the second page, while this call runs
+        return json.dumps(WRITTEN)
+
+    monkeypatch.setattr(home, "TEXT_CALLS", 1)  # one at a time, so the order is fixed
+    monkeypatch.setattr(llm, "generate", gemini)
+    home.write_texts(news)
+    assert len(asked) == 3 and set(fake_home.texts) == {a.id for a in news}
+
+
+def test_one_post_writes_at_most_four_announcements(fake_home, monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: calls.append(1) or json.dumps(WRITTEN))
+    assert home.write_texts([announcement(f"openai:n{n}") for n in range(6)]) == 4
+    assert len(calls) == home.ANNOUNCEMENTS_PER_POST == 4
+
+
+def test_the_announcement_answer_holds_three_or_four_points_and_no_type():
+    points = home.ANNOUNCEMENT_SCHEMA["properties"]["takeaways"]
+    assert (points["minItems"], points["maxItems"]) == (3, 4)
+    assert "type" not in home.ANNOUNCEMENT_SCHEMA["properties"]
+    assert "type:" not in home.ANNOUNCEMENT_PROMPT and "\\$1.50" in home.ANNOUNCEMENT_PROMPT
 
 
 def test_mock_search_matches_titles_and_authors_case_blind():

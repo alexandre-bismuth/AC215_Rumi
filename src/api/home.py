@@ -38,6 +38,7 @@ import google.auth.exceptions
 import httpx
 import invites
 import llm
+import psycopg
 import ranking
 import search as retrieval
 import search_client
@@ -77,8 +78,23 @@ CREATE TABLE IF NOT EXISTS item_texts (
 );
 
 -- An announcement's 3 or 4 takeaways, written with its headline and summary; NULL for a paper.
-ALTER TABLE item_texts ADD COLUMN IF NOT EXISTS takeaways text[]
-    CHECK (cardinality(takeaways) BETWEEN 3 AND 4);
+-- Added only where missing: ALTER TABLE locks the table even when it has nothing to do, and every
+-- copy of the API runs this at startup.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'item_texts' AND column_name = 'takeaways') THEN
+        ALTER TABLE item_texts ADD COLUMN takeaways text[]
+            CHECK (cardinality(takeaways) BETWEEN 3 AND 4);
+    END IF;
+END $$;
+
+-- How many of Gemini's answers for an item were rejected (malformed, out of bounds, blocked):
+-- after TEXT_TRIES, no call is made for it again and it keeps its fallback texts.
+CREATE TABLE IF NOT EXISTS item_text_failures (
+    item_id   text PRIMARY KEY,
+    failures  int NOT NULL,
+    failed_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- The papers whose texts a call to Gemini is writing now, so two pages opened at once don't pay
 -- twice, whichever copies of the API serve them. A call deletes its claims when it ends.
@@ -221,12 +237,12 @@ TEXTS_SCHEMA = {
     "required": ["papers"],
 }
 
-# For Gemini: an announcement's headline, summary and takeaways, from its own text only. The
-# prompt also asks for a type, as measured; it isn't kept: the source step stores the type.
-# Tuned on 18 real announcements, then run on 19 it had never seen: the 65 numbers it stated were
-# all in the source text (numbers only were checked); about 25 s and 2.5 cents an announcement.
+# For Gemini: an announcement's headline, summary and takeaways, from its own text only. Tuned on
+# 18 real announcements, then run on 19 it had never seen: the 65 numbers it stated were all in
+# the source text (numbers only were checked); about 25 s and 2.5 cents an announcement. Changed
+# since: no type (the source step stores it, in items.details), and literal dollars as \$, so a
+# price and math in one point both render.
 ANNOUNCEMENT_PROMPT = """You write the front page of a daily digest of AI research news, for researchers who skim it in the morning. You get one announcement from a lab or a company: its source, its title and its full text. Most readers will never open the post, so what you write must stand in for it. Write:
-- type: "research" (a result, a paper, a method, an evaluation), "release" (a model, a product, a dataset, a tool made available), "policy" (a position, a safety or governance statement), "customer" (a customer story, a partnership, an event, an interview) or "other".
 - headline: what was found, released or decided, as a news headline: a subject and a verb in the present tense, plain words, at most 90 characters. Say the result rather than rewording the title. If it carries a number, the number must be the main result, and the headline must say what it measures. No hype ("groundbreaking", "revolutionary", "most capable", "uniquely", "first-ever"), no question, no colon, no full stop at the end.
 - summary: one sentence that adds what the headline leaves out, such as the method, the data or the main number, at most 160 characters.
 - takeaways: 3 or 4 points a researcher would repeat to a colleague, each one full sentence of at most 125 characters, in this order:
@@ -235,17 +251,15 @@ ANNOUNCEMENT_PROMPT = """You write the front page of a daily digest of AI resear
   3. If it matters to the reader: how it works in one line, or what is available and how (weights, API, code, paper, licence, price, date).
   4. The main limit or caveat, if the text itself states one. Leave this point out rather than invent one.
   One idea per point, and at most two numbers in a point. A point never repeats the headline or the summary. When the text lists many methods, features or partners, don't list them: say what they have in common and give the strongest one.
-Use only what the text says: never add a number, a name or a claim that isn't in it. Report the company's claims as its claims when they can't be checked from the text ("OpenAI says ..."). Keep the announcement's own names for models, datasets and benchmarks, but explain in a few words any name a reader wouldn't know. Leave out thanks, quotes from executives, calls to action and anything that sells rather than informs: the same ban on hype holds for the summary and the points. When the announcement is about an event (a suspension, a return, a decision), the first point says what happened and when. Write any math as LaTeX between $ signs."""
-ANNOUNCEMENT_TYPES = ["research", "release", "policy", "customer", "other"]
+Use only what the text says: never add a number, a name or a claim that isn't in it. Report the company's claims as its claims when they can't be checked from the text ("OpenAI says ..."). Keep the announcement's own names for models, datasets and benchmarks, but explain in a few words any name a reader wouldn't know. Leave out thanks, quotes from executives, calls to action and anything that sells rather than informs: the same ban on hype holds for the summary and the points. When the announcement is about an event (a suspension, a return, a decision), the first point says what happened and when. Write any math as LaTeX between $ signs, and a dollar sign that is not math as \\$ (\\$1.50 per hour)."""
 ANNOUNCEMENT_SCHEMA = {
     "type": "object",
     "properties": {
-        "type": {"type": "string", "enum": ANNOUNCEMENT_TYPES},
         "headline": {"type": "string"},
         "summary": {"type": "string"},
-        "takeaways": {"type": "array", "items": {"type": "string"}},
+        "takeaways": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 4},
     },
-    "required": ["type", "headline", "summary", "takeaways"],
+    "required": ["headline", "summary", "takeaways"],
 }
 # Nothing is written from less of an announcement's text: such a page holds a title and a link,
 # not an announcement (2 of the 19 unseen pages above had 47 and 76 characters).
@@ -254,6 +268,19 @@ ANNOUNCEMENT_MAX_CHARS = 24_000  # of its text sent, as measured: ~6,000 tokens
 TAKEAWAY_CHARS = 300  # the prompt asks for 125; the longest measured was 126
 # Calls to Gemini at once for one page: two at once passed the rate limit where six did not.
 TEXT_CALLS = 2
+# Announcements one POST /digest/texts writes; the next load takes the rest. With TEXT_CALLS at
+# once, the papers' call and 4 announcements take 3 rounds of the slowest measured call (25 s):
+# 75 s, under the page's 90 s wait for the API (frontend/lib/api.js).
+ANNOUNCEMENTS_PER_POST = 4
+# Rejected answers after which an item is not asked for again: each was paid for, and a page
+# load or a replayed POST would otherwise pay again forever.
+TEXT_TRIES = 2
+FAILED_SQL = "SELECT item_id FROM item_text_failures WHERE item_id = ANY(%s) AND failures >= %s"
+FAILURE_SQL = """
+INSERT INTO item_text_failures (item_id, failures) SELECT unnest(%s::text[]), 1
+ON CONFLICT (item_id) DO UPDATE
+SET failures = item_text_failures.failures + 1, failed_at = now()
+"""
 # An announcement's texts, over a paper's kind of texts (headline and summary only), never over
 # its own.
 ANNOUNCEMENT_TEXTS_SQL = """
@@ -422,6 +449,26 @@ def store_announcement_texts(rows: list[tuple[str, str, str, list[str]]], model:
             conn.execute(ANNOUNCEMENT_TEXTS_SQL, (*row, model))
 
 
+def failed(item_ids: list[str]) -> set[str]:
+    """The items among these whose answers were rejected TEXT_TRIES times: not asked for again."""
+    if not item_ids:
+        return set()
+    with retrieval.connect() as conn:
+        return {row["item_id"] for row in conn.execute(FAILED_SQL, (item_ids, TEXT_TRIES))}
+
+
+def record_failure(item_ids: list[str]) -> None:
+    """Count one more rejected answer for each of these items."""
+    if item_ids:
+        with retrieval.connect() as conn:
+            conn.execute(FAILURE_SQL, (item_ids,))
+
+
+def clean(text: str) -> str:
+    """An answer's text as kept: no NUL (Postgres refuses it in text), no outer spaces."""
+    return text.replace("\x00", "").strip()
+
+
 def claim(item_ids: list[str], owner: uuid.UUID) -> list[str]:
     """Claim these papers' texts for one call to Gemini (`owner`): the ids it got. A paper another
     call is writing is left out."""
@@ -535,12 +582,14 @@ def why(item: Item, topics: list[Topic]) -> str:
 
 
 def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None = None,
-          picks: bool = False) -> list[Card]:  # fmt: skip
+          picks: bool = False, takeaways: bool = False) -> list[Card]:  # fmt: skip
     """The papers as cards, with their texts, the user's vote and whether they saved them.
-    picks: they are the user's picks of the front page, so each says why."""
+    picks: they are the user's picks of the front page, so each says why. takeaways: with an
+    announcement's takeaways (its page shows them; the front page doesn't)."""
     ids = [item.id for item in items]
     written = texts(ids)
-    extra = announcement_texts([i.id for i in items if i.kind == "announcement"])
+    news = [i.id for i in items if i.kind == "announcement"]
+    extra = announcement_texts(news) if takeaways else {}
     votes = accounts.get_votes(user.id, ids)
     saved = set(saved_ids(user.id, ids))
     topics = topics or {}
@@ -577,10 +626,14 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     # The picks still showing their title as headline, which Gemini can write. The texts are
     # shared by every reader, so the platform pays for them, not this reader (invites.py): none
     # are pending once its limit for the day is spent.
-    gemini = llm.available("suggest", invites.PLATFORM)
-    # An announcement is also pending while it has no takeaways (texts written as a paper's).
-    pending = [c.id for c in shown if c.headline == c.title
-               or (c.kind == "announcement" and not c.takeaways)] if gemini else []  # fmt: skip
+    # An announcement is also pending while it has no takeaways (texts written as a paper's). An
+    # item whose answers were rejected TEXT_TRIES times is not: it keeps its fallback.
+    pending = []
+    if llm.available("suggest", invites.PLATFORM):
+        news = announcement_texts([c.id for c in shown if c.kind == "announcement"])
+        pending = [c.id for c in shown if c.headline == c.title
+                   or (c.kind == "announcement" and c.id not in news)]  # fmt: skip
+        pending = [i for i in pending if i not in failed(pending)]
     if source:
         shown = [c for c in shown if c.source == source]
     if topic:
@@ -589,86 +642,108 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
                      topics=counts, texts_pending=pending)  # fmt: skip
 
 
-# Gemini refused or is down (its errors, the network, the key), or answered malformed JSON.
-GEMINI_ERRORS = (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError,
-                 ValueError, KeyError, TypeError, AttributeError)  # fmt: skip
+# Gemini refused or is down (its errors, the network, the key): no answer, so nothing was paid and
+# nothing is counted against the item.
+GEMINI_ERRORS = (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.GoogleAuthError)
+# An answer that can't be kept: malformed or cut JSON, an empty (blocked) answer, missing fields,
+# or a text Postgres refuses. It was paid for, so it counts against the item (TEXT_TRIES).
+REJECTED = (ValueError, KeyError, TypeError, AttributeError, psycopg.Error)
 
 
 def write_texts(items: list[Item]) -> int:
     """Have Gemini write the missing texts of these items, charged to the platform, and keep them:
-    one call for the papers' headlines and summaries, one per announcement for its headline,
-    summary and takeaways, TEXT_CALLS at a time. Returns how many items were written; 0 without
-    Gemini, once the platform's limit for the day is spent, or when the calls fail, so the page
-    keeps its fallbacks."""
-    owner = uuid.uuid4()
-    claimed = claim([i.id for i in items], owner)
-    try:
-        # Read once the items are claimed: a call that just ended kept its texts before it
-        # released them, so they are seen here.
-        written = texts(claimed)
-        # An announcement is done once it has takeaways too, not with a paper's kind of texts.
-        news = [i.id for i in items if i.kind == "announcement" and i.id in written]
-        complete = set(written) - set(news) | set(announcement_texts(news))
-        todo = [i for i in items if i.id in claimed and i.id not in complete]
-        papers = [i for i in todo if i.kind != "announcement"]
-        calls = [lambda: write_papers(papers)] if papers else []
-        calls += [lambda a=a: write_announcement(a) for a in todo if a.kind == "announcement"]
-        with ThreadPoolExecutor(TEXT_CALLS) as pool:
-            return sum(pool.map(lambda call: call(), calls))
-    finally:
-        release(owner)
+    one call for the papers' headlines and summaries, one per announcement (at most
+    ANNOUNCEMENTS_PER_POST) for its headline, summary and takeaways, TEXT_CALLS at a time. Items
+    whose answers were rejected TEXT_TRIES times are left out. Returns how many items were
+    written; 0 without Gemini, once the platform's limit for the day is spent, or when the calls
+    fail, so the page keeps its fallbacks."""
+    todo = [i for i in items if i.id not in failed([i.id for i in items])]
+    papers = [i for i in todo if i.kind != "announcement"]
+    news = [i for i in todo if i.kind == "announcement"][:ANNOUNCEMENTS_PER_POST]
+    calls = [lambda: write_papers(papers)] if papers else []
+    calls += [lambda a=a: write_announcement(a) for a in news]
+    with ThreadPoolExecutor(TEXT_CALLS) as pool:
+        return sum(pool.map(lambda call: call(), calls))
 
 
 def write_papers(papers: list[Item]) -> int:
-    """Write these papers' headlines and summaries in one call; how many were kept."""
+    """Write these papers' headlines and summaries in one call, claimed just before it: how many
+    were kept."""
+    owner = uuid.uuid4()
+    claimed = claim([i.id for i in papers], owner)
     try:
-        sent = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in papers]
+        # Read once the papers are claimed: a call that just ended kept its texts before it
+        # released them, so they are seen here.
+        written = texts(claimed)
+        todo = [i for i in papers if i.id in claimed and i.id not in written]
+        if not todo:
+            return 0
+        sent = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
         # A cap, so the credit held before the call is its most: 13 headlines and summaries,
         # thinking included, take far less.
         answer = llm.generate("suggest", json.dumps(sent, ensure_ascii=False),
                               system=TEXTS_PROMPT, schema=TEXTS_SCHEMA,
                               max_output_tokens=llm.RESERVE_OUTPUT,
                               user_id=invites.PLATFORM)  # fmt: skip
-        wanted = {i.id for i in papers}
-        rows = [(p["id"], p["headline"].strip().rstrip("."), p["summary"].strip())
-                for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
-        rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
-        store_texts(rows, os.environ.get("SUGGEST_MODEL", ""))
+        wanted = {i.id for i in todo}
+        try:
+            rows = [(p["id"], clean(p["headline"]).rstrip("."), clean(p["summary"]))
+                    for p in json.loads(answer)["papers"] if p["id"] in wanted]  # fmt: skip
+            rows = [r for r in rows if 0 < len(r[1]) <= 200 and 0 < len(r[2]) <= 400]
+            store_texts(rows, os.environ.get("SUGGEST_MODEL", ""))
+        except REJECTED as error:
+            log.warning("texts not kept for %d papers: %s", len(todo), type(error).__name__)
+            rows = []
+        record_failure(sorted(wanted - {r[0] for r in rows}))  # missing or out of bounds
         return len(rows)
     except llm.Unavailable:  # no key, or the platform's day is spent (llm.NotAllowed)
         return 0
     except GEMINI_ERRORS as error:
         log.warning("texts not written for %d papers: %s", len(papers), type(error).__name__)
         return 0
+    finally:
+        release(owner)
 
 
 def write_announcement(item: Item) -> int:
-    """Write an announcement's headline, summary and takeaways from its text, in one call:
-    1 if they were kept. Nothing is asked for a text under ANNOUNCEMENT_MIN_CHARS."""
+    """Write an announcement's headline, summary and takeaways from its text, in one call,
+    claimed just before it: 1 if they were kept. Nothing is asked for a text under
+    ANNOUNCEMENT_MIN_CHARS."""
     text = body(item)
     if len(text) < ANNOUNCEMENT_MIN_CHARS:
         return 0
+    owner = uuid.uuid4()
+    if not claim([item.id], owner):
+        return 0  # another call is writing it
     try:
+        if item.id in announcement_texts([item.id]):
+            return 0  # written meanwhile
         sent = {"source": item.source, "title": item.title, "text": text[:ANNOUNCEMENT_MAX_CHARS]}
         answer = llm.generate("suggest", json.dumps(sent, ensure_ascii=False),
                               system=ANNOUNCEMENT_PROMPT, schema=ANNOUNCEMENT_SCHEMA,
                               max_output_tokens=llm.RESERVE_OUTPUT,
                               user_id=invites.PLATFORM)  # fmt: skip
-        out = json.loads(answer)
-        headline, summary = out["headline"].strip().rstrip("."), out["summary"].strip()
-        points = [p.strip() for p in out["takeaways"] if p.strip()][:4]
-        if not (0 < len(headline) <= 200 and 0 < len(summary) <= 400 and len(points) >= 3
-                and all(len(p) <= TAKEAWAY_CHARS for p in points)):  # fmt: skip
-            log.warning("texts not kept for an announcement: out of bounds")
+        try:
+            out = json.loads(answer)
+            headline, summary = clean(out["headline"]).rstrip("."), clean(out["summary"])
+            points = [clean(p) for p in out["takeaways"] if clean(p)][:4]
+            if not (0 < len(headline) <= 200 and 0 < len(summary) <= 400 and len(points) >= 3
+                    and all(len(p) <= TAKEAWAY_CHARS for p in points)):  # fmt: skip
+                raise ValueError("out of bounds")
+            store_announcement_texts([(item.id, headline, summary, points)],
+                                     os.environ.get("SUGGEST_MODEL", ""))  # fmt: skip
+            return 1
+        except REJECTED as error:
+            log.warning("texts not kept for an announcement: %s", type(error).__name__)
+            record_failure([item.id])
             return 0
-        store_announcement_texts([(item.id, headline, summary, points)],
-                                 os.environ.get("SUGGEST_MODEL", ""))  # fmt: skip
-        return 1
     except llm.Unavailable:
         return 0
     except GEMINI_ERRORS as error:
         log.warning("texts not written for an announcement: %s", type(error).__name__)
         return 0
+    finally:
+        release(owner)
 
 
 def search_papers(q: str) -> list[Item]:
@@ -690,8 +765,8 @@ def digest(user: CurrentUser, source: str | None = None, topic: str | None = Non
 
 @router.post("/digest/texts")
 def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
-    """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
-    the front page can show them."""
+    """Write the missing texts of these items (the ids GET /digest gave), if the front page can
+    show them."""
     return {"written": write_texts(search_client.get_items(in_window(request.ids)))}
 
 

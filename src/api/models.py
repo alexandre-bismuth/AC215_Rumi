@@ -57,9 +57,6 @@ class Item(BaseModel):
     # The edition it came in, e.g. "2026-11-20": the front page says when an older item is from.
     # None for the example papers of mock mode.
     day: str | None = None
-    # An announcement's type, as its source step stored it (items.details): "release", "research"
-    # or "policy"; None for a paper, or if the step gave none.
-    type: str | None = None
     figures: list[Figure] = []  # 0 to 3 figures
     # Why the paper was picked: one line on the card, a paragraph on the detail page.
     # Only "relevant" items have them.

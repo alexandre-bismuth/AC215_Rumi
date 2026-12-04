@@ -18,8 +18,9 @@ export default function MathText({ text }) {
     if (i % 2 === 0) return part.replace(/\\([%$&_#])/g, "$1").replace(/(?<=\w|^)--(?=\w|$)/g, "–");
     const tex = part.startsWith("$$") || part.startsWith("\\(") ? part.slice(2, -2) : part.slice(1, -1);
     // Inline even for $$: the text sits inside a paragraph. Bad LaTeX shows as its source in red.
-    // A bare % would start a LaTeX comment and hide the rest, as in "$32$--$52%$".
-    const html = katex.renderToString(tex.replace(/(?<!\\)%/g, "\\%"), { throwOnError: false });
+    // A bare % would start a LaTeX comment and hide the rest, as in "$32$--$52%$". maxSize: no
+    // box (a \rule, a space) over 10 em, so a written text can't cover the page.
+    const html = katex.renderToString(tex.replace(/(?<!\\)%/g, "\\%"), { throwOnError: false, maxSize: 10 });
     return <span key={i} dangerouslySetInnerHTML={{ __html: html }} />;
   });
 }

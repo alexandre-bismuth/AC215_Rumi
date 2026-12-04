@@ -130,7 +130,6 @@ def _to_item(row: dict) -> Item:
         abstract=abstract,
         submitted_date=row["published_at"].date().isoformat(),
         day=row["day"].isoformat(),
-        type=details.get("type") if row["kind"] == "announcement" else None,
         figures=row["figures"],
     )
 

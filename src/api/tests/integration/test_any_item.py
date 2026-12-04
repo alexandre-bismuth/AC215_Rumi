@@ -77,9 +77,6 @@ def test_a_live_announcement_has_no_category_or_authors():
     assert (item.kind, item.category, item.authors, item.source_name) == (
         "announcement", "", [], "OpenAI")  # fmt: skip
     assert item.submitted_date == "2026-12-01"
-    typed = search_client._to_item(row | {"details": {"type": "release"}})
-    assert typed.type == "release"  # from its source step's details
-    assert search_client._to_item(row | {"kind": "paper", "details": {"type": "x"}}).type is None
 
 
 def test_an_unknown_source_shows_as_its_own_name():
