@@ -32,6 +32,7 @@ import logging
 import os
 import sys
 import time
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -108,22 +109,22 @@ CREATE TABLE IF NOT EXISTS chunks (
     -- What was embedded before the text, "<title> > <section path>": the embedded text is
     -- prefix, a line break, then text. NULL: the text alone was embedded.
     prefix       text,
-    -- Half precision: half the size, the same ranking (README). PLAIN keeps the 2 kB vector in
-    -- the row itself, not in a separate TOAST table that every comparison would also read.
-    embedding    halfvec({DIMENSIONS}) STORAGE PLAIN NOT NULL,
+    -- Half precision: half the size, the same ranking (README). Kept in the row itself (PLAIN,
+    -- set by plain_storage), not in a separate TOAST table that every comparison would also read.
+    embedding    halfvec({DIMENSIONS}) NOT NULL,
     -- Keyword search: the stemmed words of the chunk's own text, without the title > section
     -- prefix, which only the vector side sees. Kept up to date by Postgres.
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
     run_id       text NOT NULL
 );
 
--- No vector index: searches compare an item's few hundred chunks exactly, after choosing the
--- items by their item vectors (README). GIN: which chunks contain a word.
+-- No vector index: a search compares one day's chunks exactly (README). GIN: which chunks
+-- contain a word.
 CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
 
 -- One vector per item and model: the mean of its chunks' vectors. Kept when the chunks are
--- deleted, so an older item can still be found and related; the model's name on each row, so a
+-- deleted, so an older item can still be related; the model's name on each row, so a
 -- row of another model is never compared with this one's.
 CREATE TABLE IF NOT EXISTS item_vectors (
     item_id   text NOT NULL REFERENCES items ON DELETE CASCADE,
@@ -320,10 +321,26 @@ WHERE right(text_for_embedding, length(text) + 1) <> E'\\n' || text AND text_for
 """
 
 
+# The vector columns not yet kept in the row. Set apart from CREATE TABLE and ADD COLUMN, which
+# take STORAGE only from Postgres 16; ALTER takes it on any version and changes only the catalog.
+NOT_PLAIN = """
+SELECT attname FROM pg_attribute
+WHERE attrelid = 'chunks'::regclass AND attname IN ('embedding', 'embedding_next')
+  AND NOT attisdropped AND attstorage <> 'p'
+"""
+
+
+def plain_storage(conn) -> None:
+    """Keep the vector columns' values in the row: a new table's, or a new embedding_next's."""
+    for (column,) in conn.execute(NOT_PLAIN).fetchall():
+        conn.execute(f"ALTER TABLE chunks ALTER COLUMN {column} SET STORAGE PLAIN")
+
+
 def upgrade(conn) -> None:
     """Bring a database made before item vectors to the layout of SCHEMA, keeping every row. One
     transaction: it is done whole or not at all, and a second run finds nothing to do and only
     reads the catalog. Searches wait for its lock on chunks while the table is rewritten (README)."""
+    plain_storage(conn)
     types = dict(conn.execute(COLUMN_TYPES).fetchall())
     if "text_for_embedding" not in types and "vector" not in types.values():
         return
@@ -474,11 +491,17 @@ def saved_vectors(source: str, day: date, chunks: list[Chunk], run: Run) -> list
     file = paths.vectors_file(source, day)
     if not file.exists():
         return None
-    with np.load(file) as saved:
-        if (str(saved["model"]), str(saved["texts"])) != (LABEL, texts_digest(chunks)):
-            log.info("%s: %s is for other texts or another model: embedding again", source, file)
-            return None
-        vectors = list(saved["vectors"].astype(np.float32))
+    try:
+        with np.load(file) as saved:
+            found = (str(saved["model"]), str(saved["texts"]))
+            vectors = list(saved["vectors"].astype(np.float32))
+    # Unreadable (cut short, or not ours): embedded again and written anew, never a failed source.
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
+        log.warning("%s: %s can't be read (%s): embedding again", source, file, error)
+        return None
+    if found != (LABEL, texts_digest(chunks)):
+        log.info("%s: %s is for other texts or another model: embedding again", source, file)
+        return None
     run.add_input(file)
     log.info("%s: %d vectors read from %s, nothing embedded", source, len(vectors), file)
     return vectors
@@ -637,8 +660,10 @@ def reembed() -> None:
 
     with connect() as conn:
         prepare(conn)
-        conn.execute(f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next"
-                     f" halfvec({DIMENSIONS}) STORAGE PLAIN")  # fmt: skip
+        conn.execute(
+            f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next halfvec({DIMENSIONS})"
+        )
+        plain_storage(conn)
         if column_model(conn, "embedding_next") != LABEL:  # empty, or another model's: start over
             conn.execute("UPDATE chunks SET embedding_next = NULL")
             name_column_model(conn, "embedding_next", LABEL)

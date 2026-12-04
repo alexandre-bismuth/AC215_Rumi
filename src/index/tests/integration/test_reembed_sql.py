@@ -111,9 +111,10 @@ def item_vectors() -> dict:
 
 
 def no_vector_index() -> bool:
-    """Half-precision vectors, no vector index: one would be half the database (README)."""
+    """Half-precision vectors kept in the row, no vector index: one would be half the database."""
     with connect() as conn:
         types = dict(conn.execute(main.COLUMN_TYPES).fetchall())
+        assert conn.execute(main.NOT_PLAIN).fetchall() == []  # embedding and embedding_next
         indexes = conn.execute("SELECT indexdef FROM pg_indexes WHERE tablename = 'chunks'")
         hnsw = [d for (d,) in indexes if "hnsw" in d]
     return (
