@@ -55,9 +55,10 @@ EMBED_MODEL = "{}@{}".format(
 # One day's chunks, closest first, every one compared exactly: there is no vector index (src/index).
 # - day: the requested one, or the latest indexed (as /context-search and the digest use).
 # - <=> is cosine distance, so 1 - distance is the cosine similarity. Vectors are half precision.
-# - Not in two steps (the day's items closest by their item vector, then their chunks): to keep
-#   every paper the front page picks, the first step had to keep half to two thirds of a day's
-#   items (example day, and two days of 450 items, 60 profiles), which saved little.
+# - Not in two steps (the day's items closest by their item vector, then their chunks): keeping
+#   every paper the front page picks took 89% of the example day's items and 50 to 67% of two days
+#   of 450 (60 profiles), so no fixed share is safe; at those shares two steps were only about
+#   twice as fast (4 days inside 0.6 GB: 15-20 ms against 29 ms at 1 CPU, 102 against 194 at 0.2).
 SQL = """
 SELECT c.chunk_id, c.item_id, i.title, i.url,
        coalesce(i.details -> 'authors', '[]') AS authors,
