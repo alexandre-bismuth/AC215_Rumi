@@ -33,6 +33,7 @@ def as_on(conn, day: date) -> None:
     if conn.execute("SELECT to_regclass('posts') AS t").fetchone()["t"]:
         conn.execute("DELETE FROM posts WHERE day > %s", (day,))
 
+
 # index's and load_posts' tables, with the columns these read (3-dimensional vectors).
 SCHEMA = """
 CREATE TABLE items (

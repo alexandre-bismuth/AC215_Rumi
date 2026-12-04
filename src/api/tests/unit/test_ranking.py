@@ -78,8 +78,6 @@ def test_what_the_reader_dealt_with_is_left_out():
     assert ranking.order(candidates, {}, MONDAY, left_out={"saved"}) == ["new"]
 
 
-
-
 def test_a_big_thread_days_ago_beats_a_trace_today():
     """Added after looking at the week of 11/17 to 11/23 (not part of the check written before):
     a 494-point Hacker News thread from 5 days ago beats one like and one reply today."""
