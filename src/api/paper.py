@@ -1,16 +1,8 @@
-"""The item page's related items and discussion.
+"""The paper page's related papers.
 
-- **Related items:** a paper's vector is the average of its chunks' vectors, already in the index,
-  so this needs no call to embed. Related items are the same day's items whose vectors are closest
-  (cosine). Tried on the example day (11/26), this matched papers better than comparing with each
-  chunk.
-- **Discussion:** the posts about an item from every source (load_posts' tables `posts` and
-  `item_links`), most liked first, and Gemini's summary of how people reacted. GET never waits
-  for Gemini: it sends the stored summary, or says one can be written (`pending`); the page then
-  asks POST to write it. A summary is written once for everyone, charged to the platform, with the
-  texts' claim and stop after rejected answers (home.py). It is kept with the ids of the posts it
-  was written from, and shown only while they are the item's posts: a post added or deleted means
-  a new summary, so a deleted post never survives in one; likes changing alone change nothing.
+A paper's vector is the average of its chunks' vectors, already in the index, so this needs no call
+to embed. Related papers are the same day's papers whose vectors are closest (cosine). Tried on the
+example day (11/26), this matched papers better than comparing with each chunk.
 """
 
 import hashlib
@@ -56,6 +48,13 @@ ORDER BY other.vector <=> this.vector
 LIMIT %s
 """
 
+# The item page's discussion: the posts about an item from every source (load_posts' tables
+# `posts` and `item_links`), most liked first, and Gemini's summary of how people reacted. GET
+# never waits for Gemini: it sends the stored summary, or says one can be written (`pending`); the
+# page then asks POST to write it. A summary is written once for everyone, charged to the platform,
+# with the texts' claim and stop after rejected answers (home.py). It is kept with the ids of the
+# posts it was written from, and shown only while they are the item's posts: a post added or
+# deleted means a new summary, so a deleted post never survives in one; likes alone change nothing.
 SCHEMA = """
 -- An item's discussion summary, written once by the suggestions model, and the posts it was
 -- written from. '' when Gemini found no reaction in them (only shares of the item): not asked again.
@@ -258,7 +257,7 @@ def write_summary(item_id: str) -> None:
 
 
 @router.get("/items/{item_id}/related")
-def related(item_id: str, user: CurrentUser) -> list[Related]:
+def related(item_id: str, user: Annotated[User, Depends(get_current_user)]) -> list[Related]:
     """The same day's papers closest to this one; none for a paper outside the index."""
     try:
         with search.connect() as conn:
