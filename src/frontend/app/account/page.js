@@ -72,7 +72,7 @@ export default async function AccountPage() {
           </Section>
         )}
 
-        <Section id="email" title="Weekly email">
+        <Section id="email" title="Twice-weekly email">
           <PreferencesForm saved={preferences.data} zones={ZONES} />
           <Link href="/email" className="self-start text-body text-ink underline">Preview the email</Link>
         </Section>
