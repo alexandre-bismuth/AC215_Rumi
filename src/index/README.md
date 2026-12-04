@@ -32,22 +32,6 @@ Every mode first brings an older database to the current layout ([below](#the-la
 
 **`--prune`** (the daily run, after `index`) deletes the chunks of the items older than the newest 4 editions with papers (`passages_since`), all but each item's vote passage, then runs `VACUUM (ANALYZE)`. Items, item vectors, vote passages, figures and the bucket stay ([`daily_run`](../daily_run/README.md#four-editions-of-passages-in-the-database)). Before deleting, it computes the item vectors of the items losing their chunks from all of them, so none is lost, and none is ever computed again from a vote passage alone. It refuses while an item is dated after today.
 
-**Who reads `chunks`, inside the 4 editions and outside** (with lane G's front page):
-
-| Reader | Inside | Outside (older items) |
-|---|---|---|
-| Votes (`accounts.VOTE_MEANS`) | the item's vote passage | the same: kept for good |
-| `/search` and the front page's relevant items (`search.SQL`, one day) | every passage of that day | `/search` with such a day answers 404; the front page never asks |
-| The front page's older hot items, votes' reorder (lane G's `BEST_PASSAGE_SQL`, `VOTED_SQL`) | the listed items' passages | not asked: their lists are the window's items |
-| The item page's reasons (`search_client.CLOSEST_SQL`) | the closest passage | none: no reasons |
-| Related items (`paper.py`) | `item_vectors`, no chunks | the same; after a model switch an older item has no vector of the new model, so it has no related items and isn't related to others |
-| Topics (`home.TAG_AREA_SQL`, `TAG_LAB_SQL`, one day or load) | the day's passages | never compared again; topics already found stay |
-| The chat (`chat.paper_text`) | the full text | "abstract only": the vote passage is not the paper |
-| Context search (`context_search.CHUNKS_SQL`) | a paper of the newest day's catalog | not offered: the catalog is the newest day |
-| The weekly email's preview (`build_digest`) | the front page | the front page's: the newest edition on `main`, 4 editions with lane G; days 5 to 7 of a week are not in it (the email lane's to decide) |
-| `compare_retrieval.py` | its own scratch tables | not affected |
-| `index --reembed` | every chunk | vote passages too: votes follow a model change |
-
 ## Run
 
 ```bash
@@ -109,7 +93,7 @@ Measured inside 600 MB (pgvector 0.8.5, Postgres 17, a laptop SSD) at 1 CPU and 
 | Loading 52,566 chunks after the example day (`load()`), 1 CPU | 95 s | 5.7 s |
 | Same, 0.2 CPU | 727 s | 56 s |
 
-**Upgrading an older database** happens on the first run of any mode (`--upgrade` alone needs no `embed`), in one transaction, after the schema step's own (so it locks `chunks` before `items`, as loads and searches do, and can't deadlock with them); each waits at most 5 s for a lock (`LOCK_TIMEOUT`), then the run fails and changes nothing. The HNSW index is dropped, `text_for_embedding` is split into `prefix` (every row must split, or nothing changes), the vectors become half precision (a re-embed of the old layout, in `chunks.embedding_next`, is dropped: run `--reembed` again), each item's vote passage is marked, and every item with chunks gets its vector. A second run only reads the catalog. Searches wait while it runs, and fail past the API's 10 s limit. Example day alone (9,749 chunks): 0.5 s at 1 CPU, 4.0 s at 0.2 CPU, no search failed. With one edition more (54,749 chunks): 3.9 s and 22.7 s, when 2 of 11 searches failed; so it runs before the first edition is loaded. With 2 editions (99,749): 7.3 s at 1 CPU, and `chunks` went from 1,482 MB to 417 MB. Today's API queries run unchanged on the new layout, through pgvector's implicit cast from `vector` to `halfvec`.
+**Upgrading an older database** happens on the first run of any mode (`--upgrade` alone needs no `embed`), in one transaction, after the schema step's own (so it locks `chunks` before `items`, as loads and searches do, and can't deadlock with them); each waits at most 5 s for a lock (`LOCK_TIMEOUT`), then the run fails and changes nothing. The HNSW index is dropped, `text_for_embedding` is split into `prefix` (every row must split, or nothing changes), the vectors become half precision (a re-embed of the old layout, in `chunks.embedding_next`, is dropped: run `--reembed` again), each item's vote passage is marked, and every item with chunks gets its vector. A second run only reads the catalog. Searches wait while it runs, and fail past the API's 10 s limit. Example day alone (9,749 chunks): 0.5 s at 1 CPU; at 0.2 CPU it held the table 10.25 s (measured again in review; 4.0 s in my first run). With one edition more (54,749 chunks): 3.9 s and 22.7 s, when 2 of 11 searches failed; so it runs before the first edition is loaded. With 2 editions (99,749): 7.3 s at 1 CPU, and `chunks` went from 1,482 MB to 417 MB. Today's API queries run unchanged on the new layout, through pgvector's implicit cast from `vector` to `halfvec`.
 
 - **Pause the daily job first** (no `index` running): an upgrade behind a load gives up after 5 s, searches queuing behind it wait up to that long.
 - **Never kill it midway:** killing the database's backend rolls everything back but can leave the half-written table's files behind (325 MB in a test), which Cloud SQL can't clean; killing only the client keeps the lock until the `ALTER` ends.
