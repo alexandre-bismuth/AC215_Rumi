@@ -249,17 +249,20 @@
     "combiner": "OR",
     "conditions": [
       {
-        "displayName": "No run of the daily-run workflow started for 24 h 30 min",
-        "conditionAbsent": {
+        "displayName": "No run of the daily-run workflow started in the last 24 h 30 min",
+        "conditionThreshold": {
           "filter": "resource.type=\"workflows.googleapis.com/Workflow\" AND resource.label.workflow_id=\"daily-run\" AND metric.type=\"workflows.googleapis.com/started_execution_count\"",
           "aggregations": [
             {
-              "alignmentPeriod": "300s",
+              "alignmentPeriod": "88200s",
               "perSeriesAligner": "ALIGN_SUM",
               "crossSeriesReducer": "REDUCE_SUM"
             }
           ],
-          "duration": "88200s",
+          "comparison": "COMPARISON_LT",
+          "thresholdValue": 1,
+          "duration": "300s",
+          "evaluationMissingData": "EVALUATION_MISSING_DATA_ACTIVE",
           "trigger": {
             "count": 1
           }

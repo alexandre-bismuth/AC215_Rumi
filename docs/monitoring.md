@@ -23,7 +23,7 @@ An uptime check loads the home page every 5 minutes from 3 US locations. Eleven 
 | Server errors | 3 or more 5xx responses from one Cloud Run service within 10 minutes |
 | Training pipeline failed | a Vertex AI pipeline run fails |
 | Daily run failed | the morning's edition ends with a failed or skipped step (the workflow `daily-run`) |
-| Daily run did not start | no run of the workflow `daily-run` has started for 24 h 30 min (8:33 am Eastern after a missed start) |
+| Daily run did not start | no run of the workflow `daily-run` has started for 24 h 30 min (about 8:40 am Eastern after a missed 8:03 start) |
 | Site down | the home page fails its uptime check from 2 of the 3 locations for 10 minutes |
 | Database down | Cloud SQL `rumi-db` is down for 5 minutes |
 | Database connections near the limit | more than 20 of its 25 connections are open for 5 minutes |

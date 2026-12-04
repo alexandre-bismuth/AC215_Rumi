@@ -35,6 +35,22 @@ def test_the_json_files_load_and_every_alert_has_a_runbook():
         assert policy["conditions"] and policy["documentation"]["content"]
 
 
+def test_every_alert_fits_monitorings_limits():
+    """Limits the API checks only when it is applied: an alert past one stops apply.py there.
+    docs.cloud.google.com/monitoring/alerts/concepts-indepth; 23h30m is the API's own answer."""
+    for policy in json.loads((apply.HERE / "alerts.json").read_text()):
+        for condition in policy["conditions"]:
+            for kind in ["conditionThreshold", "conditionAbsent"]:
+                c = condition.get(kind, {})
+                window = max([int(a["alignmentPeriod"][:-1]) for a in c.get("aggregations", [])] or [0])
+                duration = int(c.get("duration", "0s")[:-1])
+                assert window <= 25 * 3600 and duration % 60 == 0, policy["displayName"]
+                if kind == "conditionAbsent":
+                    assert duration <= 23.5 * 3600 and window + duration <= 25 * 3600
+                if "evaluationMissingData" in c:
+                    assert duration >= 60, policy["displayName"]
+
+
 def test_the_site_down_alert_watches_the_uptime_checks_host():
     host = json.loads((apply.HERE / "uptime.json").read_text())[0]["monitoredResource"]["labels"]
     alerts = {p["displayName"]: p for p in json.loads((apply.HERE / "alerts.json").read_text())}

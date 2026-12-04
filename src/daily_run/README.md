@@ -16,7 +16,7 @@ The rules:
 - **Papers never wait on the rest.** A failed paper step skips the paper steps after it; a failed source skips nothing.
 - **The run fails at the end,** naming each step that failed or was skipped. That raises the alert "Rumi: daily run failed" ([`src/monitoring`](../monitoring/alerts.json)), emailed to the team.
 - **One run at a time:** if another run is active, the later start stops before running anything.
-- **A morning with no run** (the schedule missing, paused or refused) raises the alert "Rumi: daily run did not start" at 8:33, once 24 h 30 min have passed with no start.
+- **A morning with no run** (the schedule missing, paused or refused) raises the alert "Rumi: daily run did not start" at about 8:40, once 24 h 30 min have passed with no start (a 24 h 30 min count that is zero or has no data, for 5 minutes).
 - **A weekday with no arXiv batch fails** `ingest-papers` (an arXiv holiday). Saturday's and Sunday's editions are empty and succeed.
 
 ## When it runs
