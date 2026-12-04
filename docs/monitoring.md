@@ -16,12 +16,14 @@ Every Rumi service on GCP writes its logs to **Cloud Logging**, and its metrics 
 
 The **Rumi** dashboard (**Monitoring > Dashboards > Rumi**) shows, for each Cloud Run service, requests by response class, latency (p50 and p95), instances, cold-start time and GPU use; Cloud SQL's CPU and connections; the training pipeline's runs; errors from any service; and open alerts.
 
-An uptime check loads the home page every 5 minutes from 3 US locations. Nine alerts email the team. Each email says what to do.
+An uptime check loads the home page every 5 minutes from 3 US locations. Eleven alerts email the team. Each email says what to do.
 
 | Alert | Fires when |
 |---|---|
 | Server errors | 3 or more 5xx responses from one Cloud Run service within 10 minutes |
 | Training pipeline failed | a Vertex AI pipeline run fails |
+| Daily run failed | the morning's edition ends with a failed or skipped step (the workflow `daily-run`) |
+| Daily run did not start | no run of the workflow `daily-run` has started for 24 h 30 min (about 8:40 am Eastern after a missed 8:03 start) |
 | Site down | the home page fails its uptime check from 2 of the 3 locations for 10 minutes |
 | Database down | Cloud SQL `rumi-db` is down for 5 minutes |
 | Database connections near the limit | more than 20 of its 25 connections are open for 5 minutes |

@@ -1,23 +1,21 @@
-"""Runs one edition's jobs in order, each waiting for the one before:
+"""The daily run's one definition: its steps, in order, their groups and their settings.
+Cloud Scheduler starts it each morning; the Cloud Workflow in workflow.yaml carries the steps out.
 
-    papers: ingest-papers -> process-papers -> index -> index --prune (the chunks of editions
-            older than the newest 4 with papers are deleted; the bucket keeps everything)
-    posts:  every source, for the edition and again for the edition before (points are young
-            when first read) -> load-posts for both
+    papers:   ingest-papers -> process-papers -> index -> index --prune (the chunks of editions
+              older than the newest 4 with papers are deleted; the bucket keeps everything)
+    comments: every source, for the edition and again for the edition before (points are young
+              when first read) -> load-posts for both
 
-    uv run python run.py --day 2026-12-03                       # every step
-    uv run python run.py --day 2026-12-03 --steps posts         # only the posts
-    uv run python run.py --day 2026-12-03 --max-papers 5        # a test: 5 papers, no database
-    uv run python run.py --scheduled                            # what the schedule runs
-    uv run python run.py --day 2026-12-03 --dry-run             # print the commands only
+    uv run python run.py --day 2026-12-03 --dry-run       # what a start would run, and why
+    uv run python run.py --day 2026-12-03                 # start what the edition still needs
+    uv run python run.py --day 2026-12-03 --all           # start every step, even those done
+    uv run python run.py --day 2026-12-03 --max-papers 5  # a test: 5 papers, no database
+    uv run python run.py --deploy [--schedule]            # update the workflow (and the schedule)
 
-Papers never wait on posts: a failing paper step skips the paper steps after it (so nothing is
-deleted after a failed load), a failing source skips nothing, and the run fails at the end, once
-everything else ran.
-
---scheduled is today's edition (Eastern), and it may be started several times a morning
-(daily-run.yml): before RUN_TIME it does nothing, and after, it runs only the groups whose last
-job hasn't yet succeeded for today. So a later start recovers a missed or failed morning.
+A start returns at once: the workflow runs for an hour or two in GCP, and a failure raises an
+alert (src/monitoring). Started by hand, the run resumes at the first step the edition hasn't
+finished (`unfinished`), read from the jobs' own execution records. A failed paper step skips
+the paper steps after it, so nothing is pruned after a failed load.
 """
 
 import argparse
@@ -25,134 +23,220 @@ import json
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
-from jobs import PROJECT, REGION
+from jobs import PROJECT, REGION, jobs
 from rumi_common.days import EASTERN, RUN_TIME
 
-PAPER_STEPS = ["ingest-papers", "process-papers", "index"]
-# The sources of posts: one line per source, plus its job in jobs.py.
-SOURCES = ["ingest-hn"]
-# Each group is done once its last job has succeeded for the day.
-LAST_JOB = {"papers": "index", "posts": "load-posts"}
+WORKFLOW = "daily-run"  # the workflow, and the schedule that starts it
+# The workflow and the schedule run as this account: it may run the jobs with a day, watch them,
+# and start the workflow (the script in the PR that added it).
+ACCOUNT = f"rumi-daily-workflow@{PROJECT}.iam.gserviceaccount.com"
+# 8:03 Eastern: 3 minutes after the edition's window closes, so its last posts are in, and off
+# the busy top of the hour. Scheduler reads the time zone, so one start fits winter and summer.
+START = (datetime.combine(date.min, RUN_TIME) + timedelta(minutes=3)).time()
+# How long the workflow waits for an execution: its time limit for each attempt, plus this for
+# it to start (an image pull and the bucket mount: under 10 s in 12/03's executions).
+START_MINUTES = 5
 # index --prune's own time limit, shorter than index's: a delete took 1 to 5 s at 4 editions,
 # inside the database's 0.6 GB; most of it is the image starting.
 PRUNE_MINUTES = 10
 
 
-def execute_command(job: str, day: date, args: list[str] | None = None,
-                    env: dict[str, str] | None = None, minutes: int | None = None) -> list[str]:  # fmt: skip
-    """gcloud's command that runs the job for one edition and waits until it ends; `minutes`
-    replaces the job's time limit for this execution."""
-    env_vars = ",".join(f"{k}={v}" for k, v in {"RUMI_DAY": day.isoformat(), **(env or {})}.items())
-    command = ["gcloud", "run", "jobs", "execute", job, "--project", PROJECT, "--region", REGION,
-               "--wait", "--update-env-vars", env_vars]  # fmt: skip
-    if args:  # replaces the image's command, so it names the program too
-        command += ["--args", ",".join(["python", "main.py", *args])]
-    if minutes:
-        command += ["--task-timeout", f"{minutes}m"]
-    return command
+@dataclass(frozen=True)
+class Step:
+    group: str
+    job: str
+    args: tuple[str, ...] = ()  # main.py's arguments
+    days_before: int = 0  # 1: the edition before
+    minutes: int | None = None  # this step's own time limit, else its job's
 
 
-def plan(day: date, steps: str, max_papers: int | None = None) -> list[tuple[str, list[str]]]:
-    """The commands to run, in order, each with its group: "papers" or "posts".
-
-    With max_papers, a test: ingest-papers keeps that many papers, and the run stops before
-    index, so a cut edition never reaches the database or counts as done.
-    """
-    if max_papers:
-        cap = {"RUMI_MAX_PAPERS": str(max_papers)}
-        return [("papers", execute_command("ingest-papers", day, env=cap)),
-                ("papers", execute_command("process-papers", day))]  # fmt: skip
-    papers = [("papers", execute_command(job, day)) for job in PAPER_STEPS]
-    papers += [("papers", execute_command("index", day, ["--prune"], minutes=PRUNE_MINUTES))]
-    before = day - timedelta(days=1)
-    posts = [("posts", execute_command(source, day)) for source in SOURCES]
-    posts += [("posts", execute_command(source, before, ["--refresh"])) for source in SOURCES]
-    posts += [("posts", execute_command("load-posts", before)),
-              ("posts", execute_command("load-posts", day))]  # fmt: skip
-    return {"all": papers + posts, "papers": papers, "posts": posts}[steps]
-
-
-def run(day: date, steps: str, execute: Callable[[list[str]], int],
-        max_papers: int | None = None) -> list[str]:  # fmt: skip
-    """Run the plan; returns the commands that failed or were skipped."""
-    failed = []
-    papers_failed = False
-    for group, command in plan(day, steps, max_papers):
-        print(f"::group::{shlex.join(command)}", flush=True)  # folded in GitHub's log
-        if group == "papers" and papers_failed:
-            print("skipped: a paper step failed", flush=True)
-            ok = False
-        else:
-            ok = execute(command) == 0
-        print("::endgroup::", flush=True)
-        if not ok:
-            failed.append(shlex.join(command))
-            papers_failed = papers_failed or group == "papers"
-    return failed
+# Each step reads what the steps before it wrote, so it runs after them. In a chained group a
+# failed step skips the group's later steps; the other groups run anyway.
+CHAINED = {"papers"}
+SOURCES = ["ingest-hn"]  # the sources of comments: one line each, plus its job in jobs.py
+STEPS = [
+    Step("papers", "ingest-papers"),
+    Step("papers", "process-papers"),
+    Step("papers", "index"),
+    Step("papers", "index", ("--prune",), minutes=PRUNE_MINUTES),
+    *(Step("comments", source) for source in SOURCES),
+    *(Step("comments", source, ("--refresh",), days_before=1) for source in SOURCES),
+    Step("comments", "load-posts", days_before=1),
+    Step("comments", "load-posts"),
+]
+TEST_STEPS = STEPS[:2]  # --max-papers: the cut edition never reaches the database
+# A test's files: its own folder of the bucket, so it never replaces an edition's (a 1-paper
+# test of 12/03 replaced its converted papers). Empty, so it lists from arXiv's live feed:
+# today's edition only.
+TEST_DATA_DIR = "/data/test"
 
 
-def succeeded(job: str, day: date, executions: list[dict]) -> bool:
-    """Whether one of the job's executions ran for this day (its RUMI_DAY) and succeeded."""
-    for execution in executions:
-        containers = execution.get("spec", {}).get("template", {}).get("spec", {})
-        env = {var.get("name"): var.get("value") for container in containers.get("containers", [])
-               for var in container.get("env", [])}  # fmt: skip
-        if env.get("RUMI_DAY") == day.isoformat() and execution.get("status", {}).get(
-            "succeededCount", 0
-        ):
-            return True
-    return False
+def name(step: Step) -> str:
+    before = " (the edition before)" if step.days_before else ""
+    return " ".join([step.job, *step.args]) + before
 
 
-def list_executions(job: str) -> list[dict]:
-    """The job's latest executions, as gcloud gives them. None yet (or no job): an empty list."""
-    result = subprocess.run(
-        ["gcloud", "run", "jobs", "executions", "list", "--job", job, "--project", PROJECT,
-         "--region", REGION, "--limit", "20", "--format", "json"],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    return json.loads(result.stdout or "[]") if result.returncode == 0 else []
+def container_args(step: Step) -> tuple[str, ...]:
+    """The execution's arguments: they replace the image's command, so they name the program."""
+    return ("python", "main.py", *step.args) if step.args else ()
 
 
-def scheduled_steps(now: datetime, executions: Callable[[str], list[dict]]) -> str | None:
-    """What a scheduled start should run for today's edition: "all", "papers", "posts", or
-    None (too early, or already done)."""
-    day = now.date()
-    if now.time() < RUN_TIME:
-        return None
-    todo = [group for group, job in LAST_JOB.items() if not succeeded(job, day, executions(job))]
-    return {("papers", "posts"): "all", ("papers",): "papers", ("posts",): "posts"}.get(tuple(todo))
+def argument(day: date | None, steps: list[Step], max_papers: int | None = None) -> dict:
+    """What the workflow is given: the day (none: today, Eastern) and each step's settings."""
+    limits = {job.name: job for job in jobs("", "", "")}
+    test = [{"name": "RUMI_MAX_PAPERS", "value": str(max_papers)},
+            {"name": "RUMI_DATA_DIR", "value": TEST_DATA_DIR}] if max_papers else []  # fmt: skip
+    entries = []
+    for step in steps:
+        job = limits[step.job]
+        seconds = (step.minutes or job.minutes) * 60
+        entries.append({
+            "name": name(step), "group": step.group, "chained": step.group in CHAINED,
+            "job": step.job, "days_before": step.days_before,
+            "args": list(container_args(step)),
+            # Every step of a test carries the cap (it never counts as done) and its folder.
+            "env": test, "timeout": f"{seconds}s",
+            "wait": seconds * (1 + job.retries) + START_MINUTES * 60,
+        })  # fmt: skip
+    day_field = {"day": day.isoformat()} if day else {}
+    return {"time_zone": EASTERN.key, **day_field, "steps": entries}
+
+
+@dataclass(frozen=True)
+class Execution:
+    """One execution of a job, as its record shows it."""
+
+    job: str
+    day: str | None  # its RUMI_DAY
+    args: tuple[str, ...]
+    succeeded: bool
+    test: bool  # a capped run (--max-papers): never counts, either way
+    created: datetime
+    ended: datetime | None
+
+
+def execution(record: dict) -> Execution:
+    """From `gcloud run jobs executions list --format json`: an execution keeps the overrides it
+    was started with (RUMI_DAY, the arguments) in its template, as the runs of 12/03 show."""
+    container = record["spec"]["template"]["spec"]["containers"][0]
+    env = {var["name"]: var.get("value") for var in container.get("env", [])}
+    status = record.get("status", {})
+    ended = status.get("completionTime")
+    return Execution(
+        job=record["metadata"]["labels"]["run.googleapis.com/job"],
+        day=env.get("RUMI_DAY"),
+        args=tuple(container.get("args") or ()),
+        succeeded=bool(status.get("succeededCount")),
+        test="RUMI_MAX_PAPERS" in env,
+        created=datetime.fromisoformat(record["metadata"]["creationTimestamp"]),
+        ended=datetime.fromisoformat(ended) if ended else None,
+    )
+
+
+def unfinished(day: date, steps: list[Step], executions: list[Execution]) -> list[Step]:
+    """The steps from the first one the edition hasn't finished. A step is finished when its
+    latest execution for its day and arguments succeeded, and started after the step before it
+    ended: a step that ran before what it reads was rewritten runs again. So a failed `index`
+    resumes at `index`, and comments loaded before it (linked to no paper) are loaded again; and
+    the comments are done only when every source and `load-posts` succeeded, in that order.
+    Tests are left out: they write in their own folder, so the edition's files are as it left them."""
+    executions = [e for e in executions if not e.test]
+    after = None
+    for i, step in enumerate(steps):
+        day_of = (day - timedelta(days=step.days_before)).isoformat()
+        key = (step.job, day_of, container_args(step))
+        mine = [e for e in executions if (e.job, e.day, e.args) == key]
+        latest = max(mine, key=lambda e: e.created, default=None)
+        if not latest or not latest.succeeded or (after and latest.created < after):
+            return steps[i:]
+        after = latest.ended
+    return []
+
+
+def list_executions() -> list[Execution]:
+    """Every job's executions (about 8 a day). A failure stops the start: without the records,
+    the safe default would be the whole edition again, an hour of conversion."""
+    command = ["gcloud", "run", "jobs", "executions", "list", "--project", PROJECT,
+               "--region", REGION, "--format", "json"]  # fmt: skip
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+    return [execution(record) for record in json.loads(result.stdout or "[]")]
+
+
+def start_command(argument: dict) -> list[str]:
+    """Starts one execution of the workflow and returns at once (`run` would wait)."""
+    return ["gcloud", "workflows", "execute", WORKFLOW, "--project", PROJECT,
+            "--location", REGION, "--data", json.dumps(argument)]  # fmt: skip
+
+
+def deploy_commands(schedule: bool, exists: bool) -> list[list[str]]:
+    """The workflow, then the schedule: each morning at START, Eastern time, it starts every step
+    for that day's edition. A schedule that exists is always updated, so the steps in its message
+    follow STEPS; it is created only when asked (`schedule`)."""
+    where = ["--project", PROJECT, "--location", REGION]
+    commands = [["gcloud", "workflows", "deploy", WORKFLOW, *where,
+                 "--source", str(Path(__file__).with_name("workflow.yaml")),
+                 "--service-account", ACCOUNT]]  # fmt: skip
+    if schedule or exists:
+        url = f"https://workflowexecutions.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}/workflows/{WORKFLOW}/executions"
+        body = {"argument": json.dumps(argument(None, STEPS))}  # no day: today's, Eastern
+        commands.append([
+            "gcloud", "scheduler", "jobs", "update" if exists else "create", "http", WORKFLOW,
+            *where, "--schedule", f"{START.minute} {START.hour} * * *", "--time-zone", EASTERN.key,
+            "--uri", url, "--http-method", "POST", "--message-body", json.dumps(body),
+            "--oauth-service-account-email", ACCOUNT,
+        ])  # fmt: skip
+    return commands
+
+
+def schedule_exists() -> bool:
+    command = ["gcloud", "scheduler", "jobs", "describe", WORKFLOW, "--project", PROJECT,
+               "--location", REGION]  # fmt: skip
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode and "NOT_FOUND" not in result.stderr:  # not an absent schedule
+        raise SystemExit(result.stderr)
+    return result.returncode == 0
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Run one edition's Cloud Run jobs in order.")
-    p.add_argument("--day", type=date.fromisoformat, help="the edition, YYYY-MM-DD")
-    p.add_argument("--steps", choices=["all", "papers", "posts"], default="all")
+    p = argparse.ArgumentParser(description="Start one edition of the daily run in GCP.")
+    p.add_argument("--day", type=date.fromisoformat, help="the edition (default: today, Eastern)")
+    p.add_argument("--all", action="store_true", help="every step, even those already done")
     p.add_argument("--max-papers", type=int, help="a test: this many papers, no database")
-    p.add_argument("--scheduled", action="store_true", help="today's edition, what isn't done")
-    p.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
+    p.add_argument("--dry-run", action="store_true", help="print what would run, start nothing")
+    p.add_argument("--deploy", action="store_true", help="update the workflow")
+    p.add_argument("--schedule", action="store_true", help="with --deploy: create the schedule")
     args = p.parse_args(argv)
+    if args.max_papers is not None and args.max_papers < 1:
+        p.error("--max-papers must be at least 1")
 
-    def execute(command: list[str]) -> int:
-        return 0 if args.dry_run else subprocess.run(command, check=False).returncode
+    if args.deploy:
+        exists = schedule_exists()
+        for command in deploy_commands(args.schedule, exists):
+            print(shlex.join(command), flush=True)
+            if not args.dry_run:
+                subprocess.run(command, check=True)
+        return
 
-    day, steps = args.day, args.steps
-    if args.scheduled:
-        now = datetime.now(EASTERN)
-        day, steps = now.date(), scheduled_steps(now, list_executions)
-        if steps is None:
-            print(f"Nothing to do at {now:%H:%M} Eastern for {day}: before {RUN_TIME:%H:%M}, "
-                  "or already done", flush=True)  # fmt: skip
-            return
-    elif day is None:
-        p.error("--day is required unless --scheduled")
-    print(f"Edition {day}, steps: {steps}", flush=True)
-    failed = run(day, steps, execute, args.max_papers)
-    if failed:
-        sys.exit("Failed or skipped:\n" + "\n".join(failed))
+    day = args.day or datetime.now(EASTERN).date()
+    if args.max_papers:
+        steps = TEST_STEPS
+    elif args.all:
+        steps = STEPS
+    else:
+        steps = unfinished(day, STEPS, list_executions())
+    print(f"Edition {day}: " + ("nothing left to run" if not steps else "runs"), flush=True)
+    for step in steps:
+        print(f"  {step.group}: {name(step)}")
+    if not steps:
+        return
+    command = start_command(argument(day, steps, args.max_papers))
+    print(shlex.join(command), flush=True)
+    if not args.dry_run:
+        sys.exit(subprocess.run(command, check=False).returncode)
 
 
 if __name__ == "__main__":
