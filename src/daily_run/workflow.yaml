@@ -24,36 +24,26 @@ main:
           - me: ${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
           - today: ${text.substring(time.format(sys.now(), run.time_zone), 0, 10)}
           - day: ${default(map.get(run, "day"), today)}
-          - first: null # the earliest active run's id
-          - first_start: ${sys.now() + 60}
           - failed: "" # what failed or was skipped, for the error at the end
           - broken: [] # the chained groups that had a failure
-    - list_active_runs:
+          - empty: []
+    - list_active_runs: # newest first, this one included
         call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.list
         args:
           parent: ${"projects/" + project + "/locations/" + location + "/workflows/" + workflow}
           filter: state="ACTIVE"
         result: active
-    - find_the_earliest:
-        for:
-          value: other
-          in: ${default(map.get(active, "executions"), [])}
-          steps:
-            - is_it_earlier:
-                switch:
-                  - condition: ${time.parse(other.startTime) < first_start}
-                    steps:
-                      - keep_it:
-                          assign:
-                            - parts: ${text.split(other.name, "/")}
-                            - first: ${parts[len(parts) - 1]}
-                            - first_start: ${time.parse(other.startTime)}
-    - one_at_a_time:
+    - one_at_a_time: # the earliest active run goes on; any later one stops
+        assign:
+          - runs: ${default(map.get(active, "executions"), empty)}
+    - is_this_the_earliest:
         switch:
-          - condition: ${first != null and first != me}
+          - condition: ${len(runs) == 0} # none listed, not even this one: none other is active
+            next: run_each_step
+          - condition: ${not text.match_regex(runs[len(runs) - 1].name, "/" + me + "$")}
             steps:
               - stop:
-                  raise: ${"Run " + first + " is still active; this one ran nothing"}
+                  raise: ${"Run " + runs[len(runs) - 1].name + " is still active; this one ran nothing"}
     - run_each_step:
         for:
           value: step
@@ -64,44 +54,41 @@ main:
                   - rumi_day: ${text.substring(time.format(time.parse(day + "T12:00:00Z") - 86400 * step.days_before), 0, 10)}
                   - label: ${step.name + " for " + rumi_day}
                   - day_variable: {"name": "RUMI_DAY", "value": "${rumi_day}"}
-                  - skip: ${step.group in broken}
-            - note_skipped:
+            - run_or_skip:
                 switch:
-                  - condition: ${skip}
+                  - condition: ${step.group in broken}
                     steps:
-                      - add_it:
+                      - note_skipped:
                           assign:
                             - failed: ${failed + "; skipped " + label}
-            - skip_after_a_failure:
-                switch:
-                  - condition: ${skip}
-                    next: continue
-            - run_job:
-                try:
-                  call: googleapis.run.v2.projects.locations.jobs.run
-                  args:
-                    name: ${"projects/" + project + "/locations/" + location + "/jobs/" + step.job}
-                    body:
-                      overrides:
-                        containerOverrides:
-                          - args: ${step.args}
-                            env: ${list.concat(step.env, day_variable)}
-                        timeout: ${step.timeout}
-                    connector_params:
-                      timeout: ${step.wait}
-                except:
-                  as: e
-                  steps:
-                    - note_failed:
-                        assign:
-                          - failed: ${failed + "; failed " + label}
-                    - break_the_chain:
-                        switch:
-                          - condition: ${step.chained}
+                  - condition: true
+                    steps:
+                      - run_job:
+                          try:
+                            call: googleapis.run.v2.projects.locations.jobs.run
+                            args:
+                              name: ${"projects/" + project + "/locations/" + location + "/jobs/" + step.job}
+                              body:
+                                overrides:
+                                  containerOverrides:
+                                    - args: ${step.args}
+                                      env: ${list.concat(step.env, day_variable)}
+                                  timeout: ${step.timeout}
+                              connector_params:
+                                timeout: ${step.wait}
+                          except:
+                            as: e
                             steps:
-                              - note_broken:
+                              - note_failed:
                                   assign:
-                                    - broken: ${list.concat(broken, step.group)}
+                                    - failed: ${failed + "; failed " + label}
+                              - break_the_chain:
+                                  switch:
+                                    - condition: ${step.chained}
+                                      steps:
+                                        - note_broken:
+                                            assign:
+                                              - broken: ${list.concat(broken, step.group)}
     - fail_at_the_end:
         switch:
           - condition: ${failed != ""}
