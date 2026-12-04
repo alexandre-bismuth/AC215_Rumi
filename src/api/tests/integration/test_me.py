@@ -25,7 +25,6 @@ client = TestClient(app)
 
 @pytest.mark.parametrize("change", [
     {"timezone": "Mars/Olympus"},
-    {"email_day": "funday"},
     {"email_time": "08:15"},
     {"email_time": "08:30:10"},
     {"weekly_email": "maybe"},
@@ -83,7 +82,7 @@ def db(monkeypatch):
 
 def test_a_new_user_has_the_defaults(db):
     assert client.get("/me/preferences").json() == {
-        "weekly_email": False, "email_day": "monday", "email_time": "08:30", "timezone": "UTC",
+        "weekly_email": False, "email_time": "08:30", "timezone": "UTC",
     }  # fmt: skip
     assert db.execute("SELECT count(*) FROM users").fetchone()["count"] == 0  # reading made no row
 
@@ -91,9 +90,8 @@ def test_a_new_user_has_the_defaults(db):
 def test_a_change_saves_only_what_is_sent(db):
     first = client.patch("/me/preferences", json={"weekly_email": True, "timezone": "Asia/Tokyo"})
     assert first.status_code == 200
-    second = client.patch("/me/preferences", json={"email_day": "friday", "email_time": "18:00"})
-    expected = {"weekly_email": True, "email_day": "friday", "email_time": "18:00",
-                "timezone": "Asia/Tokyo"}  # fmt: skip
+    second = client.patch("/me/preferences", json={"email_time": "18:00"})
+    expected = {"weekly_email": True, "email_time": "18:00", "timezone": "Asia/Tokyo"}
     assert second.json() == expected
     assert client.get("/me/preferences").json() == expected
 

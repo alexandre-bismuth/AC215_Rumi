@@ -106,7 +106,11 @@ def test_feedback_vote_must_be_up_or_down():
     assert response.status_code == 422
 
 
-def test_email_preview_lists_the_front_pages_first_picks_with_links():
+def test_email_preview_without_a_profile_has_no_items():
+    assert "Read in Rumi" not in client.get("/email/preview").text
+
+
+def test_email_preview_lists_the_picks_with_links():
     client.post("/profile", json={"interests": "retrieval"})
     response = client.get("/email/preview")
     assert response.headers["content-type"].startswith("text/html")

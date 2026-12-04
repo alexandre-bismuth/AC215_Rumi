@@ -19,7 +19,8 @@ text or the model changes, so the front page doesn't wake the GPU every time.
 A user's 👍/👎 reorder the papers that pass the cutoff (ADR 0043): they never change how many show.
 
 The front page (front()) covers the last 4 editions (ranking.py): it searches today's and newer
-ones, adds the older ones' items that are hot enough, and orders them by relevance and hot.
+ones, adds the older ones' items that are hot enough, and orders them by relevance and hot. The
+email (since()) searches every edition since the reader's last email, and orders them the same way.
 """
 
 import json
@@ -218,19 +219,40 @@ def _dealt_with(user_id: str, ids: list[str], newest: date | None) -> set[str]:
         return {row["item_id"] for row in conn.execute(DEALT_WITH_SQL, params)}
 
 
+def _search(query: str, vector: list[float], days: list[date]) -> dict[str, tuple]:
+    """Each item's best passage in these editions, if it reaches MIN_SCORE: (similarity, section
+    path, text), by id. One search per edition, so no day's papers crowd out another's. Chunks
+    come best first, so the first chunk seen for a paper is its best one."""
+    best: dict[str, tuple[float, list[str], str]] = {}
+    for day in days:
+        for r in retrieval.search(query, CHUNKS, day=day, vector=vector):
+            if r.score >= MIN_SCORE:
+                best.setdefault(r.item_id, (r.score, r.section_path, r.text))
+    return best
+
+
+def _picks(best: dict[str, tuple], user_id: str, vector: list[float], hot: dict[str, float],
+           today: date | None, newest: date | None, limit: int) -> list[Item]:  # fmt: skip
+    """These items in the front page's order (ranking.order), by relevance moved by the user's
+    votes, without what they dealt with before the newest edition ended."""
+    ids = list(best)
+    relevance = {i: p[0] for i, p in best.items()}
+    relevance |= (_vote_scores(ids, user_id, vector) if user_id else None) or {}
+    # A paper whose day was reloaded since the search has no row any more: it is left out.
+    rows = _paper_rows(ids)
+    ids = sorted((i for i in ids if i in rows), key=lambda i: -relevance[i])
+    candidates = [(i, rows[i]["day"], relevance[i]) for i in ids]
+    picks = ranking.order(candidates, hot, today, _dealt_with(user_id, ids, newest))[:limit]
+    return [_with_reasons(_to_item(rows[i]), best[i][1], best[i][2]) for i in picks]
+
+
 def _live_front(query: str, user_id: str, limit: int):
     window, hot_items = _window_hot()
     # A user's query is their profile (the home): its vector is stored.
     vector = _profile_vector(user_id, query) if user_id else retrieval.embed_profile(query)
-    # Today's and newer editions: one search each, so no day's papers crowd out another's. Chunks
-    # come best first, so the first chunk seen for a paper is its best one.
-    best: dict[str, tuple[float, list[str], str]] = {}
-    for day in window.window:
-        if window.today and day < window.today:
-            continue
-        for r in retrieval.search(query, CHUNKS, day=day, vector=vector):
-            if r.score >= MIN_SCORE:
-                best.setdefault(r.item_id, (r.score, r.section_path, r.text))
+    # Today's and newer editions are searched.
+    best = _search(query, vector, [d for d in window.window
+                                   if not window.today or d >= window.today])  # fmt: skip
     # Older editions: only items hot enough stay (ranking.order), a handful, so each is compared
     # with the profile directly: a search of their day could miss them behind closer papers.
     older = [i for i, (day, h) in hot_items.items()
@@ -238,17 +260,54 @@ def _live_front(query: str, user_id: str, limit: int):
     for i, passage in _best_passages(older, vector).items():
         if passage[0] >= MIN_SCORE:
             best.setdefault(i, passage)
-    ids = list(best)
-    relevance = {i: p[0] for i, p in best.items()}
-    relevance |= (_vote_scores(ids, user_id, vector) if user_id else None) or {}
-    # A paper whose day was reloaded since the search has no row any more: it is left out.
-    rows = _paper_rows(ids)
-    ids = sorted((i for i in ids if i in rows), key=lambda i: -relevance[i])
     hot = {i: h for i, (_, h) in hot_items.items()}
-    candidates = [(i, rows[i]["day"], relevance[i]) for i in ids]
-    picks = ranking.order(candidates, hot, window.today,
-                          _dealt_with(user_id, ids, window.newest))[:limit]  # fmt: skip
-    return window, [_with_reasons(_to_item(rows[i]), best[i][1], best[i][2]) for i in picks]
+    return window, _picks(best, user_id, vector, hot, window.today, window.newest, limit)
+
+
+# The editions an email covers: those after the newest one the reader's last email covered (any,
+# for a first one) up to `through`, that still have their passages (index's view passages_since):
+# the newest 4 with papers at most, and the editions without papers between and after them.
+EDITIONS_SQL = """
+SELECT DISTINCT day FROM items
+WHERE day > coalesce(%(after)s::date, '-infinity') AND day <= %(through)s
+  AND day >= coalesce((SELECT day FROM passages_since), '-infinity')
+ORDER BY day
+"""
+# The editions the reader's next email would cover now: after their last one's, up to the newest
+# loaded, which weekly_email.py's claim takes as the email's own.
+UNSENT_SQL = """
+SELECT (SELECT last_email_edition FROM profiles WHERE user_id = %s) AS after, max(day) AS through
+FROM items
+"""
+
+
+def unsent(user_id: str) -> tuple[date | None, date | None]:
+    """The editions (after, through] the user's next email would cover now; mock mode has none."""
+    if _mode() == "mock":
+        return None, None
+    with retrieval.connect() as conn:
+        row = conn.execute(UNSENT_SQL, (user_id,)).fetchone()
+    return row["after"], row["through"]
+
+
+def since(query: str, user_id: str, after: date | None, through: date | None,
+          limit: int) -> list[Item]:  # fmt: skip
+    """The email's items: the user's picks of the editions after `after` up to `through`, ranked
+    as the front page ranks today's, with no edition ahead for being newer: each is searched, and
+    hot is not decayed (ranking.hot at age 0). None if no edition is new. The example papers in
+    mock mode."""
+    if _mode() == "mock":
+        return front(query, user_id, limit)[1]
+    with retrieval.connect() as conn:
+        days = [r["day"] for r in conn.execute(EDITIONS_SQL, {"after": after, "through": through})]
+    if not days:
+        return []
+    vector = _profile_vector(user_id, query)
+    best = _search(query, vector, days)
+    with retrieval.connect() as conn:
+        hot = {i: ranking.hot(s, 0) for i, s in ranking.signals(conn, list(best)).items()}
+    # Every edition counts as today (days[0]): none needs ranking.HOT_MIN to stay.
+    return _picks(best, user_id, vector, hot, days[0], through, limit)
 
 
 def front(query: str, user_id: str = "", limit: int = 13) -> tuple[ranking.Days, list[Item]]:
