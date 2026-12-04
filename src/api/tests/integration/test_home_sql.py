@@ -270,6 +270,49 @@ def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     assert db.embedded == []
 
 
+def test_an_announcements_takeaways_are_kept_once(db, monkeypatch):
+    points = ["One.", "Two.", "Three."]
+    home.store_announcement_texts([("lab:1", "H", "S.", points)], "model-a")
+    home.store_announcement_texts([("lab:1", "H2", "S2.", points)], "model-b")
+    home.store_texts([("arxiv:1", "A paper", "Its summary.")], "model-a")
+    assert home.texts(["lab:1"]) == {"lab:1": ("H", "S.")}
+    assert home.announcement_texts(["lab:1", "arxiv:1"]) == {"lab:1": points}
+    assert home.announcement_texts([]) == {}
+    with pytest.raises(psycopg.errors.CheckViolation):  # 3 or 4 points
+        home.store_announcement_texts([("lab:2", "H", "S.", ["One."])], "m")
+
+
+def test_rejected_answers_are_counted_per_item_across_copies_of_the_api(db):
+    home.record_failure(["lab:1", "lab:2"])
+    assert home.failed(["lab:1", "lab:2", "lab:3"]) == set()
+    home.record_failure(["lab:1"])
+    assert home.failed(["lab:1", "lab:2", "lab:3"]) == {"lab:1"}  # TEXT_TRIES = 2
+    assert home.failed([]) == set()
+    home.record_failure([])
+
+
+def test_a_later_start_takes_no_lock_on_item_texts(db):
+    """The takeaways column exists: the tables' statements only read the catalog, so a start
+    doesn't lock item_texts against the pages being served (ALTER TABLE would, even with IF NOT
+    EXISTS)."""
+    with db.transaction():
+        db.execute(home.SCHEMA)
+        locks = db.execute("SELECT mode FROM pg_locks WHERE relation = 'item_texts'::regclass "
+                           "AND pid = pg_backend_pid()").fetchall()  # fmt: skip
+        assert "AccessExclusiveLock" not in {row["mode"] for row in locks}
+        raise psycopg.Rollback
+
+
+def test_an_announcements_text_is_its_chunks_in_order(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    db.execute("INSERT INTO chunks VALUES ('arxiv:1#c0001', 'arxiv:1', 1, 'Second.', '[1,0,0]')")
+    item = Item(id="arxiv:1", kind="announcement", source="lab", url="https://lab.example/1",
+                section="relevant", category="", title="T", authors=[], summary="",
+                description="", abstract="Lead.")  # fmt: skip
+    assert home.body(item).endswith("MIT\n\nSecond.")
+    assert home.body(item.model_copy(update={"id": "lab:none"})) == "Lead."  # no chunks
+
+
 def test_a_papers_texts_are_claimed_by_one_call_at_a_time(db):
     first, second = uuid.uuid4(), uuid.uuid4()
     assert sorted(home.claim(["arxiv:1", "arxiv:2", "arxiv:1"], first)) == ["arxiv:1", "arxiv:2"]
