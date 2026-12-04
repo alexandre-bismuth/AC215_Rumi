@@ -44,15 +44,13 @@ SUMMARY_BUSINESS = re.compile(
 )
 
 
-# Characters that hide a word from the rules without showing on screen: zero-width spaces and
-# joiners, the word joiner, the byte-order mark, the soft hyphen.
-INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
-
-
 def plain(text: str) -> str:
     """`text` as the rules read it: compatibility forms folded (NFKC: full-width letters,
-    ligatures), invisible characters removed."""
-    return unicodedata.normalize("NFKC", text).translate(INVISIBLE)
+    ligatures), then every format character and combining mark removed (Unicode categories Cf
+    and Mn: zero-width and direction marks, tag characters, variation selectors, soft hyphens),
+    so none can hide a word. Look-alike letters from other scripts are not folded."""
+    folded = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in folded if unicodedata.category(c) not in ("Cf", "Mn"))
 
 
 def left_out(

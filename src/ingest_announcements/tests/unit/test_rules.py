@@ -84,13 +84,13 @@ def test_a_partnership_named_only_in_the_feed_summary():
         assert left_out(PLAIN, url, "A safety update", [], summary) is None
 
 
-@pytest.mark.parametrize(
-    "title",
-    [
-        "OpenAI and X expand partner\u200bship",
-        "OpenAI and X expand partner\u00adship",
-        "OpenAI and X expand ｐａｒｔｎｅｒｓｈｉｐ",
-    ],
-)
-def test_hidden_or_wide_characters_do_not_hide_a_word(title):
+@pytest.mark.parametrize("hidden", ["\u200b", "\u00ad", "\u2063", "\u200e", "\u2066",
+                                    "\u180e", "\u034f", "\ufe0f", "\U000e0041"])  # fmt: skip
+def test_an_invisible_character_does_not_hide_a_word(hidden):
+    title = f"OpenAI and X expand partner{hidden}ship"
+    assert left_out(PLAIN, "https://lab.example.test/blog/x", title, []) == "business"
+
+
+def test_wide_letters_are_folded():
+    title = "OpenAI and X expand ｐａｒｔｎｅｒｓｈｉｐ"
     assert left_out(PLAIN, "https://lab.example.test/blog/x", title, []) == "business"
