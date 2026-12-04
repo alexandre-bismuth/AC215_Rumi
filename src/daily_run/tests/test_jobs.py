@@ -1,12 +1,7 @@
 """The jobs' gcloud commands, checked without calling gcloud."""
 
-import re
-from datetime import date
-from pathlib import Path
-
 import jobs
 import pytest
-import run
 
 EMAIL = "someone@example.edu"
 
@@ -89,13 +84,3 @@ def test_main_lists_the_images_to_build(monkeypatch, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "us-east4-docker.pkg.dev/rumi-ac215/rumi/ingest-papers ingest_papers"
     assert lines[-1] == "us-east4-docker.pkg.dev/rumi-ac215/rumi/load-posts load_posts"
-
-
-def test_a_whole_run_fits_in_the_workflow_s_time_limit():
-    """If every step used its whole limit, with its retries, plus a minute to start each, the
-    runner would still be alive to run the posts."""
-    limits = {j.name: j.minutes * (1 + j.retries) for j in jobs.jobs(EMAIL, "", "")}
-    worst = sum(limits[command[4]] + 1 for _, command in run.plan(date(2026, 12, 3), "all"))
-    workflow = (Path(__file__).parents[3] / ".github/workflows/daily-run.yml").read_text()
-    runner = int(re.search(r"\n  run:\n(?:.*\n)*?    timeout-minutes: (\d+)", workflow).group(1))
-    assert worst <= runner <= 360  # 360: GitHub's own limit for a job

@@ -3,13 +3,17 @@ name = "daily-run"
 version = "0.1.0"
 description = "The daily run: its Cloud Run jobs and their order"
 requires-python = "==3.12.*"
-dependencies = ["rumi-common"]  # RUN_TIME and EASTERN, for run.py --scheduled
+dependencies = ["rumi-common"]  # RUN_TIME and EASTERN: the schedule and today's edition
 
 [dependency-groups]
-dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+dev = [
+    "pytest>=9.1",
+    "pytest-cov==7.1.0",
+    "pyyaml>=6",
+]
 
 [tool.uv]
-package = false  # scripts run on GitHub's runner, not a library to install
+package = false  # scripts run by GitHub's deploy and by hand, not a library to install
 
 [tool.uv.sources]
 rumi-common = { path = "../common", editable = true }
@@ -23,4 +27,4 @@ source = ["."]
 omit = ["tests/*"]
 
 [tool.coverage.report]
-fail_under = 50  # percent: below it, make test fails
+fail_under = 70  # percent: below it, make test fails
