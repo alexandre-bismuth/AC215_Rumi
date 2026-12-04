@@ -25,6 +25,15 @@ CREATE TABLE IF NOT EXISTS users (
 -- Firebase) could take a stranger's address and lock them out, and an account deleted and made
 -- again in Firebase kept its old row's email. Firebase already keeps one account per email.
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
+-- The weekly email's unsubscribe link carries this random token (weekly_email.py), made with the
+-- reader's first email; the link finds its reader by it. Added only where missing: ALTER TABLE
+-- locks the table even when it has nothing to do (home.py).
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'users' AND column_name = 'unsubscribe_token') THEN
+        ALTER TABLE users ADD COLUMN unsubscribe_token text UNIQUE;
+    END IF;
+END $$;
 
 -- What the user told us at onboarding (models.Profile), and its vector.
 CREATE TABLE IF NOT EXISTS profiles (
