@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       max_papers:
-        description: "A test: only this many papers, and no database (empty: the whole edition)"
+        description: "A test: this many papers of today's edition, in the bucket's test/ folder, no database (empty: the whole edition)"
         required: false
         default: ""
       deploy:

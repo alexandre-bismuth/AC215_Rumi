@@ -25,7 +25,7 @@ The rules:
 **A failed morning is recovered by hand,** after the alert: most failures need a fix first, and the steps that call other sites already retry once. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
 - **the edition** (empty: today, Eastern);
 - **every step**, even those done (by default it resumes where the edition stopped);
-- **a number of papers, for a test:** only `ingest-papers` and `process-papers` run, on that many papers. Nothing reaches the database or counts as done;
+- **a number of papers, for a test:** only `ingest-papers` and `process-papers` run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database or counts as done;
 - **whether to build and deploy first.**
 
 **Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded and started after the step before it ended. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to.
@@ -82,7 +82,7 @@ The database ran on a machine with 0.6 GB of memory when this was measured (it i
 - It runs `VACUUM (ANALYZE)` after deleting: in 12 simulated mornings left to autovacuum, autovacuum never ran and `chunks` doubled (2,061 MB, 371,444 dead rows). The table's indexes still grow about 5 MB a day (the vote passages left on old index pages keep them from emptying): years on the 10 GB disk. `REINDEX TABLE CONCURRENTLY chunks`, run by hand at a quiet time, gives the space back; one cancelled midway leaves `_ccnew` indexes to drop by hand.
 - Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB and 1 CPU, editions of 45,000 passages, 12 mornings of load then prune: loads 5.0 to 7.5 s, prunes 1 to 5 s. Once the window was full, `chunks` grew from 944 to 1,014 MB on disk in 7 days, mostly its indexes; the vote passages themselves add about 4 MB an edition (1.5 GB a year).
 
-The other deletes are `index` and `load_posts` replacing one source's day when it is run again.
+The other deletes are `index` and `load_posts` replacing one source's day when it is run again; a test's files are replaced by the next test.
 
 ## Run and test
 

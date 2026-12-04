@@ -62,11 +62,21 @@ def test_the_prune_runs_index_with_its_own_short_time_limit():
     assert prune["timeout"] == f"{run.PRUNE_MINUTES * 60}s"
 
 
-def test_a_test_marks_every_step_and_stops_before_the_database():
+def test_a_test_marks_every_step_writes_in_its_own_folder_and_stops_before_the_database():
     argument = run.argument(DAY, run.TEST_STEPS, max_papers=5)
     assert [step["job"] for step in argument["steps"]] == ["ingest-papers", "process-papers"]
     for step in argument["steps"]:
-        assert step["env"] == [{"name": "RUMI_MAX_PAPERS", "value": "5"}]
+        assert step["env"] == [
+            {"name": "RUMI_MAX_PAPERS", "value": "5"},
+            {"name": "RUMI_DATA_DIR", "value": "/data/test"},  # under the bucket, mounted at /data
+        ]
+
+
+def test_only_a_test_writes_elsewhere_than_the_edition_s_folder():
+    (_, schedule) = run.deploy_commands(schedule=True, exists=True)
+    for argument in [run.argument(DAY, run.STEPS), run.argument(None, run.STEPS),
+                     json.loads(json.loads(schedule[schedule.index("--message-body") + 1])["argument"])]:  # fmt: skip
+        assert all(step["env"] == [] for step in argument["steps"])
 
 
 def test_the_schedule_starts_today_s_edition_after_run_time_in_eastern_time():

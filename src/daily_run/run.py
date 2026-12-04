@@ -69,6 +69,10 @@ STEPS = [
     Step("comments", "load-posts"),
 ]
 TEST_STEPS = STEPS[:2]  # --max-papers: the cut edition never reaches the database
+# A test's files: its own folder of the bucket, so it never replaces an edition's (a 1-paper
+# test of 12/03 replaced its converted papers). Empty, so it lists from arXiv's live feed:
+# today's edition only.
+TEST_DATA_DIR = "/data/test"
 
 
 def name(step: Step) -> str:
@@ -84,7 +88,8 @@ def container_args(step: Step) -> tuple[str, ...]:
 def argument(day: date | None, steps: list[Step], max_papers: int | None = None) -> dict:
     """What the workflow is given: the day (none: today, Eastern) and each step's settings."""
     limits = {job.name: job for job in jobs("", "", "")}
-    test = [{"name": "RUMI_MAX_PAPERS", "value": str(max_papers)}] if max_papers else []
+    test = [{"name": "RUMI_MAX_PAPERS", "value": str(max_papers)},
+            {"name": "RUMI_DATA_DIR", "value": TEST_DATA_DIR}] if max_papers else []  # fmt: skip
     entries = []
     for step in steps:
         job = limits[step.job]
@@ -93,7 +98,7 @@ def argument(day: date | None, steps: list[Step], max_papers: int | None = None)
             "name": name(step), "group": step.group, "chained": step.group in CHAINED,
             "job": step.job, "days_before": step.days_before,
             "args": list(container_args(step)),
-            # Every step of a test carries the cap, so its execution never counts as done.
+            # Every step of a test carries the cap (it never counts as done) and its folder.
             "env": test, "timeout": f"{seconds}s",
             "wait": seconds * (1 + job.retries) + START_MINUTES * 60,
         })  # fmt: skip
