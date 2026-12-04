@@ -23,7 +23,8 @@ JOB = "weekly-email"  # the Cloud Run job, and the schedule that starts it
 ACCOUNT = f"rumi-weekly-email@{PROJECT}.iam.gserviceaccount.com"
 DB = f"{PROJECT}:{REGION}:rumi-db"
 # Secret Manager secrets, by name (never their values): the database's password, Resend's key.
-SECRETS = "/secrets/postgres_password=rumi-db-password:latest,RESEND_API_KEY=rumi-resend-api-key:latest"
+SECRETS = ("/secrets/postgres_password=rumi-db-password:latest,"
+           "RESEND_API_KEY=rumi-resend-api-key:latest")  # fmt: skip
 # Where the email's links point, as the api's APP_URL (deploy-app.yml) until getrumi.me serves it.
 APP_URL = "https://frontend-924630456969.us-east4.run.app"
 EMBED_URL = "https://embed-924630456969.us-east4.run.app"
@@ -47,11 +48,11 @@ def commands(tag: str, schedule: bool, schedule_exists: bool) -> list[list[str]]
         "--set-secrets", SECRETS, "--set-env-vars", f"^;^{env}",
     ]]  # fmt: skip
     if schedule:
-        run_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/jobs/{JOB}:run"
+        run_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/jobs/{JOB}"
         result.append([
             "gcloud", "scheduler", "jobs", "update" if schedule_exists else "create", "http", JOB,
             "--project", PROJECT, "--location", REGION, "--schedule", SCHEDULE, "--time-zone", "UTC",
-            "--uri", run_url, "--http-method", "POST", "--oauth-service-account-email", ACCOUNT,
+            "--uri", f"{run_url}:run", "--http-method", "POST", "--oauth-service-account-email", ACCOUNT,
         ])  # fmt: skip
     return result
 

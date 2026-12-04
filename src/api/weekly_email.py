@@ -92,7 +92,7 @@ def release(reader: dict, now: datetime) -> None:
 
 
 def unsubscribe_query(user_id: str) -> str:
-    """"?token=…" for the reader's unsubscribe links: the page's (footer) and the one-click
+    """The "?token=…" of the reader's unsubscribe links: the page's (footer) and the one-click
     address mail clients post to (the List-Unsubscribe header), both on the frontend."""
     with search.connect() as conn:
         params = {"new": secrets.token_urlsafe(32), "user": user_id}
