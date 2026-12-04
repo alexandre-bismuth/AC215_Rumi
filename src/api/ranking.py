@@ -6,7 +6,8 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
   day can hold only those: today must not become such a day. One definition, TODAY, which
   /search and /context-search use too.
 - **The window:** the front page covers the newest edition and the WINDOW_DAYS - 1 before it, and
-  nothing older: the database keeps passages and vectors only for those (its memory is small).
+  nothing older: the front page reads no older item's passages, so the database may keep passages
+  and vectors for those editions only (its memory is small; today it still keeps every edition's).
   On Monday that is Friday's, the weekend's and Monday's; on Saturday, Friday's papers and
   Saturday's announcements.
 - **Hot** is how much an item matters now, the same for every reader: the likes and replies of the
@@ -31,8 +32,8 @@ from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 # The editions the front page covers: the newest and the 3 before. Alexandre, 12/03: "a bit more
-# than 24 hours of saved news", "4 days is a good limit". A hard limit too: only these editions
-# keep their passages in the database, so no query here reads an older item's chunks.
+# than 24 hours of saved news", "4 days is a good limit". A hard limit too: the front page reads no
+# older item's chunks, so the database can keep passages for these editions only (not yet done).
 WINDOW_DAYS = 4
 # An edition ends at 8:00 am Eastern on its day, when the daily run starts (rumi_common.days):
 # what a reader saved or voted on before the newest edition ended was on an earlier front page.
@@ -53,7 +54,9 @@ READERS = 2.0  # Rumi's readers who saved it or gave it 👍 ("More like this"),
 # Readers count only from this many: with 1 or 2, a reader could tell from the page (an item
 # moving up, or reaching it from an earlier day) what one other person saved or liked.
 READERS_MIN = 3
-# An announcement's type, once announcements have one ("release": 1.0): added to its score.
+# An announcement's type, as its source step stores it in items.details ("release", "research",
+# "policy"), added to its score: for example {"release": 1.0}. Empty: no data says how much a type
+# matters.
 TYPE_PRIOR: dict[str, float] = {}
 # Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
 # of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
@@ -102,6 +105,11 @@ FROM (SELECT user_id, item_id FROM saved WHERE item_id = ANY(%(ids)s)
       SELECT user_id, item_id FROM feedback WHERE vote = 'up' AND item_id = ANY(%(ids)s)) AS acted
 GROUP BY item_id
 HAVING count(DISTINCT user_id) >= %(readers_min)s
+"""
+# Announcements' types (items.details), read only while TYPE_PRIOR gives one a weight.
+TYPES_SQL = """
+SELECT item_id, details ->> 'type' AS type FROM items
+WHERE item_id = ANY(%(ids)s) AND details ? 'type'
 """
 # The window's items, with their day (the index on items.day).
 WINDOW_ITEMS_SQL = "SELECT item_id, day FROM items WHERE day = ANY(%(days)s)"
@@ -168,6 +176,9 @@ def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
             found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
     for row in conn.execute(READERS_SQL, params):
         found.setdefault(row["item_id"], Signals()).readers = row["readers"]
+    if TYPE_PRIOR:
+        for row in conn.execute(TYPES_SQL, params):
+            found.setdefault(row["item_id"], Signals()).type = row["type"]
     return found
 
 

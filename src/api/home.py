@@ -1,7 +1,7 @@
 """The home (UI lane B): the front page for one user (GET /digest), their saved papers (/saved)
 and paper search (/search/papers).
 
-- **The front page** covers the last week's editions: today's items, and older ones only while
+- **The front page** covers the last 4 editions: today's items, and older ones only while
   they are hot enough, ordered by relevance to the user and hot (ranking.py, search_client.front).
 
 - **Headlines and summaries** are written by Gemini once per paper and shared by every user, so
@@ -266,7 +266,8 @@ class Card(Item):
 
 
 class FrontPage(BaseModel):
-    """GET /digest: the user's picks over the last week, best first, and what the filters need."""
+    """GET /digest: the user's picks of the last 4 editions, best first, and what the filters
+    need."""
 
     date: str  # today: the newest edition that has papers (ranking.py); older picks say their day
     has_profile: bool  # without one there is nothing to rank by

@@ -1,4 +1,4 @@
-// The signed-in front page, rendered at / by app/page.js: the user's picks over the last week
+// The signed-in front page, rendered at / by app/page.js: the user's picks of the last 4 editions
 // (GET /digest), a lead story then a grid, with the sources and the user's topics as filters.
 // Older picks, kept while people still talk about them, say which day they are from.
 // Filters are links (/?topic=…, /?source=…), so they work before any script loads and can be

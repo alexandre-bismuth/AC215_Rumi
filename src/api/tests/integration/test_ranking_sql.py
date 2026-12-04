@@ -229,6 +229,13 @@ def test_one_readers_save_moves_nothing_on_anothers_page(db, monkeypatch):
     assert ranking.window_hot(db)[1] == {}
 
 
+def test_an_announcements_type_adds_its_prior_when_one_is_set(db, monkeypatch):
+    db.execute("""UPDATE items SET details = '{"type": "release"}' WHERE item_id = 'lab:sat'""")
+    assert ranking.window_hot(db)[1] == {}  # no prior set: the type counts nothing
+    monkeypatch.setattr(ranking, "TYPE_PRIOR", {"release": 1.0})
+    assert ranking.window_hot(db)[1] == {"lab:sat": (SATURDAY, 1.0 / 3)}  # two days old
+
+
 def test_without_the_posts_tables_hot_is_zero(db):
     assert ranking.window_hot(db)[1] == {}
     assert search_client.hot_top(5) == []
