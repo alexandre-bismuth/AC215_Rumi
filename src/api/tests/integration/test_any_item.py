@@ -5,6 +5,7 @@ database: the accounts and the home's tables are faked (conftest.py)."""
 from datetime import UTC, date, datetime
 
 import app_routes
+import home
 import pytest
 import search_client
 from fastapi.testclient import TestClient
@@ -58,13 +59,12 @@ def test_the_front_page_counts_each_source():
 
 
 def test_the_email_names_an_announcement_by_its_source_not_arxiv():
-    paper, news = search_client.get_items([PAPER, NEWS])
-    html = app_routes.templates.get_template("weekly_email.html").render(
-        sections=[("Relevant to you", [paper, news])], app_url="https://rumi.example"
-    )
+    items = search_client.get_items([PAPER, NEWS])
+    cards = [home.Card(**i.model_dump(exclude={"source_name"}), headline=i.title) for i in items]
+    html = app_routes.email_html(cards)
     assert "arXiv cs.CL, 2506.05176" in html  # as before
     assert "OpenAI announcement" in html
-    assert f"https://rumi.example/items/{NEWS}" in html
+    assert f"{app_routes.APP_URL}/items/{NEWS}" in html
     assert html.count("arXiv") == 1
 
 

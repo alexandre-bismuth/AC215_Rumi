@@ -274,5 +274,39 @@
       "mimeType": "text/markdown",
       "content": "No run of the workflow `daily-run` has started for 24 h 30 min: the 8:03 am start (Eastern) didn't happen. Its schedule is missing, paused, or its start was refused. Nothing of today's edition ran.\n\n1. The schedule and its last attempt: `gcloud scheduler jobs describe daily-run --location us-east4 --project rumi-ac215 --format 'value(state,schedule,timeZone,lastAttemptTime,status)'`\n2. A refused start's error: `gcloud logging read 'resource.type=cloud_scheduler_job AND resource.labels.job_id=daily-run' --project rumi-ac215 --freshness 2d --limit 5`\n3. No schedule: Actions > Daily run > Run workflow with \"deploy\" (it creates the schedule while `DAILY_RUN` is on). Paused on purpose: snooze this alert.\n4. Start today's edition: Actions > Daily run > Run workflow. arXiv replaces its feed soon after midnight Eastern, so today's papers can be fetched until then.\n5. Say in the team chat what you found."
     }
+  },
+  {
+    "displayName": "Rumi: weekly email run failed",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A run of the weekly-email job ended without succeeding",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloud_run_job\" AND resource.label.job_name=\"weekly-email\" AND metric.type=\"run.googleapis.com/job/completed_execution_count\" AND metric.label.result!=\"succeeded\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "900s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 0,
+          "duration": "0s",
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "alertStrategy": {
+      "autoClose": "3600s"
+    },
+    "documentation": {
+      "subject": "Rumi: a weekly email run failed",
+      "mimeType": "text/markdown",
+      "content": "A run of the job `weekly-email` failed: an email due was not sent (Resend refused it, its limit was reached, or the run crashed). Readers not sent stay due: the next run, 15 minutes later, tries again until their day ends.\n\n1. What failed (counts and user ids only): `gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=weekly-email AND severity>=WARNING' --project rumi-ac215 --freshness 1h`\n2. `429 daily_quota_exceeded`: Resend's free plan sends 100 a day; the rest goes out after midnight UTC if the readers' day isn't over.\n3. `401` or `403`: the key in the secret `rumi-resend-api-key` is wrong or revoked, or the domain isn't verified (Resend > Domains).\n4. Many runs failing: pause it with `gcloud scheduler jobs pause weekly-email --location us-east4 --project rumi-ac215`, and say so in the team chat."
+    }
   }
 ]

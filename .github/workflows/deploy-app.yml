@@ -102,6 +102,7 @@ jobs:
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "$SECRETS" \
             --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db;LLM_LOCATION=us;SUGGEST_MODEL=gemini-4-hydrogen;SUGGEST_THINKING=medium;CHAT_MODEL=gemini-4-hydrogen;CHAT_THINKING=low;ADMIN_UIDS=$ADMIN_UIDS"
+          if [ "${{ vars.WEEKLY_EMAIL }}" = on ]; then python3 src/api/email_job.py --tag $SHA; fi # the weekly email's job follows the api's image
       # Public. github-deploy can't change who may call a service, so --allow-unauthenticated only
       # warns here: an admin made it public once, and a redeploy keeps that. Its pages call the api
       # with the frontend service account's identity token (API_AUTH=google, src/frontend/lib/api.js),

@@ -106,13 +106,14 @@ def test_feedback_vote_must_be_up_or_down():
     assert response.status_code == 422
 
 
-def test_email_preview_lists_both_sections_with_links():
+def test_email_preview_lists_the_front_pages_first_picks_with_links():
     client.post("/profile", json={"interests": "retrieval"})
     response = client.get("/email/preview")
     assert response.headers["content-type"].startswith("text/html")
     html = response.text
-    assert "Must see this week" in html and "Relevant to you" in html
-    assert "http://localhost:3000/items/arxiv:2506.05176" in html
+    assert html.count("Read in Rumi") == 5  # app_routes.DIGEST_SIZE
+    assert "http://localhost:3000/items/arxiv:2506.05176" in html  # the first pick
+    assert "arxiv:2501.12948" not in html  # "Must see" is example papers: left out
     assert "http://localhost:3000/account#email" in html  # where to turn it off
 
 

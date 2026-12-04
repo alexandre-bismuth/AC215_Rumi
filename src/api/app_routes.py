@@ -22,15 +22,16 @@ import search_client
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from models import Digest, Feedback, Item, Profile, User
+from models import Feedback, Item, Profile, User
+from pydantic import BaseModel, Field
 from pylatexenc.latex2text import LatexNodes2Text
 from users import get_current_user, sign_in_required
 
 log = logging.getLogger("app")
 router = APIRouter()
 
-# How many papers each digest section shows. A fixed number for now; later the list length varies
-# with the ranking's scores, between a minimum and a maximum.
+# How many of the reader's front-page picks the weekly email shows. A fixed number for now; later
+# the list length varies with the ranking's scores, between a minimum and a maximum.
 DIGEST_SIZE = 5
 # Where the email's "Read in Rumi" links point.
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
@@ -121,16 +122,19 @@ def get_profile(user: CurrentUser) -> Profile:
     return profile
 
 
-def build_digest(user: User) -> Digest:
-    """The digest's two sections: the field's headlines, then papers matched to the profile."""
-    profile = accounts.get_profile(user.id)
-    must_see = search_client.must_see(DIGEST_SIZE)
-    shown = {item.id for item in must_see}
-    # Without a profile there is nothing to match: an empty query would return arbitrary papers.
-    # A paper already in "Must see" isn't repeated in "Relevant to you".
-    found = search_client.search(profile.interests, DIGEST_SIZE * 2, user.id) if profile else []
-    relevant = [item for item in found if item.id not in shown]
-    return Digest(date=search_client.day(), must_see=must_see, relevant=relevant[:DIGEST_SIZE])
+def build_digest(user: User) -> list[home.Card]:
+    """The weekly email's items: the reader's front page (home.py), its first DIGEST_SIZE picks,
+    with the texts already written (else the title and the abstract's first sentence). "Must see"
+    is left out while it is the example papers (search_client.must_see)."""
+    return home.front_page(user).relevant[:DIGEST_SIZE]
+
+
+def email_html(items: list[home.Card], unsubscribe_url: str | None = None) -> str:
+    """The weekly email as HTML. The preview has no unsubscribe link: its footer points to the
+    account page only."""
+    return templates.get_template("weekly_email.html").render(
+        items=items, app_url=APP_URL, unsubscribe_url=unsubscribe_url
+    )
 
 
 def with_votes(user: User, items: list[Item]) -> list[Item]:
@@ -171,10 +175,20 @@ def take_back_feedback(item_id: str, user: CurrentUser) -> None:
 
 @router.get("/email/preview", response_class=HTMLResponse)
 def email_preview(user: CurrentUser) -> str:
-    """The weekly email as HTML, for the in-app preview. Sending comes later."""
-    week = build_digest(user)
-    html = templates.get_template("weekly_email.html").render(
-        sections=[("Must see this week", week.must_see), ("Relevant to you", week.relevant)],
-        app_url=APP_URL,
-    )
-    return html
+    """The weekly email as HTML, for the in-app preview: what the reader would get now."""
+    return email_html(build_digest(user))
+
+
+class Unsubscribe(BaseModel):
+    token: str = Field(max_length=100)
+
+
+@router.post("/email/unsubscribe", status_code=204)
+def unsubscribe(request: Unsubscribe) -> None:
+    """The email's unsubscribe link (the frontend's /unsubscribe passes its token on): turns off
+    the weekly email of the reader whose token it is, with no sign-in. An unknown token gets the
+    same answer, so the route tells nothing about who has one. The account page turns it back on."""
+    with retrieval.connect() as conn:
+        conn.execute("UPDATE users SET weekly_email = false WHERE unsubscribe_token = %s",
+                     (request.token,))  # fmt: skip
+    log.info("an unsubscribe link was used")  # never the token

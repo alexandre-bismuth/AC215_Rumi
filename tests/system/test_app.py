@@ -85,7 +85,7 @@ def test_email_preview_page_shows_both_sections():
     page = httpx.get(f"{FRONTEND}/email", timeout=TIMEOUT)
     assert page.status_code == 200
     # The email's headings, which the digest page doesn't have ("Must see" there).
-    assert "Must see this week" in page.text and "Relevant to you" in page.text
+    assert "Your week in research" in page.text and "Read in Rumi" in page.text
 
 
 def test_feedback_is_saved_and_shown_again_on_the_paper_page():
