@@ -25,7 +25,8 @@ missing file doesn't keep the others out: the run loads the rest, then fails.
                                  # papers, but each item's vote passage (the daily run)
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
-time as embed's traffic and the API's model move (embed's README). --switch again goes back.
+time as embed's traffic and the API's model move (embed's README). Going back is the same with the
+previous model.
 """
 
 import argparse

@@ -86,7 +86,7 @@ EMBED_URL=https://next---embed-924630456969.us-east4.run.app \
 uv run python main.py --switch
 ```
 
-`chunks.embedding` and `chunk_vectors_next.embedding` each name their model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`), exchanged by the switch. A day is indexed only if `embedding`'s model is the one `index` is set to (checked before any source loads, then again in each source's transaction, which a `--switch` waits for), so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it. The daily `index` job takes its model from the repository variables `EMBED_MODEL` and `EMBED_MODEL_REVISION` ([`src/daily_run/jobs.py`](../daily_run/jobs.py)), not from `.env`.
+`chunks.embedding` and `chunk_vectors_next.embedding` each name their model in a Postgres comment (`model@revision`, as the API's `EMBED_MODEL`); the switch names the new model on `chunks` and leaves the emptied side table unnamed. A day is indexed only if `embedding`'s model is the one `index` is set to (checked before any source loads, then again in each source's transaction, which a `--switch` waits for), so a day can't add base vectors to a fine-tuned corpus. The first day indexed names it. The daily `index` job takes its model from the repository variables `EMBED_MODEL` and `EMBED_MODEL_REVISION` ([`src/daily_run/jobs.py`](../daily_run/jobs.py)), not from `.env`.
 
 Profiles need nothing: their stored vectors carry their model and are recomputed when the API's model changes.
 
