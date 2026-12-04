@@ -4,17 +4,8 @@
     python weekly_email.py --now 2026-12-07T13:30:00+00:00   # as if it were then (a dry run, a test)
     python weekly_email.py --only <user id>                  # that reader only, if due (a first test)
 
-A Cloud Run job runs it every 15 minutes (email_job.py). Each run:
-- finds the readers due: the weekly email on, on their day (users.email_day) in their time zone,
-  at or past their time (email_time), with a profile whose vector is the current model's, and
-  nothing sent in the last 6 days. Once their day is over they are not due: nothing is sent late;
-- claims each one in the database (profiles.last_email_at) before sending, so two runs at once
-  never both send. A failed send gives the claim back, so a later run tries again the same day;
-- sends nothing when the newest edition is over a week old, or the reader's front page is empty;
-- sends at most PER_RUN emails; the others wait for the next run;
-- without RESEND_API_KEY, sends nothing and claims nothing: it logs who would get one.
-It logs counts and user ids only: never an address, a token or Resend's answer, which can repeat
-the address. A run that nobody is due in makes one query and renders nothing.
+A Cloud Run job runs it every 15 minutes (email_job.py). What a run does, and why: the README's
+"Weekly email". It logs counts, user ids and error names only, never an address or a token.
 """
 
 import argparse
@@ -22,12 +13,12 @@ import logging
 import os
 import secrets
 import sys
+import time
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote
 
 import app_routes
 import httpx
-import psycopg
 import search
 import search_client
 from models import User
@@ -41,23 +32,26 @@ APP_URL = app_routes.APP_URL  # where links point
 # Resend's free plan sends 100 emails a day: a run takes half at most, so one run can't spend the
 # whole day's, and it ends well inside the job's time limit (~1 s a reader).
 PER_RUN = 50
+STOP_AFTER = 8 * 60  # seconds: no new reader after this, inside the job's 10 minutes (email_job.py)
 SENT_WITHIN = timedelta(days=6)  # a reader sent this recently already had this week's email
 STALE_AFTER = timedelta(days=7)  # an older newest edition is nothing to send
 
-# Readers due at %(now)s. "AT TIME ZONE" turns the run's time into the reader's local time; to_char's
-# day names are English whatever the database's language, as email_day stores them.
+# Readers due at %(now)s, never sent first, then the longest waiting. "AT TIME ZONE" turns the run's
+# time into the reader's local time; a zone Postgres doesn't know counts as UTC, so one bad row
+# can't stop the query. to_char's day names are English, as email_day stores them.
 DUE_SQL = """
-SELECT u.user_id, u.email, p.last_email_at,
-       (%(now)s AT TIME ZONE u.timezone)::date AS local_day
-FROM users u JOIN profiles p USING (user_id)
-WHERE u.weekly_email
-  AND p.embedding_model = %(model)s
-  AND rtrim(to_char(%(now)s AT TIME ZONE u.timezone, 'day')) = u.email_day
-  AND (%(now)s AT TIME ZONE u.timezone)::time >= u.email_time
-  AND (p.last_email_at IS NULL OR p.last_email_at < %(now)s - %(within)s)
-  AND (%(only)s::text IS NULL OR u.user_id = %(only)s)
-ORDER BY u.user_id
-LIMIT %(limit)s
+WITH known AS (SELECT name FROM pg_timezone_names)
+SELECT user_id, email, last_email_at, (%(now)s AT TIME ZONE tz)::date AS local_day
+FROM (SELECT u.*, p.last_email_at, coalesce(k.name, 'UTC') AS tz
+      FROM users u JOIN profiles p USING (user_id) LEFT JOIN known k ON k.name = u.timezone
+      WHERE u.weekly_email AND p.embedding_model = %(model)s) r
+WHERE rtrim(to_char(%(now)s AT TIME ZONE tz, 'day')) = email_day
+  AND (%(now)s AT TIME ZONE tz)::time >= email_time
+  AND (last_email_at IS NULL OR last_email_at < %(now)s - %(within)s)
+  AND (last_email_at IS NULL OR date_trunc('week', last_email_at AT TIME ZONE tz)
+                                < date_trunc('week', %(now)s AT TIME ZONE tz))
+  AND (%(only)s::text IS NULL OR user_id = %(only)s)
+ORDER BY last_email_at NULLS FIRST, user_id
 """
 # Compare and set: the claim holds only if nobody changed last_email_at since it was read. Of two
 # runs at once, the second waits for the first's update, sees the new value and claims nothing.
@@ -76,8 +70,7 @@ WHERE user_id = %(user)s RETURNING unsubscribe_token
 
 
 def due(now: datetime, only: str | None = None) -> list[dict]:
-    params = {"now": now, "model": search.EMBED_MODEL, "within": SENT_WITHIN, "limit": PER_RUN,
-              "only": only}  # fmt: skip
+    params = {"now": now, "model": search.EMBED_MODEL, "within": SENT_WITHIN, "only": only}
     with search.connect() as conn:
         return conn.execute(DUE_SQL, params).fetchall()
 
@@ -115,8 +108,8 @@ def plain_text(items: list, unsubscribe: str) -> str:
 
 
 def send(client: httpx.Client, key: str, reader: dict, items: list) -> str:
-    """Send one reader's email: "sent", "failed" (a later run tries again) or "stop" (Resend's
-    limit is reached: the run ends)."""
+    """Send one reader's email: "sent", "failed" (a later run tries again), "refused" (Resend
+    refused this email: not again this week) or "stop" (nothing more can be sent: the run ends)."""
     query = unsubscribe_query(reader["user_id"])
     link = f"{APP_URL}/unsubscribe{query}"
     day: date = reader["local_day"]
@@ -147,7 +140,10 @@ def send(client: httpx.Client, key: str, reader: dict, items: list) -> str:
     if response.status_code == 409 and name == "invalid_idempotent_request":
         return "sent"
     log.warning("send failed for %s: %d %s", reader["user_id"], response.status_code, name)
-    return "stop" if response.status_code == 429 else "failed"
+    # The limit, the key, the domain or the sender: the account's, not this reader's.
+    if response.status_code in (401, 403, 429) or name == "invalid_from_address":
+        return "stop"
+    return "refused" if 400 <= response.status_code < 500 else "failed"  # a 4xx won't change
 
 
 def error_name(response: httpx.Response) -> str:
@@ -180,25 +176,26 @@ def run(now: datetime, key: str | None, client: httpx.Client | None = None,
 
     counts = dict.fromkeys(["sent", "failed", "empty", "taken"], 0)
     client = client or httpx.Client(timeout=30)
-    for reader in readers:
+    deadline = time.monotonic() + STOP_AFTER
+    for reader in readers:  # an empty page isn't an email: it doesn't count toward PER_RUN
+        if counts["sent"] + counts["failed"] >= PER_RUN or time.monotonic() > deadline:
+            break  # the rest wait for the next run
         if not claim(reader, now):
             counts["taken"] += 1  # another run has it
             continue
         outcome = "failed"
-        try:  # a bug ends the run, after giving the claim back
+        try:
             items = app_routes.build_digest(User(id=reader["user_id"], email=reader["email"]))
             outcome = send(client, key, reader, items) if items else "empty"
-        except (psycopg.Error, search.Unavailable, httpx.HTTPError) as error:  # this reader only
+        except Exception as error:  # noqa: BLE001 - this reader only: the others still get theirs
             log.warning("no email for %s: %s", reader["user_id"], type(error).__name__)
-        finally:
-            if outcome != "sent":
-                release(reader, now)
-        if outcome == "stop":
-            counts["failed"] += 1
-            break
-        counts[outcome] += 1
+        if outcome not in ("sent", "refused"):
+            release(reader, now)  # a later run tries again the same day
         if outcome == "sent":
             log.info("sent to %s", reader["user_id"])
+        counts["failed" if outcome in ("stop", "refused") else outcome] += 1
+        if outcome == "stop":
+            break
     log.info("%d due: %d sent, %d failed, %d with an empty page, %d taken by another run",
              len(readers), *counts.values())  # fmt: skip
     return 1 if counts["failed"] else 0
@@ -213,7 +210,10 @@ def main(argv: list[str] | None = None) -> None:
     now = args.now or datetime.now(UTC)
     if now.tzinfo is None:
         p.error("--now needs a time zone, e.g. 2026-12-07T13:30:00+00:00")
-    sys.exit(run(now, os.environ.get("RESEND_API_KEY"), only=args.only))
+    key = os.environ.get("RESEND_API_KEY")
+    if key and os.environ.get("SEARCH_MODE") != "live":
+        p.error("sending needs SEARCH_MODE=live: mock mode would send the example papers")
+    sys.exit(run(now, key, only=args.only))
 
 
 if __name__ == "__main__":
