@@ -159,11 +159,16 @@ CREATE TABLE IF NOT EXISTS chunk_vectors_next (
 
 -- The oldest edition whose items keep all their chunks: the newest KEEP_EDITIONS with papers.
 -- NULL while fewer have papers, when every item keeps them. Older items keep their vote passage
--- only (index --prune). The API reads it to tell an item whose passages are gone.
-CREATE OR REPLACE VIEW passages_since AS
-SELECT CASE WHEN count(*) = {KEEP_EDITIONS} THEN min(day) END AS day
-FROM (SELECT DISTINCT day FROM items WHERE kind = 'paper' ORDER BY day DESC
-      LIMIT {KEEP_EDITIONS}) AS newest;
+-- only (index --prune). The API reads it to tell an item whose passages are gone. Created only when
+-- missing: replacing it locks it against the API on every run (drop it to change it).
+DO $$ BEGIN
+  IF to_regclass('passages_since') IS NULL THEN
+    CREATE VIEW passages_since AS
+    SELECT CASE WHEN count(*) = {KEEP_EDITIONS} THEN min(day) END AS day
+    FROM (SELECT DISTINCT day FROM items WHERE kind = 'paper' ORDER BY day DESC
+          LIMIT {KEEP_EDITIONS}) AS newest;
+  END IF;
+END $$;
 
 -- One row per figure the paper page can show: every row has an image URL.
 CREATE TABLE IF NOT EXISTS figures (
@@ -477,13 +482,18 @@ def prefix(chunk: Chunk) -> str | None:
 # and is run again): never more than this behind a load or a search, nor in front of the searches
 # that queue behind them.
 LOCK_TIMEOUT = "5s"
+CHUNKS_EXIST = "SELECT to_regclass('chunks') IS NOT NULL"
 
 
 def prepare(conn, check=None) -> None:
-    """The tables, brought up to date, before any mode reads or writes them. The schema step is
-    committed first, so the upgrade then locks chunks before items, as loads and searches do: the
-    two can never deadlock. check(conn), if given, runs before the upgrade, in its transaction."""
+    """The tables, brought up to date, before any mode reads or writes them. Both steps lock chunks
+    before items, as loads and searches do, so none of them can deadlock with another: the schema
+    step locks chunks first (its CREATE INDEX IF NOT EXISTS locks items even when the index exists),
+    and is committed before the upgrade. check(conn), if given, runs before the upgrade, in its
+    transaction."""
     conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+    if conn.execute(CHUNKS_EXIST).fetchone()[0]:  # none in a new database
+        conn.execute("LOCK TABLE chunks IN SHARE MODE")
     conn.execute(SCHEMA)
     conn.commit()
     conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")

@@ -243,6 +243,8 @@ class FakeConnection:
         sql, params, _ = self.statements[-1]
         if sql == main.EMPTY:
             return (True,)  # a new database: no chunks yet
+        if sql == main.CHUNKS_EXIST:
+            return (False,)  # nor a chunks table
         return (self.labels.get(params[1]),) if sql == main.COLUMN_LABEL else None
 
     def fetchall(self):
@@ -322,8 +324,10 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    (timeout, schema, timeout_again, label, empty, name_label, not_plain, old_columns, lock, live,
-     delete, items, chunks, vote_passages, item_vectors, figures) = conn.statements  # fmt: skip
+    (timeout, chunks_exist, schema, timeout_again, label, empty, name_label, not_plain,
+     old_columns, lock, live, delete, items, chunks, vote_passages, item_vectors,
+     figures) = conn.statements  # fmt: skip
+    assert chunks_exist[0] == main.CHUNKS_EXIST  # a new database: no chunks to lock first
     # The schema step, then the model's check and the upgrade, each giving up on a lock in 5 s.
     assert timeout[0] == timeout_again[0] == "SET LOCAL lock_timeout = '5s'"
     assert schema == (main.SCHEMA, None, 0)
