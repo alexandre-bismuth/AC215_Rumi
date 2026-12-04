@@ -317,14 +317,14 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    (schema, label, name_label, old_columns, lock, live, delete, items, chunks, item_vectors,
-     figures) = conn.statements  # fmt: skip
+    (schema, label, name_label, not_plain, old_columns, lock, live, delete, items, chunks,
+     item_vectors, figures) = conn.statements  # fmt: skip
     assert schema == (main.SCHEMA, None, 0)
     # A new database: the first day names the live vectors' model.
     assert label == (main.COLUMN_LABEL, ("embedding",), 0)
     assert isinstance(name_label[0], main.sql.Composed)
-    # Then looks for a layout to upgrade: none here.
-    assert old_columns == (main.COLUMN_TYPES, None, 0)
+    # Then looks for vector columns not kept in the row, and a layout to upgrade: none here.
+    assert (not_plain, old_columns) == ((main.NOT_PLAIN, None, 0), (main.COLUMN_TYPES, None, 0))
     # The rest in one transaction: readers see the old day or the new one, never half of it.
     # It locks chunks, then checks the live model again (a --switch meanwhile: test_reembed_sql).
     assert lock[0] == "LOCK TABLE chunks IN ROW EXCLUSIVE MODE" and live[:2] == label[:2]
@@ -674,3 +674,14 @@ def test_the_prune_flag_prunes_the_day_in_rumi_day(monkeypatch):
     monkeypatch.setenv("RUMI_DAY", "2026-12-03")
     main.main(["--prune"])
     assert calls == [date(2026, 12, 3)]
+
+
+def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(
+    arxiv_day, fake_db, data_dir
+):
+    file = data_dir / "derived/vectors/arxiv/2026-10-09.npz"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"cut short")
+    assert main.run_day(DAY) == []
+    assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]
+    assert str(np.load(file)["model"]) == main.LABEL

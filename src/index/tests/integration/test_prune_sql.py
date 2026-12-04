@@ -62,7 +62,7 @@ def test_only_the_newest_four_editions_with_papers_keep_their_chunks(db):
     add(db, saturday, "announcement")  # no papers: not counted, and newer than the cut
     assert main.prune(saturday) == 2
     assert chunk_days(db) == [FIRST + timedelta(days=n) for n in range(1, 6)]
-    # Monday's paper keeps its row and its vector: it can still be shown, found and related.
+    # Monday's paper keeps its row and its vector: it can still be shown and related.
     assert db.execute("SELECT count(*) FROM items").fetchone()[0] == 6
     vectors = db.execute("SELECT item_id FROM item_vectors ORDER BY 1").fetchall()
     assert papers[0] in [v for (v,) in vectors]
