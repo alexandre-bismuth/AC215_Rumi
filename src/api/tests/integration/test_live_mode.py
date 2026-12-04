@@ -131,9 +131,8 @@ def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
     monkeypatch.setattr(search_client, "_paper_rows", lambda ids: {i: rows[i] for i in ids})
     _, found = search_client.front("long contexts")
     assert searched == [today] and sorted(compared) == ["arxiv:far", "arxiv:old"]
-    assert [(item.id, item.day, rel, hot) for item, rel, hot in found] == [
-        ("arxiv:old", "2026-11-20", 0.7, 2.0)]  # fmt: skip
-    assert found[0][0].reason_short == "Closest passage: 2 Method"
+    assert [(item.id, item.day) for item in found] == [("arxiv:old", "2026-11-20")]
+    assert found[0].reason_short == "Closest passage: 2 Method"
 
 
 def test_what_the_reader_dealt_with_is_left_out_of_the_page(monkeypatch):

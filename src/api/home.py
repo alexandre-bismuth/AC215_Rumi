@@ -387,11 +387,6 @@ def delete_user(conn, user_id: str) -> None:
     conn.execute("DELETE FROM saved WHERE user_id = %s", (user_id,))
 
 
-def _exists(conn, table: str) -> bool:
-    """Whether a table exists: lane A's topics tables may not, yet."""
-    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
-
-
 def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
     """The written headline and summary of these papers, by id; papers without are left out."""
     with retrieval.connect() as conn:
@@ -514,7 +509,7 @@ def unsave_paper(user_id: str, item_id: str) -> None:
 def followed_topics(user_id: str) -> list[Topic]:
     """The topics the user follows, by name; none while lane A's tables don't exist."""
     with retrieval.connect() as conn:
-        if not _exists(conn, "user_topics"):
+        if not ranking.exists(conn, "user_topics"):
             return []
         return [Topic(**row) for row in conn.execute(FOLLOWED_SQL, (user_id,))]
 
@@ -559,7 +554,7 @@ def matching_ids(q: str) -> list[str]:
     like = "%" + re.sub(r"([%_\\])", r"\\\1", q) + "%"  # q's own % and _ are not wildcards
     params = {"q": q, "like": like, "min": TOPIC_MIN_SCORE, "limit": SEARCH_LIMIT}
     with retrieval.connect() as conn:
-        topics = SEARCH_TOPICS if _exists(conn, "topics") else ""
+        topics = SEARCH_TOPICS if ranking.exists(conn, "topics") else ""
         return [row["item_id"] for row in conn.execute(SEARCH_SQL.format(topics=topics), params)]
 
 
@@ -614,7 +609,7 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
         day = (window.today or date.today()).isoformat()
     else:
         day, found = search_client.day(), []
-    picks = [item for item, _, _ in found]
+    picks = found
     followed = followed_topics(user.id)
     on = topics_on([p.id for p in picks], followed) if picks and followed else {}
     shown = cards(user, picks, on, picks=True)

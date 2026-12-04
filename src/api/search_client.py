@@ -248,19 +248,16 @@ def _live_front(query: str, user_id: str, limit: int):
     candidates = [(i, rows[i]["day"], relevance[i]) for i in ids]
     picks = ranking.order(candidates, hot, window.today,
                           _dealt_with(user_id, ids, window.newest))[:limit]  # fmt: skip
-    return window, [(_with_reasons(_to_item(rows[i]), best[i][1], best[i][2]),
-                     relevance[i], hot.get(i, 0.0)) for i in picks]  # fmt: skip
+    return window, [_with_reasons(_to_item(rows[i]), best[i][1], best[i][2]) for i in picks]
 
 
-def front(query: str, user_id: str = "", limit: int = 13
-          ) -> tuple[ranking.Days, list[tuple[Item, float | None, float]]]:  # fmt: skip
-    """The front page for this profile and user: its days, and its items best first, each with
-    its relevance (None in mock mode) and hot score."""
+def front(query: str, user_id: str = "", limit: int = 13) -> tuple[ranking.Days, list[Item]]:
+    """The front page for this profile and user: its days, and its items best first."""
     if _mode() == "live":
         return _live_front(query, user_id, limit)
-    # The mock ignores the query and returns the example papers in order, none of them hot.
+    # The mock ignores the query and returns the example papers in order.
     relevant = [item for item in _mock_items() if item.section == "relevant"]
-    return _days(), [(item, None, 0.0) for item in relevant[:limit]]
+    return _days(), relevant[:limit]
 
 
 def day() -> str:
@@ -270,20 +267,7 @@ def day() -> str:
 
 def search(query: str, limit: int = 5, user_id: str = "") -> list[Item]:
     """The front page's items for the query, best first ("Relevant to you"), for this user."""
-    return [item for item, _, _ in front(query, user_id, limit)[1]]
-
-
-def hot_top(limit: int = 5) -> list[tuple[Item, float]]:
-    """The window's items with the highest hot score, highest first, with it, leaving out those at
-    0: the one function "Must see" (Iris) calls for its candidates. Under ranking.HOT_MIN an item
-    has a trace of attention (a like or two), not a discussion. None in mock mode."""
-    if _mode() == "mock":
-        return []
-    _, found = _window_hot()
-    best = sorted(((i, h) for i, (_, h) in found.items() if h > 0), key=lambda p: (-p[1], p[0]))
-    best = best[:limit]
-    rows = _paper_rows([i for i, _ in best])
-    return [(_to_item(rows[i]), h) for i, h in best if i in rows]
+    return front(query, user_id, limit)[1]
 
 
 def must_see(limit: int = 5) -> list[Item]:
