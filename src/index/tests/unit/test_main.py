@@ -243,6 +243,8 @@ class FakeConnection:
         sql, params, _ = self.statements[-1]
         if sql == main.EMPTY:
             return (True,)  # a new database: no chunks yet
+        if sql == main.CHUNKS_EXIST:
+            return (False,)  # nor a chunks table
         return (self.labels.get(params[1]),) if sql == main.COLUMN_LABEL else None
 
     def fetchall(self):
@@ -322,8 +324,10 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    (timeout, schema, timeout_again, label, empty, name_label, not_plain, old_columns, lock, live,
-     delete, items, chunks, vote_passages, item_vectors, figures) = conn.statements  # fmt: skip
+    (timeout, chunks_exist, schema, timeout_again, label, empty, name_label, not_plain,
+     old_columns, lock, live, delete, items, chunks, vote_passages, item_vectors,
+     figures) = conn.statements  # fmt: skip
+    assert chunks_exist[0] == main.CHUNKS_EXIST  # a new database: no chunks to lock first
     # The schema step, then the model's check and the upgrade, each giving up on a lock in 5 s.
     assert timeout[0] == timeout_again[0] == "SET LOCAL lock_timeout = '5s'"
     assert schema == (main.SCHEMA, None, 0)
@@ -671,6 +675,13 @@ def test_saved_vectors_let_a_source_load_while_embed_is_down(three_sources, fake
     assert replaced(fake_db[-1:]) == ["hn", "labnews"]
 
 
+def test_the_prune_flag_prunes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(main, "prune", lambda: calls.append("prune"))
+    main.main(["--prune"])
+    assert calls == ["prune"]
+
+
 def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(
     arxiv_day, fake_db, data_dir
 ):
@@ -680,3 +691,16 @@ def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(
     assert main.run_day(DAY) == []
     assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]
     assert str(np.load(file)["model"]) == main.LABEL
+
+
+def test_a_vectors_file_that_cannot_be_written_does_not_stop_the_load(arxiv_day, fake_db, data_dir,
+                                                                       caplog):  # fmt: skip
+    (data_dir / "derived").mkdir(parents=True, exist_ok=True)
+    (data_dir / "derived" / "vectors").write_text("a file where the folder goes")
+    assert main.run_day(DAY) == []  # loaded all the same
+    assert "not written" in caplog.text
+    assert [o["table"] for o in saved_manifest(data_dir)["outputs"]] == [
+        "items",
+        "chunks",
+        "figures",
+    ]

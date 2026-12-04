@@ -21,9 +21,12 @@ missing file doesn't keep the others out: the run loads the rest, then fails.
     python main.py --switch      # swap the two: the new vectors go live in one transaction,
                                  # with the item vectors recomputed from them
     python main.py --upgrade     # only bring an older database to the current layout (README)
+    python main.py --prune       # delete the chunks of editions older than the newest 4 with
+                                 # papers, but each item's vote passage (the daily run)
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
-time as embed's traffic and the API's model move (embed's README). --switch again goes back.
+time as embed's traffic and the API's model move (embed's README). Going back is the same with the
+previous model.
 """
 
 import argparse
@@ -33,7 +36,7 @@ import os
 import sys
 import time
 import zipfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import google.auth
@@ -49,6 +52,7 @@ from pgvector.psycopg import register_vector
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from rumi_common import paths
+from rumi_common.days import EASTERN
 from rumi_common.jsonl import read_jsonl
 from rumi_common.links import PAPER_SOURCES
 from rumi_common.manifest import Run
@@ -155,11 +159,16 @@ CREATE TABLE IF NOT EXISTS chunk_vectors_next (
 
 -- The oldest edition whose items keep all their chunks: the newest KEEP_EDITIONS with papers.
 -- NULL while fewer have papers, when every item keeps them. Older items keep their vote passage
--- only (index --prune). The API reads it to tell an item whose passages are gone.
-CREATE OR REPLACE VIEW passages_since AS
-SELECT CASE WHEN count(*) = {KEEP_EDITIONS} THEN min(day) END AS day
-FROM (SELECT DISTINCT day FROM items WHERE kind = 'paper' ORDER BY day DESC
-      LIMIT {KEEP_EDITIONS}) AS newest;
+-- only (index --prune). The API reads it to tell an item whose passages are gone. Created only when
+-- missing: replacing it locks it against the API on every run (drop it to change it).
+DO $$ BEGIN
+  IF to_regclass('passages_since') IS NULL THEN
+    CREATE VIEW passages_since AS
+    SELECT CASE WHEN count(*) = {KEEP_EDITIONS} THEN min(day) END AS day
+    FROM (SELECT DISTINCT day FROM items WHERE kind = 'paper' ORDER BY day DESC
+          LIMIT {KEEP_EDITIONS}) AS newest;
+  END IF;
+END $$;
 
 -- One row per figure the paper page can show: every row has an image URL.
 CREATE TABLE IF NOT EXISTS figures (
@@ -473,13 +482,18 @@ def prefix(chunk: Chunk) -> str | None:
 # and is run again): never more than this behind a load or a search, nor in front of the searches
 # that queue behind them.
 LOCK_TIMEOUT = "5s"
+CHUNKS_EXIST = "SELECT to_regclass('chunks') IS NOT NULL"
 
 
 def prepare(conn, check=None) -> None:
-    """The tables, brought up to date, before any mode reads or writes them. The schema step is
-    committed first, so the upgrade then locks chunks before items, as loads and searches do: the
-    two can never deadlock. check(conn), if given, runs before the upgrade, in its transaction."""
+    """The tables, brought up to date, before any mode reads or writes them. Both steps lock chunks
+    before items, as loads and searches do, so none of them can deadlock with another: the schema
+    step locks chunks first (its CREATE INDEX IF NOT EXISTS locks items even when the index exists),
+    and is committed before the upgrade. check(conn), if given, runs before the upgrade, in its
+    transaction."""
     conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+    if conn.execute(CHUNKS_EXIST).fetchone()[0]:  # none in a new database
+        conn.execute("LOCK TABLE chunks IN SHARE MODE")
     conn.execute(SCHEMA)
     conn.commit()
     conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
@@ -487,6 +501,59 @@ def prepare(conn, check=None) -> None:
         check(conn)
     upgrade(conn)
     conn.commit()
+
+
+# The items of older editions that still have chunks other than their vote passage: --prune
+# deletes those chunks. An item already pruned keeps its vote passage and isn't picked again.
+OLD_ITEMS = """
+SELECT DISTINCT item_id FROM chunks JOIN items USING (item_id)
+WHERE day < (SELECT day FROM passages_since) AND NOT vote_passage
+"""
+PRUNE = """
+DELETE FROM chunks c USING items i
+WHERE c.item_id = ANY(%s) AND NOT c.vote_passage
+  AND i.item_id = c.item_id AND i.day < (SELECT day FROM passages_since)
+"""
+# The items of the editions that keep all their chunks (passages_since): every item while fewer
+# than KEEP_EDITIONS have papers.
+WINDOW_ITEMS = """
+SELECT item_id FROM items WHERE day >= coalesce((SELECT day FROM passages_since), '-infinity')
+"""
+
+
+def prune() -> int:
+    """--prune: delete the chunks of the items older than the newest KEEP_EDITIONS editions with
+    papers (passages_since), all but each item's vote passage. Nothing while fewer have papers.
+    Everything else stays: the items, their item vectors, vote passages, figures and posts, and the
+    bucket's files, so an older item keeps its page, its related items and its weight in readers'
+    votes, and its day can be loaded again. Returns how many chunks were deleted."""
+    run = Run("index", params={"mode": "prune", "keep_editions": KEEP_EDITIONS})
+    deleted = 0
+    with connect() as conn:
+        prepare(conn)  # an older database first gets its item vectors and vote passages
+        # A day loaded by mistake after today would make the window skip editions still in use.
+        query = "SELECT max(day) FROM items"
+        if (newest := conn.execute(query).fetchone()[0]) and newest > datetime.now(EASTERN).date():
+            raise SystemExit(f"items of {newest}, after today (Eastern): nothing deleted")
+        since = conn.execute("SELECT day FROM passages_since").fetchone()[0]
+        run.params["oldest_kept"] = since and since.isoformat()
+        with conn.transaction():
+            items = [i for (i,) in conn.execute(OLD_ITEMS)]
+            # From all their chunks, before they go: no item loses its vector, and none is ever
+            # computed again from its vote passage alone.
+            save_item_vectors(conn, column_model(conn, "embedding"), items)
+            # The day checked again: an item loaded again under a newer day since keeps its chunks.
+            deleted = conn.execute(PRUNE, (items,)).rowcount
+        conn.commit()
+        # The space the deleted rows took goes to the next load, and the planner's statistics
+        # follow the smaller table (VACUUM runs outside a transaction). No index to rebuild.
+        conn.autocommit = True
+        conn.execute("VACUUM (ANALYZE) chunks")
+    log.info("deleted %d chunks of the editions before %s (newest %d with papers kept)",
+             deleted, since or "none", KEEP_EDITIONS)  # fmt: skip
+    run.outputs.append({"table": "chunks", "deleted": deleted})
+    log.info("wrote %s", run.save())
+    return deleted
 
 
 def upgrade_only() -> None:
@@ -591,14 +658,19 @@ def saved_vectors(source: str, day: date, chunks: list[Chunk], run: Run) -> list
 
 def save_vectors(source: str, day: date, chunks: list[Chunk], vectors: list, run: Run) -> None:
     """The vectors, in half precision as in the database, with their model and texts' checksum.
-    Written under another name, then renamed: a stopped write leaves no file that looks whole."""
+    Written under another name, then renamed: a stopped write leaves no file that looks whole. A
+    cache: a write that fails is logged, and the source loads all the same."""
     file = paths.vectors_file(source, day)
-    file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name(file.name + ".part")
-    with part.open("wb") as f:
-        np.savez(f, model=LABEL, texts=texts_digest(chunks),
-                 vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
-    part.replace(file)
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with part.open("wb") as f:
+            np.savez(f, model=LABEL, texts=texts_digest(chunks),
+                     vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
+        part.replace(file)
+    except OSError as error:
+        log.warning("%s: %s not written (%s): loading anyway", source, file, error)
+        return
     run.add_output(file)
 
 
@@ -718,6 +790,13 @@ SELECT c.chunk_id, concat_ws(E'\\n', c.prefix, c.text) FROM chunks c
 WHERE c.chunk_id > %s AND NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
 ORDER BY c.chunk_id LIMIT %s
 """
+# A batch's vectors, for the chunks still there: one deleted while the batch was embedded (the
+# prune, a day loaded again) is skipped. FOR KEY SHARE waits for a delete in progress, then sees it.
+INSERT_NEXT = f"""
+INSERT INTO {NEXT} (chunk_id, embedding)
+SELECT chunk_id, %s FROM chunks WHERE chunk_id = %s FOR KEY SHARE
+ON CONFLICT DO NOTHING
+"""
 MISSING = """
 SELECT count(*) FROM chunks c
 WHERE NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
@@ -764,10 +843,8 @@ def reembed() -> None:
         while rows := conn.execute(NEXT_BATCH, (after, REQUEST_SIZE)).fetchall():
             vectors = vectors_for([text for _, text in rows])
             with conn.cursor() as cur:
-                cur.executemany(
-                    f"INSERT INTO {NEXT} (chunk_id, embedding) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                    [(chunk_id, v) for v, (chunk_id, _) in zip(vectors, rows, strict=True)],
-                )
+                cur.executemany(INSERT_NEXT, [(v, chunk_id) for v, (chunk_id, _) in
+                                              zip(vectors, rows, strict=True)])  # fmt: skip
             conn.commit()
             done, after = done + len(rows), rows[-1][0]
             log.info("embedded %d/%d chunks", done, left)
@@ -776,22 +853,19 @@ def reembed() -> None:
     log.info("wrote %s", run.save())
 
 
-# The two models' vectors exchanged in one statement: every chunk gets its re-embedded vector and
-# chunk_vectors_next the live one, for going back. The CTEs see the rows as they were before it.
+# Every chunk gets its re-embedded vector.
 SWAP = """
-WITH old AS (SELECT chunk_id, embedding FROM chunks),
-     live AS (UPDATE chunks c SET embedding = n.embedding
-              FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
-UPDATE chunk_vectors_next n SET embedding = o.embedding FROM old o WHERE o.chunk_id = n.chunk_id
+UPDATE chunks c SET embedding = n.embedding FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id
 """
 
 
 def switch() -> None:
-    """Exchange the live vectors and chunk_vectors_next's: the re-embedded vectors go live, the old
-    ones are kept for going back. One transaction: searches read the old vectors until it ends,
-    then the new ones, never a mix. Its lock stops loads, not searches. In the same transaction,
-    every item with chunks gets its item vector for the new model. Then VACUUM: every chunk's row
-    was written again, and the old copies' space goes to the next loads."""
+    """Put the re-embedded vectors live, and empty chunk_vectors_next: the old vectors would only
+    serve going back until the next load (about 1 GB at 4 editions), so going back is re-embedding
+    with the old model. One transaction: searches read the old vectors until it ends, then the new
+    ones, never a mix. Its lock stops loads, not searches. In the same transaction, every item of
+    the window gets its item vector for the new model. Then VACUUM: every chunk's row was written
+    again, and the old copies' space goes to the next loads."""
     with connect() as conn:
         prepare(conn)
         live, new = column_model(conn, "embedding"), column_model(conn, "embedding", NEXT)
@@ -811,17 +885,20 @@ def switch() -> None:
                     f"{missing} chunks have no {new} vector yet: run --reembed again"
                 )
             conn.execute(SWAP)
+            conn.execute(f"TRUNCATE {NEXT}")
             name_column_model(conn, "embedding", new)
-            name_column_model(conn, "embedding", live, NEXT)
-            save_item_vectors(conn, new)
-        log.info("live: %s (was %s, kept in %s: --switch again goes back), in %.1f s",
-                 new, live, NEXT, time.perf_counter() - start)  # fmt: skip
+            conn.execute(f"COMMENT ON COLUMN {NEXT}.embedding IS NULL")  # empty: no model
+            # Items whose chunks were pruned keep only the old model's vector: their mean can't be
+            # computed again from the vote passage alone (README).
+            save_item_vectors(conn, new, [i for (i,) in conn.execute(WINDOW_ITEMS)])
+        log.info("live: %s (was %s: going back is --reembed with it, then --switch), in %.1f s",
+                 new, live, time.perf_counter() - start)  # fmt: skip
         conn.autocommit = True
         conn.execute("VACUUM (ANALYZE) chunks")
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The day in RUMI_DAY, or --reembed, --switch or --upgrade (docstring above). argv: the command line's
+    """The day in RUMI_DAY, or --reembed, --switch, --upgrade or --prune (docstring above). argv: the command line's
     flags (sys.argv[1:] when run); none if not given, as in the tests."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
@@ -832,6 +909,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     mode.add_argument("--switch", action="store_true", help="swap the live and the new vectors")
     mode.add_argument("--upgrade", action="store_true", help="only update an older layout")
+    mode.add_argument("--prune", action="store_true", help="delete older editions' chunks")
     args = parser.parse_args(argv or [])
     if args.reembed:
         reembed()
@@ -839,6 +917,8 @@ def main(argv: list[str] | None = None) -> None:
         switch()
     elif args.upgrade:
         upgrade_only()
+    elif args.prune:
+        prune()
     else:
         not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
         if not_loaded:

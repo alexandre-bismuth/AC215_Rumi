@@ -200,3 +200,25 @@ def test_an_upgrade_behind_a_load_gives_up_changes_nothing_and_blocks_no_reader(
     assert layout(db) == before  # the old layout, untouched
     upgrade()  # once the load has ended, it goes through
     assert layout(db)["types"]["embedding"] == "halfvec"
+
+
+def test_the_schema_step_waits_for_a_load_without_locking_items_first(db, monkeypatch):
+    upgrade()  # the current layout: only the schema step's locks are left
+    monkeypatch.setattr(main, "LOCK_TIMEOUT", "1s")
+    with psycopg.connect(TEST_DATABASE_URL, options=OPTIONS) as load:
+        load.execute("LOCK TABLE chunks IN ROW EXCLUSIVE MODE")  # a load: chunks, then items
+        result = {}
+
+        def schema_meanwhile():
+            try:
+                upgrade()
+            except psycopg.errors.LockNotAvailable:
+                result["waited for chunks"] = True
+
+        thread = threading.Thread(target=schema_meanwhile)
+        thread.start()
+        time.sleep(0.3)
+        load.execute("SET lock_timeout = 200")
+        load.execute("LOCK TABLE items IN ROW EXCLUSIVE MODE")  # not held by the schema step
+        thread.join()
+    assert result == {"waited for chunks": True}  # gave up on chunks: no deadlock to break
