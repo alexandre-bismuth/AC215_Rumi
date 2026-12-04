@@ -25,7 +25,9 @@ export default function Discussion({ itemId }) {
       if (!live || !first) return;
       setFound(first);
       if (first.pending) {
-        load("POST").then((written) => live && setFound(written ?? { ...first, pending: false }));
+        // Once asked, never pending again on this page: another call may be writing it, or
+        // Gemini failed; the next visit shows it.
+        load("POST").then((written) => live && setFound({ ...(written ?? first), pending: false }));
       }
     });
     return () => { live = false; };

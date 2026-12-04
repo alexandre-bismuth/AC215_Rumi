@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set")
-ITEM = "arxiv:2610.14224"
+ITEM = "arxiv:2699.00001"  # an id no real data has, should public hold posts
 
 # load_posts' tables, with the columns paper.py reads.
 POSTS = """
@@ -58,7 +58,7 @@ def db(monkeypatch):
     monkeypatch.setattr(search, "connect", connect)
     item = Item(id=ITEM, section="relevant", category="cs.AI", title="Harness^2", authors=[],
                 summary="", description="", abstract="A.", kind="paper", source="arxiv",
-                url="https://arxiv.org/abs/2610.14224")  # fmt: skip
+                url="https://arxiv.org/abs/2699.00001")  # fmt: skip
     monkeypatch.setattr(search_client, "get_items", lambda ids: [item] if ids == [ITEM] else [])
     monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     with TestClient(app):  # its startup creates the API's tables
@@ -71,7 +71,7 @@ def db(monkeypatch):
 
 def add_post(db, post_id, text="", points=0, author=None, at="2026-10-12T10:00:00Z", **details):
     """A post about ITEM, as load_posts writes it."""
-    if db.execute("SELECT to_regclass('posts') AS t").fetchone()["t"] is None:
+    if db.execute("SELECT to_regclass('discussion_test.posts') AS t").fetchone()["t"] is None:
         db.execute(POSTS)
     source = post_id.split(":")[0]
     page = details.pop("page", f"https://example.com/{post_id}")
@@ -119,7 +119,7 @@ def test_posts_come_most_liked_first_then_newest_each_once(db):
     hn = posts[2]
     assert (hn["source_name"], hn["url"], hn["points"], hn["author"]) == (
         "Hacker News", "https://news.ycombinator.com/item?id=1", None, None)  # fmt: skip
-    assert hn["link"] == "https://arxiv.org/abs/2610.14224"
+    assert hn["link"] == "https://arxiv.org/abs/2699.00001"
 
 
 def test_a_summary_is_written_once_for_the_platform_then_shown(db, monkeypatch):

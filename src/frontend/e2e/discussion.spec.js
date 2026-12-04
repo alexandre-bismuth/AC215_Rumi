@@ -48,6 +48,15 @@ test("a stored summary is shown without asking Gemini", async ({ page }) => {
   expect(asked).not.toContain("POST");
 });
 
+test("when the summary can't be written now, the posts stay and the placeholder goes", async ({ page }) => {
+  const first = { summary: null, pending: true, posts: POSTS };
+  await mockDiscussion(page, first, first); // another call holds it, or Gemini failed
+  await page.goto(PAPER);
+  const section = page.getByRole("region", { name: "Discussion" });
+  await expect(section.getByText("DeepSeek-R1")).toBeVisible();
+  await expect(section.getByRole("status")).toHaveCount(0);
+});
+
 test("an item nobody discussed has no discussion section", async ({ page }) => {
   await mockDiscussion(page, { summary: null, pending: false, posts: [] });
   const answered = page.waitForResponse("**/items/*/discussion");
