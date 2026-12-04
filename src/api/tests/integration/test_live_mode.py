@@ -98,8 +98,8 @@ def live(monkeypatch, fake_accounts, fake_home):
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
     day = date(2026, 10, 9)
     days = ranking.Days(day, day, [day])
-    monkeypatch.setattr(search_client, "_days", lambda as_of=None: days)
-    monkeypatch.setattr(search_client, "_window_hot", lambda as_of=None: (days, {}))
+    monkeypatch.setattr(search_client, "_days", lambda: days)
+    monkeypatch.setattr(search_client, "_window_hot", lambda: (days, {}))
     monkeypatch.setattr(search_client, "_best_passages", lambda ids, vector: {})
     monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, newest: set())
 
@@ -119,7 +119,7 @@ def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
     hot = {"arxiv:old": (friday, 2.0), "arxiv:far": (friday, 2.0), "arxiv:cold": (friday, 0.5)}
     searched, compared = [], []
     monkeypatch.setattr(search_client, "_window_hot",
-                        lambda as_of=None: (ranking.Days(today, today, [today, friday]), hot))  # fmt: skip
+                        lambda: (ranking.Days(today, today, [today, friday]), hot))  # fmt: skip
     monkeypatch.setattr(retrieval, "search",
                         lambda query, limit, day, vector: searched.append(day) or [])  # fmt: skip
 
@@ -134,6 +134,13 @@ def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
     assert [(item.id, item.day, rel, hot) for item, rel, hot in found] == [
         ("arxiv:old", "2026-11-20", 0.7, 2.0)]  # fmt: skip
     assert found[0][0].reason_short == "Closest passage: 2 Method"
+
+
+def test_what_the_reader_dealt_with_is_left_out_of_the_page(monkeypatch):
+    monkeypatch.setattr(search_client, "_dealt_with",
+                        lambda user_id, ids, newest: {"arxiv:2610.00001"})  # fmt: skip
+    assert [i.id for i in search_client.search("long contexts", user_id="uid-ada")] == [
+        "arxiv:2610.00002"]  # fmt: skip
 
 
 def test_papers_below_the_minimum_score_are_left_out(monkeypatch):

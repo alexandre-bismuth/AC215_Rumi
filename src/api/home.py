@@ -1,7 +1,7 @@
 """The home (UI lane B): the front page for one user (GET /digest), their saved papers (/saved)
 and paper search (/search/papers).
 
-- **The front page** covers the last week's editions: today's items, and older ones only while
+- **The front page** covers the last 4 editions: today's items, and older ones only while
   they are hot enough, ordered by relevance to the user and hot (ranking.py, search_client.front).
 
 - **Headlines and summaries** are written by Gemini once per item and shared by every user, so
@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS saved (
     saved_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, item_id)
 );
+CREATE INDEX IF NOT EXISTS saved_item ON saved (item_id);  -- the hot score counts an item's
 """
 
 # The topics a user follows (lane A's tables).
@@ -123,11 +124,13 @@ WHERE u.user_id = %s
 ORDER BY t.name
 """
 
-# The loads of these items that each of these topics was not compared with yet.
+# The loads of these items, of the front page's days, that each of these topics was not compared
+# with yet. An older item keeps the topics it has: its passages may be gone, and its page must not
+# wait for embed.
 UNTAGGED_SQL = """
 SELECT DISTINCT t.topic_id, i.day, i.run_id
 FROM items i CROSS JOIN unnest(%(topics)s::text[]) AS t(topic_id)
-WHERE i.item_id = ANY(%(ids)s)
+WHERE i.item_id = ANY(%(ids)s) AND i.day = ANY(%(days)s)
   AND NOT EXISTS (SELECT FROM topic_runs r
                   WHERE r.topic_id = t.topic_id AND r.day = i.day AND r.run_id = i.run_id)
 """
@@ -319,12 +322,11 @@ class Card(Item):
     takeaways: list[str] = Field(default_factory=list)
     why: str | None = None  # why it is on the front page, one sentence
     saved: bool = False
-    # How much it matters now, the same for every reader (ranking.py); 0 off the front page.
-    hot: float = 0.0
 
 
 class FrontPage(BaseModel):
-    """GET /digest: the user's picks over the last week, best first, and what the filters need."""
+    """GET /digest: the user's picks of the last 4 editions, best first, and what the filters
+    need."""
 
     date: str  # today: the newest edition that has papers (ranking.py); older picks say their day
     has_profile: bool  # without one there is nothing to rank by
@@ -474,14 +476,16 @@ def followed_topics(user_id: str) -> list[Topic]:
 
 
 def topics_on(item_ids: list[str], topics: list[Topic]) -> dict[str, list[Topic]]:
-    """Each item's topics among these, closest first. The loads of these items a topic was not yet
-    compared with are compared first (an area: one embedding, by the embed service, as /search).
-    None in mock mode, which has no chunks to compare with."""
+    """Each item's topics among these, closest first. The loads of these items in the front page's
+    window (ranking.py) that a topic was not yet compared with are compared first (an area: one
+    embedding, by the embed service, as /search). None in mock mode, which has no chunks."""
     if os.environ.get("SEARCH_MODE") != "live":
         return {}
     by_id = {topic.id: topic for topic in topics}
     with retrieval.connect() as conn:
-        todo = conn.execute(UNTAGGED_SQL, {"ids": item_ids, "topics": list(by_id)}).fetchall()
+        days = ranking.days(conn).window
+        params = {"ids": item_ids, "topics": list(by_id), "days": days}
+        todo = conn.execute(UNTAGGED_SQL, params).fetchall()
     # Areas are embedded with no connection held: waking embed can take two minutes.
     pending = {row["topic_id"] for row in todo}
     vectors = {t.id: retrieval.embed_profile(", ".join([t.name, *t.aliases]))  # "Retrieval, RAG"
@@ -534,15 +538,15 @@ def why(item: Item, topics: list[Topic]) -> str:
 
 
 def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None = None,
-          picks: bool = False, hot: dict[str, float] | None = None) -> list[Card]:  # fmt: skip
+          picks: bool = False) -> list[Card]:  # fmt: skip
     """The papers as cards, with their texts, the user's vote and whether they saved them.
-    picks: they are the user's picks of the front page, so each says why. hot: their hot scores."""
+    picks: they are the user's picks of the front page, so each says why."""
     ids = [item.id for item in items]
     written = texts(ids)
     extra = announcement_texts([i.id for i in items if i.kind == "announcement"])
     votes = accounts.get_votes(user.id, ids)
     saved = set(saved_ids(user.id, ids))
-    topics, hot = topics or {}, hot or {}
+    topics = topics or {}
     result = []
     for item in items:
         headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
@@ -552,7 +556,7 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
                            summary=summary, headline=headline, topics=on, type=written_type,
                            takeaways=takeaways,
                            why=why(item, on) if picks else None, vote=votes.get(item.id),
-                           saved=item.id in saved, hot=hot.get(item.id, 0.0)))  # fmt: skip
+                           saved=item.id in saved))  # fmt: skip
     return result
 
 
@@ -568,7 +572,7 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     picks = [item for item, _, _ in found]
     followed = followed_topics(user.id)
     on = topics_on([p.id for p in picks], followed) if picks and followed else {}
-    shown = cards(user, picks, on, picks=True, hot={item.id: h for item, _, h in found})
+    shown = cards(user, picks, on, picks=True)
 
     sources = [Source(id=s, name=name_of(s), count=sum(c.source == s for c in shown))
                for s in dict.fromkeys(c.source for c in shown)]  # fmt: skip

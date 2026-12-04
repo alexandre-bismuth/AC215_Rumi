@@ -12,16 +12,15 @@ from ranking import Signals, hot
 FRIDAY, MONDAY = date(2026, 11, 20), date(2026, 11, 23)
 
 
-def test_posts_nobody_liked_count_nothing():
-    """A person would agree: a feed that reposts a title ten times, unliked, is not attention."""
-    assert hot(Signals(likes=0, replies=0, sources=0), 0) == 0.0
+# "Posts nobody liked count nothing" and "likes count, not posts" are about what the database
+# counts: test_ranking_sql.py checks them there.
 
 
-def test_likes_count_not_posts():
-    """A person would agree: one post liked 30 times beats ten posts liked once each."""
-    one_liked = Signals(likes=30, sources=1)
-    ten_reposts = Signals(likes=10, sources=1)  # the same site's ten posts: one source
-    assert hot(one_liked, 0) > hot(ten_reposts, 0)
+def test_a_thread_25_times_as_liked_counts_a_few_times_as_much():
+    """A person would agree: 494 likes on Hacker News say more than 20 on Bluesky, but not 25
+    times more, or one site's scale would drown every other signal (the log scale)."""
+    big, small = hot(Signals(likes=494, sources=1), 0), hot(Signals(likes=20, sources=1), 0)
+    assert small < big < 3 * small
 
 
 def test_a_second_site_counts_more_than_more_of_the_same():
@@ -48,7 +47,7 @@ def test_a_big_hacker_news_discussion_stays_on_mondays_page():
 
 def test_readers_saves_count_more_than_a_strangers_like():
     """A person would agree: a Rumi reader saving it says more than a like on another site."""
-    assert hot(Signals(saves=3), 0) > hot(Signals(likes=3), 0)
+    assert hot(Signals(readers=3), 0) > hot(Signals(likes=3), 0)
 
 
 def test_an_announcements_type_adds_its_prior(monkeypatch):
@@ -78,24 +77,19 @@ def test_what_the_reader_dealt_with_is_left_out():
     assert ranking.order(candidates, {}, MONDAY, left_out={"saved"}) == ["new"]
 
 
-def test_without_relevance_or_days_the_order_is_kept():
-    """Mock mode: example papers without a day or a score keep their order."""
-    candidates = [("b", None, None), ("a", None, None)]
-    assert ranking.order(candidates, {"a": 9.0}, MONDAY) == ["b", "a"]
-
-
-def test_today_in_sql_prefers_the_newest_day_with_papers():
-    assert "kind = 'paper'" in ranking.TODAY
-    assert ranking.today_sql("%(as_of)s").count("%(as_of)s") == 2
-
-
 def test_a_big_thread_days_ago_beats_a_trace_today():
     """Added after looking at the week of 11/17 to 11/23 (not part of the check written before):
     a 494-point Hacker News thread from 5 days ago beats one like and one reply today."""
     assert hot(Signals(likes=494, replies=147, sources=1), 5) > hot(Signals(likes=1, replies=1), 0)
 
 
-def test_the_threshold_is_the_least_discussion_at_the_windows_oldest_age():
-    """HOT_MIN: ENGAGED likes on one site, WINDOW_DAYS - 1 days old (Friday's paper on Monday)."""
-    least = hot(Signals(likes=ranking.ENGAGED, sources=1), ranking.WINDOW_DAYS - 1)
-    assert ranking.HOT_MIN == round(least, 1)
+def test_the_least_discussion_at_the_windows_oldest_age_stays():
+    """HOT_MIN: ENGAGED likes on one site, WINDOW_DAYS - 1 days old (Friday's paper on Monday)
+    stays on the page; one like fewer does not."""
+    age = ranking.WINDOW_DAYS - 1
+    least = hot(Signals(likes=ranking.ENGAGED, sources=1), age)
+    assert ranking.HOT_MIN == least
+    less = hot(Signals(likes=ranking.ENGAGED - 1, sources=0), age)
+    hot_of = {"least": least, "less": less}
+    candidates = [("least", FRIDAY, 0.6), ("less", FRIDAY, 0.7)]
+    assert ranking.order(candidates, hot_of, MONDAY) == ["least"]
