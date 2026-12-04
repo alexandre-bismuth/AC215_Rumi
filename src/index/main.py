@@ -97,9 +97,15 @@ CREATE TABLE IF NOT EXISTS items (
     details      jsonb NOT NULL,           -- authors, license, ... as in the Item record; {{}} if none
     run_id       text NOT NULL
 );
--- Tables made before details was required: fill its gaps, then require it.
-UPDATE items SET details = '{{}}' WHERE details IS NULL;
-ALTER TABLE items ALTER COLUMN details SET NOT NULL;
+-- Tables made before details was required: fill its gaps, then require it. Only then: the ALTER
+-- would otherwise lock items against every reader on every run.
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'items'::regclass AND attname = 'details'
+             AND NOT attnotnull) THEN
+    UPDATE items SET details = '{{}}' WHERE details IS NULL;
+    ALTER TABLE items ALTER COLUMN details SET NOT NULL;
+  END IF;
+END $$;
 -- The API searches one day, the latest by default: max(day).
 CREATE INDEX IF NOT EXISTS items_day ON items (day);
 
@@ -304,13 +310,24 @@ class OtherLiveModel(RuntimeError):
     """The live vectors come from another model than the one index is set to."""
 
 
-def check_live_model(conn) -> None:
-    """Stop before a day's vectors would join live vectors of another model. The first day
-    indexed names the model (databases made before the names: the base model's day)."""
+EMPTY = "SELECT NOT EXISTS (SELECT FROM chunks)"
+
+
+def live_model(conn) -> str:
+    """The model of the live vectors, naming it if unnamed: index's model for an empty table (the
+    first day indexed names it), the base model's for vectors from before the names."""
     live = column_model(conn, "embedding")
     if live is None:
-        name_column_model(conn, "embedding", LABEL)
-    elif live != LABEL:
+        empty = conn.execute(EMPTY).fetchone()[0]
+        live = LABEL if empty else f"{BASE_MODEL}@{BASE_REVISION}"
+        name_column_model(conn, "embedding", live)
+    return live
+
+
+def check_live_model(conn) -> None:
+    """Stop before a day's vectors would join live vectors of another model."""
+    live = live_model(conn)
+    if live != LABEL:
         raise OtherLiveModel(
             f"the database's vectors come from {live}, index is set to {LABEL}: set EMBED_MODEL "
             "and EMBED_MODEL_REVISION to the live model (embed's README)"
@@ -368,7 +385,11 @@ def upgrade(conn) -> None:
         if "text_for_embedding" in types:
             # Dropped only if every chunk's embedded text can be rebuilt from prefix and text.
             if unsplit := conn.execute(UNSPLIT).fetchone()[0]:
-                raise RuntimeError(f"{unsplit} chunks' text_for_embedding is not <prefix>\\n<text>")
+                raise RuntimeError(
+                    f"nothing upgraded: {unsplit} passages' text_for_embedding is neither their text"
+                    " nor a prefix, a line break and their text, so it can't be rebuilt. Index their"
+                    " days again (RUMI_DAY), or delete them, then run --upgrade again"
+                )
             conn.execute("ALTER TABLE chunks ADD COLUMN prefix text")
             changes += [f"ALTER COLUMN prefix TYPE text USING {SPLIT}",
                         "DROP COLUMN text_for_embedding"]  # fmt: skip
@@ -376,6 +397,7 @@ def upgrade(conn) -> None:
         for column in ("embedding", "embedding_next"):
             if types.get(column) == "vector":
                 half = f"halfvec({DIMENSIONS})"
+                # A new type takes its default storage: kept in the row again, in this statement.
                 changes += [f"ALTER COLUMN {column} TYPE {half} USING {column}::{half}",
                             f"ALTER COLUMN {column} SET STORAGE PLAIN"]  # fmt: skip
         # One statement, so the table is rewritten once, without the dropped column's bytes;
@@ -384,11 +406,7 @@ def upgrade(conn) -> None:
         if "vote_passage" not in types:
             conn.execute(ALL_VOTE_PASSAGES)
         if old:  # every item still has all its chunks: their mean is its vector
-            live = column_model(conn, "embedding")
-            if live is None:  # vectors from before the models' names: the base model's
-                live = f"{BASE_MODEL}@{BASE_REVISION}"
-                name_column_model(conn, "embedding", live)
-            save_item_vectors(conn, live)
+            save_item_vectors(conn, live_model(conn))
     log.info("database upgraded: half-precision chunk vectors, no HNSW index, item vectors")
 
 
@@ -415,7 +433,7 @@ INSERT INTO item_vectors (item_id, model, day, embedding)
 SELECT c.item_id, %(model)s, i.day, avg(c.embedding)
 FROM chunks c JOIN items i USING (item_id) {items}
 GROUP BY c.item_id, i.day
-ON CONFLICT (item_id, model) DO UPDATE SET day = excluded.day, embedding = excluded.embedding
+ON CONFLICT (item_id, model) DO UPDATE SET embedding = excluded.embedding
 """
 ITEM_VECTORS = _ITEM_VECTORS.format(items="WHERE c.item_id = ANY(%(items)s)")
 ALL_ITEM_VECTORS = _ITEM_VECTORS.format(items="")
@@ -441,10 +459,24 @@ def prefix(chunk: Chunk) -> str | None:
     return chunk.text_for_embedding.removesuffix("\n" + chunk.text)
 
 
-def prepare(conn) -> None:
-    """The tables, brought up to date, before any mode reads or writes them."""
+# How long the schema step and the upgrade wait for a lock before giving up (the run then fails,
+# and is run again): never more than this behind a load or a search, nor in front of the searches
+# that queue behind them.
+LOCK_TIMEOUT = "5s"
+
+
+def prepare(conn, check=None) -> None:
+    """The tables, brought up to date, before any mode reads or writes them. The schema step is
+    committed first, so the upgrade then locks chunks before items, as loads and searches do: the
+    two can never deadlock. check(conn), if given, runs before the upgrade, in its transaction."""
+    conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     conn.execute(SCHEMA)
+    conn.commit()
+    conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+    if check:
+        check(conn)
     upgrade(conn)
+    conn.commit()
 
 
 # The weekday (Monday 0) of the edition on which --prune also builds the chunks' indexes again:
@@ -671,9 +703,8 @@ def run_day(day: date) -> list[str]:
     loaded, failed, totals = {}, [], {"items": 0, "chunks": 0, "figures": 0}
     embed_down = False
     with connect() as conn:
-        conn.execute(SCHEMA)
-        check_live_model(conn)  # before any source, outside their try: another model stops all
-        upgrade(conn)  # after the check: item vectors are saved under the live model's name
+        # The live model checked before any source, outside their try: another model stops all.
+        prepare(conn, check_live_model)
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values
         # Ends the transaction those opened, keeping the live model's name on a first run: each
         # source's below is then its own, committed when it ends, not a savepoint of one
@@ -765,7 +796,8 @@ def reembed() -> None:
         )
         plain_storage(conn)
         if column_model(conn, "embedding_next") != LABEL:  # empty, or another model's: start over
-            conn.execute("UPDATE chunks SET embedding_next = NULL")
+            # Only the rows that hold one: every updated row leaves a dead copy behind.
+            conn.execute("UPDATE chunks SET embedding_next = NULL WHERE embedding_next IS NOT NULL")
             name_column_model(conn, "embedding_next", LABEL)
         # Item vectors of a third model (one before the live one): no column holds its chunk
         # vectors any more, so --switch can't go back to it.

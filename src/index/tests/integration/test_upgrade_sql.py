@@ -8,6 +8,8 @@ created in its own schema, dropped at the end.
 """
 
 import os
+import threading
+import time
 from datetime import date
 
 import main
@@ -94,6 +96,7 @@ def layout(db) -> dict:
             "SELECT chunk_id, text, embedding::vector::text FROM chunks ORDER BY 1"
         ).fetchall(),
         "model": main.column_model(db, "embedding"),
+        "not kept in the row": [c for (c,) in db.execute(main.NOT_PLAIN)],
     }
 
 
@@ -103,6 +106,7 @@ def test_upgrade_keeps_every_chunk_in_half_precision_without_the_index(db):
     after = layout(db)
     assert after["types"]["embedding"] == "halfvec" and "text_for_embedding" not in after["types"]
     assert after["hnsw"] == 0 and after["model"] == BASE  # the model's name stays with its column
+    assert after["not kept in the row"] == []  # the vectors are in the row, not in TOAST
     # Every chunk kept, its vector the same to half precision (unit vectors along axes here).
     assert after["chunks"] == before["chunks"]
     # The embedded text can be rebuilt as the re-embed does: prefix, a line break, the text.
@@ -140,12 +144,13 @@ def test_an_embedded_text_that_cannot_be_rebuilt_stops_the_upgrade_and_changes_n
         "UPDATE chunks SET text_for_embedding = 'rewritten' WHERE chunk_id = 'arxiv:1#c0000'"
     )
     before = layout(db)
-    with pytest.raises(RuntimeError, match="1 chunks' text_for_embedding is not"):
+    with pytest.raises(RuntimeError, match="nothing upgraded: 1 passages' text_for_embedding"):
         upgrade()
     assert layout(db) == before
 
 
-def test_a_database_without_the_models_name_holds_the_base_models_vectors(db):
+def test_a_database_without_the_models_name_holds_the_base_models_vectors(db, monkeypatch):
+    monkeypatch.setattr(main, "LABEL", "rumi-embedder@20261204-test")  # index set to another
     db.execute("COMMENT ON COLUMN chunks.embedding IS NULL")
     upgrade()
     assert main.column_model(db, "embedding") == f"{main.BASE_MODEL}@{main.BASE_REVISION}"
@@ -162,3 +167,36 @@ def test_the_daily_load_upgrades_an_old_database_first(db, data_dir, monkeypatch
     assert layout(db)["types"]["embedding"] == "halfvec"
     items = [i for (i,) in db.execute("SELECT item_id FROM item_vectors ORDER BY 1")]
     assert items == ["arxiv:1", "arxiv:2", "arxiv:2610.13672"]  # the old days' and the new one
+
+
+def test_an_empty_database_without_the_models_name_takes_index_s_model(db, monkeypatch):
+    monkeypatch.setattr(main, "LABEL", "rumi-embedder@20261204-test")
+    db.execute("DELETE FROM chunks; COMMENT ON COLUMN chunks.embedding IS NULL")
+    upgrade()
+    assert main.column_model(db, "embedding") == "rumi-embedder@20261204-test"
+
+
+def test_an_upgrade_behind_a_load_gives_up_changes_nothing_and_blocks_no_reader(db, monkeypatch):
+    monkeypatch.setattr(main, "LOCK_TIMEOUT", "1s")
+    before = layout(db)
+    with psycopg.connect(TEST_DATABASE_URL, options=OPTIONS) as load:  # a load holds chunks
+        load.execute("LOCK TABLE chunks IN ROW EXCLUSIVE MODE")
+        result = {}
+
+        def upgrade_meanwhile():
+            start = time.perf_counter()
+            try:
+                upgrade()
+            except psycopg.errors.LockNotAvailable:
+                result["gave up after"] = time.perf_counter() - start
+
+        thread = threading.Thread(target=upgrade_meanwhile)
+        thread.start()
+        time.sleep(0.3)  # the upgrade is waiting for chunks: items must not be locked by it
+        with psycopg.connect(TEST_DATABASE_URL, options=f"{OPTIONS} -c lock_timeout=200") as reader:
+            assert reader.execute("SELECT count(*) FROM items").fetchone()[0] == 2
+        thread.join()
+    assert result["gave up after"] < 3
+    assert layout(db) == before  # the old layout, untouched
+    upgrade()  # once the load has ended, it goes through
+    assert layout(db)["types"]["embedding"] == "halfvec"
