@@ -39,7 +39,7 @@ import classify
 import extract
 import feeds
 from chunking import Tokenizer, chunk_post
-from classify import ANNOUNCEMENT_TYPES, Classifier, Unavailable
+from classify import ANNOUNCEMENT_TYPES, Classifier, NoAnswer, Unavailable
 from labs import LABS, Lab
 from rules import left_out
 from rumi_common import paths
@@ -123,34 +123,39 @@ def fetch(lab: Lab, web: Web, url: str, raw, counts: Counter) -> bytes | None:
 
 class SavedTypes:
     """Gemini's answers, saved under raw/<lab>/<day>/gemini.jsonl like the sites' answers, so a
-    re-run of the day gets the same types without asking again."""
+    re-run of the day gets the same types without asking again. An answer is tied to the model and
+    the prompt (classify.PROMPT_ID): after a change, the post is asked again."""
 
     def __init__(self, raw):
         self.file = raw / "gemini.jsonl"
         lines = self.file.read_text().splitlines() if self.file.exists() else []
-        self.types = {self.key(r["url"], r["title"], r["summary"]): r["type"]
+        self.types = {self.key(r["url"], r["title"], r["summary"], r.get("prompt")): r["type"]
                       for r in map(json.loads, lines)}  # fmt: skip
 
     @staticmethod
-    def key(url: str, title: str, summary: str) -> tuple[str, str, str]:
-        return url, title, summary
+    def key(url: str, title: str, summary: str, prompt: str | None) -> tuple:
+        return url, title, summary, prompt
 
     def get(self, entry: feeds.Entry) -> str | None:
-        return self.types.get(self.key(entry.url, entry.title, entry.description))
+        return self.types.get(
+            self.key(entry.url, entry.title, entry.description, classify.PROMPT_ID)
+        )
 
-    def add(self, entry: feeds.Entry, kind: str) -> None:
+    def add(self, entry: feeds.Entry, kind: str, note: str = "") -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
+        line = {"url": entry.url, "title": entry.title, "summary": entry.description,
+                "type": kind, "model": classify.MODEL, "prompt": classify.PROMPT_ID}  # fmt: skip
         with self.file.open("a") as f:
-            f.write(json.dumps({"url": entry.url, "title": entry.title,
-                                "summary": entry.description, "type": kind}) + "\n")  # fmt: skip
-        self.types[self.key(entry.url, entry.title, entry.description)] = kind
+            f.write(json.dumps(line | ({"note": note} if note else {})) + "\n")
+        self.types[self.key(entry.url, entry.title, entry.description, classify.PROMPT_ID)] = kind
 
 
 def type_of(lab: Lab, entry: feeds.Entry, classifier: Classifier, saved: SavedTypes,
-            counts: Counter) -> str | None:  # fmt: skip
+            counts: Counter, unanswered: list) -> str | None:  # fmt: skip
     """The post's type if it is an announcement (release, research, policy), else None
     (counted). Gemini's answer (saved, or asked), or the lab's own category for a lab Gemini isn't
-    asked about. Raises Unavailable: the lab then writes nothing for the day."""
+    asked about. A post Gemini answers without a type waits in `unanswered` (run_lab decides).
+    Raises Unavailable: the lab then writes nothing for the day."""
     if not lab.ask_model:
         path = urlparse(entry.url).path
         if lab.any_category_paths and path.startswith(lab.any_category_paths):
@@ -161,6 +166,9 @@ def type_of(lab: Lab, entry: feeds.Entry, classifier: Classifier, saved: SavedTy
     if kind is None:
         try:
             kind = classifier.type_of(entry.title, entry.description)
+        except NoAnswer as error:
+            unanswered.append((entry, str(error)))
+            return None
         except Unavailable:
             counts["Gemini unavailable"] += 1
             raise
@@ -171,6 +179,22 @@ def type_of(lab: Lab, entry: feeds.Entry, classifier: Classifier, saved: SavedTy
     return kind
 
 
+def settle_unanswered(lab: Lab, unanswered: list, classifier: Classifier, saved: SavedTypes,
+                      counts: Counter) -> None:  # fmt: skip
+    """Posts Gemini answered without a type. If it typed others in this run, it works: each is
+    left out as "other" for good (saved, counted, logged with its address), so one post can't
+    fail its lab every day. If it typed none, it is taken to be down: Unavailable."""
+    if not unanswered:
+        return
+    if not classifier.calls:
+        counts["Gemini unavailable"] += len(unanswered)
+        raise Unavailable(f"Gemini typed no post of this run ({len(unanswered)} without a type)")
+    for entry, why in unanswered:
+        log.warning("%s: left out, %s: %s", lab.source, why, entry.url)
+        saved.add(entry, "other", note=why)
+        counts["Gemini: no answer"] += 1
+
+
 def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id: str,
             counts: Counter) -> tuple[list[Item], list[Chunk]]:  # fmt: skip
     """The lab's announcements of the day and their chunks. Raises on anything that fails the
@@ -179,7 +203,7 @@ def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id
     raw = paths.raw_dir(lab.source, day)
     posts = entries(lab, web, day, start, end, counts)
     before, after = ids_of(lab, day - LOOKBACK), ids_of(lab, day + LOOKBACK)
-    saved, read = SavedTypes(raw), set()
+    saved, read, unanswered = SavedTypes(raw), set(), []
     items, chunks, ingested_at = [], [], datetime.now(UTC)
     for entry in sorted(posts, key=lambda e: e.published_at):
         counts["seen"] += 1
@@ -198,7 +222,7 @@ def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id
         if reason:
             counts[reason] += 1
             continue
-        kind = type_of(lab, entry, classifier, saved, counts)
+        kind = type_of(lab, entry, classifier, saved, counts, unanswered)
         if kind is None:
             continue
         body = entry.body_html if lab.body_in_feed else None
@@ -216,6 +240,7 @@ def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id
         items.append(item)
         chunks.extend(chunk_post(item, parts, count, run_id))
         counts["kept"] += 1
+    settle_unanswered(lab, unanswered, classifier, saved, counts)
     return items, chunks
 
 

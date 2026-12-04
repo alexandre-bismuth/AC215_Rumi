@@ -347,3 +347,39 @@ def test_a_lab_that_is_off_is_not_read(data):
     off = Lab("alpha", FEED.url, on=False)
     assert main.run_day(DAY, site.web(), count, [off], classifier=Typist()) == []
     assert site.asked == [] and not paths.items_file("alpha", DAY).exists()
+
+
+def test_a_post_gemini_never_types_is_left_out_and_its_lab_written(data, caplog):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([
+        {"url": "https://alpha.example.test/blog/mute", "title": "A mute post", "date": NOON},
+        {"url": "https://alpha.example.test/blog/new-model", "title": "A new model", "date": NOON},
+    ])  # fmt: skip
+    site.pages["https://alpha.example.test/blog/mute"] = page("X")
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == []
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]
+    assert manifest_labs(data)["alpha"]["Gemini: no answer"] == 1
+    assert "https://alpha.example.test/blog/mute" in caplog.text
+    saved = (paths.raw_dir("alpha", DAY) / "gemini.jsonl").read_text()
+    assert '"type": "other"' in saved and "KeyError" in saved
+    before, gemini = files("alpha"), Typist()
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=gemini) == []  # a re-run
+    assert files("alpha") == before and gemini.asked == []
+
+
+def test_a_post_without_a_type_when_gemini_typed_nothing_fails_the_lab(data):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([
+        {"url": "https://alpha.example.test/blog/mute", "title": "A mute post", "date": NOON},
+    ])  # fmt: skip
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == ["alpha"]
+    assert not paths.items_file("alpha", DAY).exists()
+
+
+def test_saved_answers_are_tied_to_the_prompt(data, monkeypatch):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
+    monkeypatch.setattr(main.classify, "PROMPT_ID", "a-new-prompt")
+    gemini = Typist()
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=gemini)
+    assert ("A new model", items("alpha")[0].text) in gemini.asked  # asked again
+    assert len(gemini.asked) == 3  # with the thin page and the gone one, which it also typed

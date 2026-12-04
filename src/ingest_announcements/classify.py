@@ -9,6 +9,7 @@ Credentials: the key file at LLM_KEY_FILE (on a laptop, ../secrets mounted at /s
 account the job runs as (Cloud Run), which needs the Vertex AI User role.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -47,8 +48,19 @@ When a partner is named but the post mainly makes something new available, it is
 when it mainly announces the relationship or a customer's results, it is not."""
 
 
+# What the saved answers are tied to: a new model or prompt asks again.
+PROMPT_ID = hashlib.sha256(f"{MODEL}\n{PROMPT}\n{json.dumps(SCHEMA)}".encode()).hexdigest()[:12]
+
+
 class Unavailable(RuntimeError):
-    """Gemini could not be asked or did not answer: the post is left out and counted."""
+    """Gemini could not be asked (no credentials) or did not answer (an error after the
+    client's 3 tries): the lab fails for the day and writes nothing, so a loaded day stays."""
+
+
+class NoAnswer(Unavailable):
+    """Gemini answered this post, but not with a type: a refusal, an empty or malformed answer.
+    If other posts of the run were typed, the post is left out as "other" and its lab is written;
+    if none were, Gemini is taken to be down (Unavailable)."""
 
 
 class Classifier:
@@ -82,7 +94,7 @@ class Classifier:
             raise Unavailable(f"no Gemini credentials: {type(error).__name__}") from error
 
     def type_of(self, title: str, summary: str) -> str:
-        """The post's type, one of TYPES. Raises Unavailable."""
+        """The post's type, one of TYPES. Raises Unavailable (or NoAnswer, its kind)."""
         from google.genai import types
 
         self.client = self.client or self._make_client()
@@ -100,13 +112,17 @@ class Classifier:
                     max_output_tokens=64,
                 ),
             )
-            answer = json.loads(response.text)["type"]
         except Exception as error:
             self.failures += 1
             raise Unavailable(f"Gemini failed: {type(error).__name__}") from error
+        try:
+            answer = json.loads(response.text or "")["type"]
+        except (ValueError, TypeError, KeyError) as error:
+            self.failures += 1
+            raise NoAnswer(f"no type in Gemini's answer: {type(error).__name__}") from error
         if answer not in TYPES:
             self.failures += 1
-            raise Unavailable(f"Gemini answered an unknown type: {answer!r}")
+            raise NoAnswer(f"Gemini answered an unknown type: {answer!r}")
         self.calls += 1
         self.seconds += time.monotonic() - started
         usage = response.usage_metadata

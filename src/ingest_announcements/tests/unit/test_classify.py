@@ -34,12 +34,19 @@ def test_the_type_from_the_title_and_summary_only():
     assert models.sent[-1][1].endswith("Summary: (none)")
 
 
-@pytest.mark.parametrize("answer", ['{"type": "gossip"}', "not json", RuntimeError("503")])
-def test_a_failed_or_odd_answer_is_unavailable(answer):
+@pytest.mark.parametrize("answer", ['{"type": "gossip"}', "not json", None, "{}"])
+def test_an_answer_without_a_type_is_no_answer(answer):
     c, _ = classifier(answer)
-    with pytest.raises(classify.Unavailable):
+    with pytest.raises(classify.NoAnswer):
         c.type_of("A title", "A summary.")
     assert (c.calls, c.failures) == (0, 1)
+
+
+def test_an_error_is_unavailable_not_no_answer():
+    c, _ = classifier(RuntimeError("503"))
+    with pytest.raises(classify.Unavailable) as raised:
+        c.type_of("A title", "A summary.")
+    assert not isinstance(raised.value, classify.NoAnswer) and c.failures == 1
 
 
 def test_no_credentials_is_unavailable(monkeypatch):

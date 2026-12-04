@@ -86,8 +86,8 @@ def count(text: str) -> int:
 
 
 class Typist:
-    """A stand-in for Gemini: a title with "story" in it is a customer story; "down" in a title,
-    or a Typist made down, fails."""
+    """A stand-in for Gemini: a title with "story" in it is a customer story; "mute" in a title
+    gets no type; "down" in a title, or a Typist made down, fails."""
 
     def __init__(self, down: bool = False):
         self.calls, self.seconds, self.tokens = 0, 0.0, {"input": 0, "output": 0, "thinking": 0}
@@ -98,6 +98,11 @@ class Typist:
         from classify import Unavailable
 
         self.asked.append((title, summary))
+        if "mute" in title.lower():  # answers, but never with a type
+            from classify import NoAnswer
+
+            self.failures += 1
+            raise NoAnswer("no type in Gemini's answer: KeyError")
         if self.down or "down" in title.lower():
             self.failures += 1
             raise Unavailable("Gemini failed: ServiceUnavailable")
