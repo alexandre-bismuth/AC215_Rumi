@@ -130,13 +130,13 @@ def test_a_second_upgrade_only_reads(db):
     assert db.execute(query).fetchone()[0] == file  # not rewritten again
 
 
-def test_the_second_vector_column_is_upgraded_too_with_its_model(db):
+def test_an_older_re_embed_in_a_second_column_is_dropped(db):
+    # Re-embeds now go to chunk_vectors_next: one in progress in the old layout is run again.
     db.execute("ALTER TABLE chunks ADD COLUMN embedding_next vector(1024)")
     db.execute("UPDATE chunks SET embedding_next = embedding")
-    main.name_column_model(db, "embedding_next", "next@1")
     upgrade()
-    assert layout(db)["types"]["embedding_next"] == "halfvec"
-    assert main.column_model(db, "embedding_next") == "next@1"
+    assert "embedding_next" not in layout(db)["types"]
+    assert layout(db)["types"]["embedding"] == "halfvec"
 
 
 def test_an_embedded_text_that_cannot_be_rebuilt_stops_the_upgrade_and_changes_nothing(db):

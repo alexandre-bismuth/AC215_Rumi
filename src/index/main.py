@@ -17,8 +17,8 @@ missing file doesn't keep the others out: the run loads the rest, then fails.
 
     python main.py               # the day in RUMI_DAY
     python main.py --reembed     # every stored chunk again, with the model in EMBED_MODEL, into
-                                 # a second column (embedding_next); the live one is untouched
-    python main.py --switch      # swap the two columns: the new vectors go live in one step,
+                                 # a side table (chunk_vectors_next); the live vectors untouched
+    python main.py --switch      # swap the two: the new vectors go live in one transaction,
                                  # with the item vectors recomputed from them
     python main.py --upgrade     # only bring an older database to the current layout (README)
     python main.py --prune       # delete the chunks of editions older than the newest 4 with
@@ -147,6 +147,14 @@ CREATE TABLE IF NOT EXISTS item_vectors (
     PRIMARY KEY (item_id, model)
 );
 CREATE INDEX IF NOT EXISTS item_vectors_day ON item_vectors (day);
+
+-- The vectors of a model being changed to (--reembed), or of the one before (after --switch, for
+-- going back): a table of its own, so chunks' rows are never updated by a re-embed. Its model's
+-- name is on its column, as on chunks.embedding.
+CREATE TABLE IF NOT EXISTS chunk_vectors_next (
+    chunk_id  text PRIMARY KEY REFERENCES chunks ON DELETE CASCADE,
+    embedding halfvec({DIMENSIONS}) NOT NULL
+);
 
 -- The oldest edition whose items keep all their chunks: the newest KEEP_EDITIONS with papers.
 -- NULL while fewer have papers, when every item keeps them. Older items keep their vote passage
@@ -288,22 +296,23 @@ def embed(chunks: list[Chunk]) -> list:
     return list(vectors)
 
 
+NEXT = "chunk_vectors_next"
 COLUMN_LABEL = """
-SELECT col_description('chunks'::regclass, attnum) FROM pg_attribute
-WHERE attrelid = 'chunks'::regclass AND attname = %s AND NOT attisdropped
+SELECT col_description(attrelid, attnum) FROM pg_attribute
+WHERE attrelid = to_regclass(%s) AND attname = %s AND NOT attisdropped
 """
 
 
-def column_model(conn, column: str) -> str | None:
-    """The model a vector column of chunks holds (its comment); None if unnamed or missing."""
-    row = conn.execute(COLUMN_LABEL, (column,)).fetchone()
+def column_model(conn, column: str, table: str = "chunks") -> str | None:
+    """The model a vector column holds (its comment); None if unnamed or missing."""
+    row = conn.execute(COLUMN_LABEL, (table, column)).fetchone()
     return row[0] if row else None
 
 
-def name_column_model(conn, column: str, label: str) -> None:
+def name_column_model(conn, column: str, label: str, table: str = "chunks") -> None:
     # COMMENT takes no query parameters, so the label is quoted as a literal here.
-    query = sql.SQL("COMMENT ON COLUMN chunks.{} IS {}")
-    conn.execute(query.format(sql.Identifier(column), sql.Literal(label)))
+    query = sql.SQL("COMMENT ON COLUMN {}.{} IS {}")
+    conn.execute(query.format(sql.Identifier(table), sql.Identifier(column), sql.Literal(label)))
 
 
 class OtherLiveModel(RuntimeError):
@@ -357,13 +366,13 @@ WHERE right(text_for_embedding, length(text) + 1) <> E'\\n' || text AND text_for
 # take STORAGE only from Postgres 16; ALTER takes it on any version and changes only the catalog.
 NOT_PLAIN = """
 SELECT attname FROM pg_attribute
-WHERE attrelid = 'chunks'::regclass AND attname IN ('embedding', 'embedding_next')
-  AND NOT attisdropped AND attstorage <> 'p'
+WHERE attrelid = 'chunks'::regclass AND attname = 'embedding' AND NOT attisdropped
+  AND attstorage <> 'p'
 """
 
 
 def plain_storage(conn) -> None:
-    """Keep the vector columns' values in the row: a new table's, or a new embedding_next's."""
+    """Keep the vectors in the row: a new table's."""
     for (column,) in conn.execute(NOT_PLAIN).fetchall():
         conn.execute(f"ALTER TABLE chunks ALTER COLUMN {column} SET STORAGE PLAIN")
 
@@ -394,12 +403,16 @@ def upgrade(conn) -> None:
             changes += [f"ALTER COLUMN prefix TYPE text USING {SPLIT}",
                         "DROP COLUMN text_for_embedding"]  # fmt: skip
         conn.execute("DROP INDEX IF EXISTS chunks_embedding")  # HNSW on the full-precision vectors
-        for column in ("embedding", "embedding_next"):
-            if types.get(column) == "vector":
-                half = f"halfvec({DIMENSIONS})"
-                # A new type takes its default storage: kept in the row again, in this statement.
-                changes += [f"ALTER COLUMN {column} TYPE {half} USING {column}::{half}",
-                            f"ALTER COLUMN {column} SET STORAGE PLAIN"]  # fmt: skip
+        if types.get("embedding") == "vector":
+            half = f"halfvec({DIMENSIONS})"
+            # A new type takes its default storage: kept in the row again, in this statement.
+            changes += [f"ALTER COLUMN embedding TYPE {half} USING embedding::{half}",
+                        "ALTER COLUMN embedding SET STORAGE PLAIN"]  # fmt: skip
+        if "embedding_next" in types:  # a re-embed of the old layout: run --reembed again
+            changes.append("DROP COLUMN embedding_next")
+            log.warning(
+                "a re-embed's vectors in chunks.embedding_next were dropped: run --reembed again"
+            )
         # One statement, so the table is rewritten once, without the dropped column's bytes;
         # the column comments (the models' names) stay.
         conn.execute(f"ALTER TABLE chunks {', '.join(changes)}")
@@ -759,18 +772,24 @@ def run_day(day: date) -> list[str]:
     return failed
 
 
-# The embedded text, rebuilt: prefix, a line break, the text; the text alone if no prefix.
+# The chunks with no vector in chunk_vectors_next yet, after a chunk id (one pass, resumable), and
+# their embedded text rebuilt: prefix, a line break, the text; the text alone if no prefix.
 NEXT_BATCH = """
-SELECT chunk_id, concat_ws(E'\\n', prefix, text) FROM chunks WHERE embedding_next IS NULL
-ORDER BY chunk_id LIMIT %s
+SELECT c.chunk_id, concat_ws(E'\\n', c.prefix, c.text) FROM chunks c
+WHERE c.chunk_id > %s AND NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
+ORDER BY c.chunk_id LIMIT %s
+"""
+MISSING = """
+SELECT count(*) FROM chunks c
+WHERE NOT EXISTS (SELECT FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
 """
 
 
 def reembed() -> None:
-    """Every stored chunk embedded again with MODEL, into chunks.embedding_next. Live searches
-    keep using chunks.embedding meanwhile. Chunks are read from the database (no day files), 256
-    at a time, each batch committed: a stopped run resumes where it was, and chunks of days
-    indexed meanwhile are picked up by running it again."""
+    """Every stored chunk embedded again with MODEL, into chunk_vectors_next. Live searches keep
+    using chunks.embedding meanwhile, and chunks' rows are never updated. Chunks are read from the
+    database (no day files), 256 at a time, each batch committed: a stopped run resumes where it
+    was, and chunks of days indexed meanwhile are picked up by running it again."""
     run = Run("index", params={"mode": "reembed", "model": MODEL,
                                "model_revision": MODEL_REVISION, "dimensions": DIMENSIONS})  # fmt: skip
     if EMBED_URL:
@@ -791,54 +810,52 @@ def reembed() -> None:
 
     with connect() as conn:
         prepare(conn)
-        conn.execute(
-            f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next halfvec({DIMENSIONS})"
-        )
-        plain_storage(conn)
-        if column_model(conn, "embedding_next") != LABEL:  # empty, or another model's: start over
-            # Only the rows that hold one: every updated row leaves a dead copy behind.
-            conn.execute("UPDATE chunks SET embedding_next = NULL WHERE embedding_next IS NOT NULL")
-            name_column_model(conn, "embedding_next", LABEL)
-        # Item vectors of a third model (one before the live one): no column holds its chunk
+        if column_model(conn, "embedding", NEXT) != LABEL:  # empty, or another model's: start over
+            conn.execute(f"TRUNCATE {NEXT}")
+            name_column_model(conn, "embedding", LABEL, NEXT)
+        # Item vectors of a third model (one before the live one): no table holds its chunk
         # vectors any more, so --switch can't go back to it.
         live = column_model(conn, "embedding")
         conn.execute("DELETE FROM item_vectors WHERE model <> ALL(%s)", ([live, LABEL],))
         conn.commit()
         register_vector(conn)
-        query = "SELECT count(*) FROM chunks WHERE embedding_next IS NULL"
-        (left,) = conn.execute(query).fetchone()
+        (left,) = conn.execute(MISSING).fetchone()
         log.info("%d chunks to embed with %s", left, LABEL)
-        done, start = 0, time.perf_counter()
-        while rows := conn.execute(NEXT_BATCH, (REQUEST_SIZE,)).fetchall():
+        done, after, start = 0, "", time.perf_counter()
+        while rows := conn.execute(NEXT_BATCH, (after, REQUEST_SIZE)).fetchall():
             vectors = vectors_for([text for _, text in rows])
             with conn.cursor() as cur:
-                cur.executemany("UPDATE chunks SET embedding_next = %s WHERE chunk_id = %s",
-                                [(v, chunk_id) for v, (chunk_id, _) in zip(vectors, rows, strict=True)])  # fmt: skip
+                cur.executemany(
+                    f"INSERT INTO {NEXT} (chunk_id, embedding) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    [(chunk_id, v) for v, (chunk_id, _) in zip(vectors, rows, strict=True)],
+                )
             conn.commit()
-            done += len(rows)
+            done, after = done + len(rows), rows[-1][0]
             log.info("embedded %d/%d chunks", done, left)
     log.info("re-embedded %d chunks in %.0f s", done, time.perf_counter() - start)
-    run.outputs.append({"table": "chunks", "column": "embedding_next", "records": done})
+    run.outputs.append({"table": NEXT, "records": done})
     log.info("wrote %s", run.save())
 
 
+# The two models' vectors exchanged in one statement: every chunk gets its re-embedded vector and
+# chunk_vectors_next the live one, for going back. The CTEs see the rows as they were before it.
 SWAP = """
-ALTER TABLE chunks ALTER COLUMN embedding DROP NOT NULL;
-ALTER TABLE chunks RENAME COLUMN embedding TO embedding_swap;
-ALTER TABLE chunks RENAME COLUMN embedding_next TO embedding;
-ALTER TABLE chunks RENAME COLUMN embedding_swap TO embedding_next;
-ALTER TABLE chunks ALTER COLUMN embedding SET NOT NULL;
+WITH old AS (SELECT chunk_id, embedding FROM chunks),
+     live AS (UPDATE chunks c SET embedding = n.embedding
+              FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
+UPDATE chunk_vectors_next n SET embedding = o.embedding FROM old o WHERE o.chunk_id = n.chunk_id
 """
 
 
 def switch() -> None:
-    """Swap chunks.embedding and chunks.embedding_next: the re-embedded vectors go live, the old
-    ones are kept for going back. In the same transaction, every item with chunks gets its item
-    vector for the new model, so searches never compare one model's item vectors with the
-    other's chunk vectors. Items whose chunks are gone keep only their old model's vector."""
+    """Exchange the live vectors and chunk_vectors_next's: the re-embedded vectors go live, the old
+    ones are kept for going back. One transaction: searches read the old vectors until it ends,
+    then the new ones, never a mix. Its lock stops loads, not searches. In the same transaction,
+    every item with chunks gets its item vector for the new model. Then VACUUM: every chunk's row
+    was written again, and the old copies' space goes to the next loads."""
     with connect() as conn:
         prepare(conn)
-        live, new = column_model(conn, "embedding"), column_model(conn, "embedding_next")
+        live, new = column_model(conn, "embedding"), column_model(conn, "embedding", NEXT)
         if new is None:
             raise RuntimeError("no re-embedded vectors to switch to: run --reembed first")
         if live is None:
@@ -846,21 +863,24 @@ def switch() -> None:
                 "the live vectors' model is unknown: index a day first, which names it"
             )
         conn.commit()  # ends the reads' transaction: the swap below is its own, and so is its lock
+        start = time.perf_counter()
         with conn.transaction():
-            # No day can be indexed between the count and the swap.
-            conn.execute("LOCK TABLE chunks IN ACCESS EXCLUSIVE MODE")
-            query = "SELECT count(*) FROM chunks WHERE embedding_next IS NULL"
-            if missing := conn.execute(query).fetchone()[0]:
+            # No day can be indexed between the count and the swap; searches go on.
+            conn.execute("LOCK TABLE chunks IN SHARE MODE")
+            if missing := conn.execute(MISSING).fetchone()[0]:
                 raise RuntimeError(
                     f"{missing} chunks have no {new} vector yet: run --reembed again"
                 )
             conn.execute(SWAP)
-            start = time.perf_counter()
+            name_column_model(conn, "embedding", new)
+            name_column_model(conn, "embedding", live, NEXT)
             # Items whose chunks were pruned keep only the old model's vector: their mean can't be
             # computed again from the vote passage alone (README).
             save_item_vectors(conn, new, [i for (i,) in conn.execute(WINDOW_ITEMS)])
-            log.info("item vectors computed in %.1f s", time.perf_counter() - start)
-        log.info("live: %s (was %s, kept in embedding_next: --switch again goes back)", new, live)
+        log.info("live: %s (was %s, kept in %s: --switch again goes back), in %.1f s",
+                 new, live, NEXT, time.perf_counter() - start)  # fmt: skip
+        conn.autocommit = True
+        conn.execute("VACUUM (ANALYZE) chunks")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -871,9 +891,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Embed chunks into Postgres (docstring above)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--reembed", action="store_true", help="every chunk again, into embedding_next"
+        "--reembed", action="store_true", help="every chunk again, into chunk_vectors_next"
     )
-    mode.add_argument("--switch", action="store_true", help="swap embedding and embedding_next")
+    mode.add_argument("--switch", action="store_true", help="swap the live and the new vectors")
     mode.add_argument("--upgrade", action="store_true", help="only update an older layout")
     mode.add_argument("--prune", action="store_true", help="delete older editions' chunks")
     args = parser.parse_args(argv or [])
