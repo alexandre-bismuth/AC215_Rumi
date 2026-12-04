@@ -97,7 +97,7 @@ def answering(*answers):
 
 def two_readers(db):
     add_post(db, "bluesky:a", "An excellent paper.", points=3, author="ada.bsky.social")
-    add_post(db, "bluesky:b", "Mine grew to 38k chars. Untested.", points=9, author="bob.bsky.social")
+    add_post(db, "bluesky:b", "Mine grew to 38k. Untested.", points=9, author="bob.bsky.social")
 
 
 def test_no_posts_table_and_no_posts_are_an_empty_discussion(db):
@@ -136,7 +136,7 @@ def test_a_summary_is_written_once_for_the_platform_then_shown(db, monkeypatch):
     # The posts go as data, most liked first, with a number per writer instead of their name.
     assert call["sent"]["title"] == "Harness^2"
     assert [(p["post"], p["writer"], p["text"]) for p in call["sent"]["posts"]] == [
-        (1, 1, "Mine grew to 38k chars. Untested."), (2, 2, "An excellent paper.")]  # fmt: skip
+        (1, 1, "Mine grew to 38k. Untested."), (2, 2, "An excellent paper.")]  # fmt: skip
     assert "bob" not in json.dumps(call["sent"])
     # Read by everyone after: no second call.
     assert client.post(f"/items/{ITEM}/discussion").json()["summary"] == after["summary"]
@@ -188,7 +188,7 @@ def test_no_reaction_is_kept_as_none_and_not_asked_again(db, monkeypatch):
 
 def test_rejected_answers_stop_after_two_until_the_posts_change(db, monkeypatch):
     two_readers(db)
-    calls, generate = answering("{not json", "{\"summary\": \"" + "x" * 701 + "\"}", "Fine.")
+    calls, generate = answering("{not json", '{"summary": "' + "x" * 701 + '"}', "Fine.")
     monkeypatch.setattr(llm, "generate", generate)
     client = TestClient(app)
     for _ in range(3):
