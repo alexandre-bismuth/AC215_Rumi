@@ -69,8 +69,9 @@ def db(monkeypatch):
         conn.execute("DROP SCHEMA discussion_test CASCADE")
 
 
-def add_post(db, post_id, text="", points=0, author=None, at="2026-10-12T10:00:00Z", **details):
-    """A post about ITEM, as load_posts writes it."""
+def add_post(db, post_id, text="", points=0, author=None, at="2026-10-12T10:00:00Z", item=ITEM,
+             **details):  # fmt: skip
+    """A post about an item (ITEM by default), as load_posts writes it."""
     if db.execute("SELECT to_regclass('discussion_test.posts') AS t").fetchone()["t"] is None:
         db.execute(POSTS)
     source = post_id.split(":")[0]
@@ -78,7 +79,7 @@ def add_post(db, post_id, text="", points=0, author=None, at="2026-10-12T10:00:0
     details = {"author": author, "points": points, "comments": 0, "discussion_url": page} | details
     db.execute("INSERT INTO posts VALUES (%s, %s, 'post', '', %s, %s, %s, %s)",
                (post_id, source, text, f"https://arxiv.org/abs/{ITEM[6:]}", at, Jsonb(details)))  # fmt: skip
-    db.execute("INSERT INTO item_links VALUES (%s, %s, 'discusses')", (post_id, ITEM))
+    db.execute("INSERT INTO item_links VALUES (%s, %s, 'discusses')", (post_id, item))
 
 
 def answering(*answers):
@@ -100,10 +101,15 @@ def two_readers(db):
     add_post(db, "bluesky:b", "Mine grew to 38k. Untested.", points=9, author="bob.bsky.social")
 
 
-def test_no_posts_table_and_no_posts_are_an_empty_discussion(db):
+def test_no_posts_table_and_no_posts_are_an_empty_discussion(db, monkeypatch):
     client = TestClient(app)
     empty = {"summary": None, "pending": False, "posts": []}
+    # Only the test schema, so a posts table in public (a loaded database) can't stand in for it.
+    alone = "-c search_path=discussion_test"
+    monkeypatch.setattr(search, "connect", lambda: psycopg.connect(
+        TEST_DATABASE_URL, row_factory=dict_row, autocommit=True, options=alone))  # fmt: skip
     assert client.get(f"/items/{ITEM}/discussion").json() == empty
+    monkeypatch.setattr(search, "connect", connect)
     add_post(db, "hn:1")
     db.execute("DELETE FROM posts")
     assert client.get(f"/items/{ITEM}/discussion").json() == empty
@@ -119,7 +125,8 @@ def test_posts_come_most_liked_first_then_newest_each_once(db):
     hn = posts[2]
     assert (hn["source_name"], hn["url"], hn["points"], hn["author"]) == (
         "Hacker News", "https://news.ycombinator.com/item?id=1", None, None)  # fmt: skip
-    assert hn["link"] == "https://arxiv.org/abs/2699.00001"
+    assert set(hn) == {"id", "source", "source_name", "title", "text", "url", "author", "points",
+                       "comments", "published_at"}  # fmt: skip
 
 
 def test_a_summary_is_written_once_for_the_platform_then_shown(db, monkeypatch):
@@ -236,3 +243,50 @@ def test_a_summary_written_meanwhile_is_not_written_again(db, monkeypatch):
     monkeypatch.setattr(paper, "stored_summary", stored)
     paper.write_summary(ITEM)
     assert calls == []
+
+
+def test_pending_asks_whether_the_platform_may_call_gemini(db, monkeypatch):
+    two_readers(db)
+    asked = []
+    monkeypatch.setattr(
+        llm, "available", lambda use, user_id=None: asked.append((use, user_id)) or False
+    )
+    assert TestClient(app).get(f"/items/{ITEM}/discussion").json()["pending"] is False
+    assert asked == [("suggest", invites.PLATFORM)]
+
+
+def test_posts_about_no_known_item_get_no_summary(db, monkeypatch):
+    add_post(db, "bluesky:a", "Great.", author="ada", item="arxiv:2699.00002")
+    add_post(db, "bluesky:b", "Doubtful.", author="bob", item="arxiv:2699.00002")
+    calls, generate = answering("Never asked.")
+    monkeypatch.setattr(llm, "generate", generate)
+    TestClient(app).post("/items/arxiv:2699.00002/discussion")
+    assert calls == []
+
+
+def test_gemini_gets_the_most_liked_posts_each_cut_short(db):
+    posts = [paper.Post(id=f"bluesky:{n}", source="bluesky", source_name="Bluesky", title="",
+                        text="x" * 2_000, url="https://bsky.app", author=f"a{n}", points=None,
+                        comments=None, published_at="2026-10-12T10:00:00Z")
+             for n in range(paper.POSTS_SENT + 1)]  # fmt: skip
+    sent = json.loads(paper.prompt("T", posts))["posts"]
+    assert len(sent) == paper.POSTS_SENT
+    assert {len(p["text"]) for p in sent} == {paper.POST_CHARS}
+
+
+def test_posts_are_read_once_the_summary_is_claimed(db, monkeypatch):
+    """A post loaded while another request waited for the claim is in the summary it writes."""
+    two_readers(db)
+    calls, generate = answering("Fresh.")
+    monkeypatch.setattr(llm, "generate", generate)
+    claim = home.claim
+
+    def claim_after_a_load(keys, owner):
+        add_post(db, "bluesky:c", "A question?", author="cy")
+        return claim(keys, owner)
+
+    monkeypatch.setattr(home, "claim", claim_after_a_load)
+    paper.write_summary(ITEM)
+    row = db.execute("SELECT post_ids FROM item_discussions").fetchone()
+    assert row["post_ids"] == ["bluesky:a", "bluesky:b", "bluesky:c"]
+    assert len(calls[0]["sent"]["posts"]) == 3
