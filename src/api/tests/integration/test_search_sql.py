@@ -1,4 +1,5 @@
-"""Tests for /search's SQL (one day's chunks, closest first) on a real Postgres with pgvector.
+"""Tests for /search's SQL (one day's chunks, closest first, in two steps) on a real Postgres with
+pgvector.
 
 They need a database: CI starts one (.github/workflows/ci.yml). Locally, they are skipped unless
 TEST_DATABASE_URL is set, e.g. with a throwaway container:
@@ -15,6 +16,8 @@ import psycopg
 import pytest
 import search
 import search_client
+from fastapi.testclient import TestClient
+from main import app
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -39,9 +42,22 @@ CREATE TABLE chunks (
     item_id      text NOT NULL REFERENCES items,
     section_path text[] NOT NULL,
     text         text NOT NULL,
-    embedding    vector(3) NOT NULL,
+    embedding    halfvec(3) NOT NULL,
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
 );
+CREATE TABLE item_vectors (
+    item_id   text NOT NULL REFERENCES items,
+    model     text NOT NULL,
+    day       date NOT NULL,
+    embedding halfvec(3) NOT NULL,
+    PRIMARY KEY (item_id, model)
+);
+"""
+# Each item's vector, as index computes it: the mean of its chunks' vectors.
+ITEM_VECTORS = """
+INSERT INTO item_vectors
+SELECT item_id, %s, day, avg(embedding) FROM chunks JOIN items USING (item_id)
+WHERE item_id = ANY(%s) GROUP BY item_id, day
 """
 
 # The profile's vector is [1, 0, 0]. c0001 points the same way, c0002 almost, c0003 and c0004 are
@@ -56,6 +72,16 @@ CHUNKS = [
     ("arxiv:0#c0001", [1, 0, 0], "Accent classification"),
 ]
 PROFILE = [1.0, 0.0, 0.0]
+
+
+def add_chunks(conn, chunks: list[tuple]) -> None:
+    """These chunks, and the item vectors of their items."""
+    for chunk_id, vector, text in chunks:
+        conn.execute(
+            "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
+            (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
+        )
+    conn.execute(ITEM_VECTORS, (search.EMBED_MODEL, list({c[0].split("#")[0] for c in chunks})))
 
 
 def connect() -> psycopg.Connection:
@@ -75,11 +101,7 @@ def database(monkeypatch):
                 "INSERT INTO items VALUES (%s, %s, 'A paper', %s, %s, '{\"authors\": [\"A. Author\"]}')",
                 (item_id, day, f"https://arxiv.org/abs/{item_id[6:]}", day),
             )
-        for chunk_id, vector, text in CHUNKS:
-            conn.execute(
-                "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
-                (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
-            )
+        add_chunks(conn, CHUNKS)
     monkeypatch.setattr(search, "embed_profile", lambda text: PROFILE)
     monkeypatch.setattr(search, "connect", connect)
     yield
@@ -92,7 +114,8 @@ def test_closest_chunks_come_first_with_their_cosine_similarity(database):
     assert [r.chunk_id for r in results] == [
         "arxiv:1#c0001", "arxiv:1#c0002", "arxiv:1#c0003", "arxiv:1#c0004"
     ]  # fmt: skip
-    assert [r.score for r in results] == pytest.approx([1, 0.9 / (0.82**0.5), 0, 0])
+    # Vectors are stored in half precision: scores agree to about 3 decimals.
+    assert [r.score for r in results] == pytest.approx([1, 0.9 / (0.82**0.5), 0, 0], abs=1e-3)
 
 
 def test_limit_cuts_the_list_and_results_carry_their_paper(database):
@@ -146,3 +169,32 @@ def test_the_detail_page_quotes_the_passage_closest_to_the_stored_profile(databa
         )
         assert closest("uid-old") is None  # its vector is from another model
         assert closest("uid-grace") is None  # no profile
+
+
+def test_the_first_step_keeps_only_the_items_closest_by_their_vector(database, monkeypatch):
+    # arxiv:2's mean vector is farther from the profile than arxiv:1's (0.57 against 0.79), though
+    # one of its chunks is closer than two of arxiv:1's.
+    with connect() as conn:
+        conn.execute("INSERT INTO items VALUES ('arxiv:2', '2026-10-09', 'Another', 'u', now())")
+        add_chunks(conn, [("arxiv:2#c0001", [0.8, 0.6, 0], "Accents"),
+                          ("arxiv:2#c0002", [0, 0, 1], "Laundry")])  # fmt: skip
+    assert "arxiv:2#c0001" in [r.chunk_id for r in search.search("I study accents.", limit=3)]
+    monkeypatch.setattr(search, "ITEMS", 1)
+    assert {r.item_id for r in search.search("I study accents.")} == {"arxiv:1"}
+
+
+def test_item_vectors_of_another_model_are_not_compared(database):
+    with connect() as conn:
+        conn.execute("UPDATE item_vectors SET model = 'an older model'")
+    assert search.search("I study accents.") == []
+
+
+def test_a_day_whose_passages_are_gone_says_so(database):
+    with connect() as conn:
+        conn.execute("DELETE FROM chunks WHERE item_id = 'arxiv:0'")  # item and its vector stay
+    client = TestClient(app)
+    response = client.post("/search", json={"q": "accents", "day": "2026-10-08"})
+    assert response.status_code == 404
+    assert response.json()["detail"].startswith("The passages of 2026-10-08 are no longer kept")
+    # A day with no items at all is simply empty.
+    assert client.post("/search", json={"q": "accents", "day": "2026-10-07"}).json() == []

@@ -2,7 +2,8 @@
 
 The profile is embedded by the embed service (src/embed) with the instruction the model was
 trained with, then Postgres returns the chunks of one pipeline day (the latest indexed, unless the
-request names another) whose vectors are closest to it (pgvector, cosine distance).
+request names another) whose vectors are closest to it (pgvector, cosine distance), in two steps:
+the day's items closest by their item vector, then the closest chunks of those items only.
 
 Vector only: on 556 held-out users, adding keyword search (fused with RRF) ranked their papers
 worse (NDCG@5 0.856 vs 0.869). A profile is a paragraph, and matching its every word finds papers
@@ -24,7 +25,7 @@ from pathlib import Path
 import google.auth
 import google.oauth2.credentials
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from psycopg.rows import dict_row
@@ -41,6 +42,12 @@ EMBED_TIMEOUT = 120  # s: waking the service after it has scaled to zero takes ~
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://rumi@db:5432/rumi")  # no password
 PASSWORD_FILE = os.environ.get("POSTGRES_PASSWORD_FILE", "/secrets/postgres_password")
 CANDIDATES = 50  # the most chunks one request can ask for
+# The items the first step keeps, by their item vector (the mean of their chunks' vectors), before
+# the second compares their chunks: a choice. On the example day (112 items, 60 profiles), keeping
+# 60 found the same top 10 chunks as comparing every chunk, and 98% of the front page's top 13
+# papers; how many are needed grows like the 0.7th power of the day's items, so 160 should give
+# about 98% on a day of 450. At 4 such days, inside 0.6 GB: 14 ms warm, 31 ms comparing all.
+ITEMS = 160
 # Connections kept open per API copy. Cloud SQL's db-f1-micro allows 25 in all, and a deploy runs
 # two copies for a moment, beside index and teammates.
 POOL_SIZE = 4
@@ -52,24 +59,31 @@ EMBED_MODEL = "{}@{}".format(
     os.environ.get("EMBED_MODEL_REVISION") or "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
 )
 
-# One day's chunks, closest first.
+# One day's chunks, closest first, in two steps, both exact (no vector index: src/index).
 # - day: the requested one, or the latest indexed (as /context-search and the digest use).
-# - <=> is cosine distance, so 1 - distance is the cosine similarity. At one day (~10k chunks)
-#   Postgres finds it faster to compare every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms)
-#   than to use the HNSW index on chunks.embedding; the index takes over as the table grows. With
-#   the index, the day filter applies after the approximate search, which could leave fewer chunks
-#   of that day than asked: search() turns on pgvector's iterative scan, which keeps searching
-#   until it has enough.
+# - First the day's ITEMS items whose item vectors (this model's) are closest, then the closest
+#   chunks of those items, read through chunks_item. A day of ~450 items and ~45,000 chunks then
+#   compares 450 item vectors and about a third of its chunks.
+# - <=> is cosine distance, so 1 - distance is the cosine similarity. Vectors are half precision.
 SQL = """
 SELECT c.chunk_id, c.item_id, i.title, i.url,
        coalesce(i.details -> 'authors', '[]') AS authors,
        i.published_at, c.section_path, c.text,
-       (1 - (c.embedding <=> %(vector)s::vector))::float AS score
+       (1 - (c.embedding <=> %(vector)s::halfvec))::float AS score
 FROM chunks c JOIN items i USING (item_id)
-WHERE c.item_id IN (SELECT item_id FROM items
-                    WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items))
-ORDER BY c.embedding <=> %(vector)s::vector, c.chunk_id
+WHERE c.item_id IN (SELECT item_id FROM item_vectors
+                    WHERE model = %(model)s
+                      AND day = (SELECT coalesce(%(day)s::date, max(day)) FROM items)
+                    ORDER BY embedding <=> %(vector)s::halfvec
+                    LIMIT %(items)s)
+ORDER BY c.embedding <=> %(vector)s::halfvec, c.chunk_id
 LIMIT %(limit)s
+"""
+
+# Whether a day has items but none of their chunks: the run keeps chunks of the newest days only.
+PASSAGES_GONE_SQL = """
+SELECT EXISTS (SELECT FROM items WHERE day = %(day)s)
+       AND NOT EXISTS (SELECT FROM chunks JOIN items USING (item_id) WHERE day = %(day)s) AS gone
 """
 
 router = APIRouter(dependencies=[Depends(get_current_user)])  # sign-in required, as elsewhere
@@ -191,12 +205,8 @@ def search(
     embedded = time.perf_counter()
 
     with connect() as conn:
-        # When Postgres uses the HNSW index, it returns at most ef_search rows (default 40):
-        # raise it above CANDIDATES, the largest limit.
-        conn.execute("SET hnsw.ef_search = 100")
-        # And when the day filter leaves fewer, keep searching the index, in exact order.
-        conn.execute("SET hnsw.iterative_scan = strict_order")
-        params = {"vector": str(vector), "day": day, "limit": limit}
+        params = {"vector": str(vector), "day": day, "limit": limit, "model": EMBED_MODEL,
+                  "items": ITEMS}  # fmt: skip
         results = [Result(**row) for row in conn.execute(SQL, params)]
 
     # The profile's length, not its text: it holds a user's own words.
@@ -208,8 +218,15 @@ def search(
 
 @router.post("/search")
 def search_route(request: SearchRequest) -> list[Result]:
-    """The chunks of one day's papers closest to the profile q, best first."""
-    return search(request.q, request.limit, request.day)
+    """The chunks of one day's papers closest to the profile q, best first. 404 for a day whose
+    chunks are no longer kept, saying so."""
+    results = search(request.q, request.limit, request.day)
+    if not results and request.day:
+        with connect() as conn:
+            if conn.execute(PASSAGES_GONE_SQL, {"day": request.day}).fetchone()["gone"]:
+                raise HTTPException(404, f"The passages of {request.day} are no longer kept: only"
+                                         " the newest editions keep theirs.")  # fmt: skip
+    return results
 
 
 if __name__ == "__main__":

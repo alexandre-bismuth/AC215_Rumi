@@ -1,8 +1,9 @@
 """The paper page's related papers.
 
-A paper's vector is the average of its chunks' vectors, already in the index, so this needs no call
-to embed. Related papers are the same day's papers whose vectors are closest (cosine). Tried on the
-example day (11/26), this matched papers better than comparing with each chunk.
+A paper's vector is the average of its chunks' vectors, stored by index (item_vectors) and kept
+after its chunks are deleted, so this needs no call to embed. Related papers are the same day's
+papers whose vectors are closest (cosine). Tried on the example day (11/26), this matched papers
+better than comparing with each chunk.
 """
 
 from typing import Annotated
@@ -20,19 +21,16 @@ LIMIT = 3
 # Below this, papers looked unrelated (4 papers of the example day, 11/26).
 MIN_SCORE = 0.45
 
-# The example day's papers whose licence keeps their text out have the same placeholder chunks,
-# which would make them all alike: they are left out.
+# The vectors of the model the API embeds with. The example day's papers whose licence keeps their
+# text out count too: only their text was replaced, their chunks keep their real vectors.
 SQL = """
-WITH papers AS (
-    SELECT c.item_id, i.day, i.title, avg(c.embedding) AS vector
-    FROM chunks c JOIN items i USING (item_id)
-    WHERE c.text NOT LIKE 'The text of this paper is not included in the example data%%'
-    GROUP BY c.item_id, i.day, i.title
-)
-SELECT other.item_id AS id, other.title, (1 - (other.vector <=> this.vector))::float AS score
-FROM papers this JOIN papers other ON other.day = this.day AND other.item_id <> this.item_id
-WHERE this.item_id = %s
-ORDER BY other.vector <=> this.vector
+SELECT other.item_id AS id, i.title, (1 - (other.embedding <=> this.embedding))::float AS score
+FROM item_vectors this
+JOIN item_vectors other
+  ON other.model = this.model AND other.day = this.day AND other.item_id <> this.item_id
+JOIN items i ON i.item_id = other.item_id
+WHERE this.item_id = %s AND this.model = %s
+ORDER BY other.embedding <=> this.embedding
 LIMIT %s
 """
 
@@ -47,7 +45,7 @@ def related(item_id: str, user: Annotated[User, Depends(get_current_user)]) -> l
     """The same day's papers closest to this one; none for a paper outside the index."""
     try:
         with search.connect() as conn:
-            rows = conn.execute(SQL, (item_id, LIMIT)).fetchall()
+            rows = conn.execute(SQL, (item_id, search.EMBED_MODEL, LIMIT)).fetchall()
     except psycopg.errors.UndefinedTable:  # a database without the index (mock mode)
         return []
     return [Related(**row) for row in rows if row["score"] >= MIN_SCORE]
