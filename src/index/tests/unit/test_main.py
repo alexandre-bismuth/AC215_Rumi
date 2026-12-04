@@ -351,9 +351,11 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
         "derived/chunks/arxiv/2026-10-09.jsonl",
         "derived/figures/arxiv/2026-10-09.jsonl",
     ]
-    assert manifest["outputs"] == [{"table": "items", "records": 2},
-                                   {"table": "chunks", "records": 3},
-                                   {"table": "figures", "records": 1}]  # fmt: skip
+    # The chunks' vectors, kept in the bucket, then the rows.
+    assert manifest["outputs"][0]["path"] == "derived/vectors/arxiv/2026-10-09.npz"
+    assert manifest["outputs"][1:] == [{"table": "items", "records": 2},
+                                       {"table": "chunks", "records": 3},
+                                       {"table": "figures", "records": 1}]  # fmt: skip
     assert manifest["params"]["embedder"] == {"device": "cpu"}
     assert manifest["params"]["dtype"] == "float32"
     assert manifest["params"]["items_by_source"] == {"arxiv": 2}
@@ -397,9 +399,13 @@ def test_every_source_of_items_is_loaded_in_its_own_transaction(three_sources, f
     manifest = saved_manifest(data_dir)
     assert manifest["params"]["items_by_source"] == {"arxiv": 2, "labnews": 1}
     assert manifest["params"]["failed"] == []
-    assert manifest["outputs"] == [{"table": "items", "records": 3},
-                                   {"table": "chunks", "records": 5},
-                                   {"table": "figures", "records": 1}]  # fmt: skip
+    assert [o["path"] for o in manifest["outputs"][:2]] == [
+        "derived/vectors/arxiv/2026-10-09.npz",
+        "derived/vectors/labnews/2026-10-09.npz",
+    ]
+    assert manifest["outputs"][2:] == [{"table": "items", "records": 3},
+                                       {"table": "chunks", "records": 5},
+                                       {"table": "figures", "records": 1}]  # fmt: skip
     assert [i["path"] for i in manifest["inputs"]][3:] == [
         "normalized/items/hn/2026-10-09.jsonl",
         "normalized/items/labnews/2026-10-09.jsonl",
@@ -476,7 +482,7 @@ def test_rows_the_database_refuses_fail_their_source_only(three_sources, fake_db
     assert main.run_day(DAY) == ["labnews"]
     manifest = saved_manifest(data_dir)
     assert manifest["params"]["items_by_source"] == {"arxiv": 2}
-    assert manifest["outputs"][0] == {"table": "items", "records": 2}
+    assert next(o for o in manifest["outputs"] if "table" in o) == {"table": "items", "records": 2}
 
 
 @pytest.mark.parametrize("missing", ["chunks", "figures"])
@@ -591,3 +597,66 @@ def test_a_chunk_whose_embedded_text_is_not_prefix_and_text_fails_before_embeddi
     assert main.run_day(DAY) == ["labnews"]
     assert replaced(fake_db) == ["arxiv", "hn"]  # labnews keeps its old rows
     assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]  # labnews not embedded
+
+
+def test_a_day_loaded_again_reads_its_vectors_back_instead_of_embedding(
+    arxiv_day, fake_db, data_dir
+):
+    main.run_day(DAY)
+    saved = np.load(data_dir / "derived/vectors/arxiv/2026-10-09.npz")
+    assert (str(saved["model"]), saved["vectors"].dtype, saved["vectors"].shape) == (
+        main.LABEL,
+        np.float16,
+        (3, 2),
+    )
+    fake_embed.calls = []
+    main.run_day(DAY)  # the same day again
+    assert fake_embed.calls == []  # nothing embedded
+    (*_, conn) = fake_db
+    (chunks,) = [
+        rows for sql, rows, _ in conn.statements if str(sql).startswith("INSERT INTO chunks")
+    ]
+    assert [float(row[6][0]) for row in chunks] == [0, 1, 2]  # the saved vectors
+    assert saved_manifest_with(data_dir, "inputs", "derived/vectors/arxiv/2026-10-09.npz")
+
+
+def saved_manifest_with(data_dir, key: str, path: str) -> bool:
+    """Whether one of the manifests lists this file in its inputs or outputs."""
+    for file in (data_dir / "manifests" / "index").glob("*.json"):
+        if path in [entry.get("path") for entry in json.loads(file.read_text())[key]]:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("change", ["model", "texts"])
+def test_vectors_saved_for_other_texts_or_another_model_are_not_used(
+    arxiv_day, fake_db, data_dir, monkeypatch, change
+):
+    main.run_day(DAY)
+    if change == "model":
+        monkeypatch.setattr(main, "LABEL", "rumi-embedder@other")
+        monkeypatch.setattr(main, "check_live_model", lambda conn: None)
+    else:
+        write_jsonl(paths.chunks_file("arxiv", DAY),
+                    [chunk(n).model_copy(update={"text": f"new {n}", "text_for_embedding":
+                                                 f"A title > Intro\nnew {n}"}) for n in range(3)])  # fmt: skip
+    fake_embed.calls = []
+    main.run_day(DAY)
+    assert len(fake_embed.calls) == 1  # embedded again, and saved for the new ones
+    saved = np.load(data_dir / "derived/vectors/arxiv/2026-10-09.npz")
+    assert str(saved["texts"]) == main.texts_digest(
+        main.read_source("arxiv", DAY, main.Run("index", params={}))[1]
+    )
+
+
+def test_saved_vectors_let_a_source_load_while_embed_is_down(three_sources, fake_db, data_dir,
+                                                            monkeypatch):  # fmt: skip
+    main.run_day(DAY)  # both sources' vectors saved
+    (data_dir / "derived/vectors/arxiv/2026-10-09.npz").unlink()
+
+    def down(chunks):
+        raise RuntimeError("embed unreachable")
+
+    monkeypatch.setattr(main, "embed", down)
+    assert main.run_day(DAY) == ["arxiv"]  # labnews loads from its file
+    assert replaced(fake_db[-1:]) == ["hn", "labnews"]

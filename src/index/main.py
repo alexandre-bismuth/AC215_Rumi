@@ -3,15 +3,17 @@
 Reads:  normalized/items/<source>/<day>.jsonl, derived/chunks/<source>/<day>.jsonl and
         derived/figures/<source>/<day>.jsonl, for every source that wrote items that day and
         every paper source (links.PAPER_SOURCES)
-Writes: the items, chunks, item_vectors and figures tables in Postgres, plus a run manifest
+Writes: the items, chunks, item_vectors and figures tables in Postgres, each source's chunk
+        vectors in derived/vectors/<source>/<day>.npz, plus a run manifest
 
 The items here are the ones with their own page (STANDALONE_KINDS): papers, announcements. A new
 source needs no change here: it writes the three files (chunks and figures empty if it has
 none), and this step loads them. Posts about these items are load_posts's.
 
 Re-running a day replaces each source's items of that day, with their chunks and figures, in one
-transaction, right after its chunks are embedded. One source's bad or missing file doesn't keep
-the others out: the run loads the rest, then fails.
+transaction, right after its chunks are embedded, or read back from their vectors file when it was
+written for the same texts and model: loading a day again then needs no GPU. One source's bad or
+missing file doesn't keep the others out: the run loads the rest, then fails.
 
     python main.py               # the day in RUMI_DAY
     python main.py --reembed     # every stored chunk again, with the model in EMBED_MODEL, into
@@ -25,6 +27,7 @@ time as embed's traffic and the API's model move (embed's README). --switch agai
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import sys
@@ -456,6 +459,44 @@ def embed_source(chunks: list[Chunk], run: Run) -> list:
     return vectors
 
 
+def texts_digest(chunks: list[Chunk]) -> str:
+    """One checksum of the chunks' embedded texts, in order: the vectors file is reused only for
+    the very texts it was computed from."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        digest.update(chunk.text_for_embedding.encode() + b"\0")
+    return digest.hexdigest()
+
+
+def saved_vectors(source: str, day: date, chunks: list[Chunk], run: Run) -> list | None:
+    """The chunks' vectors from the source's vectors file, if it was written with this model for
+    these texts; None otherwise."""
+    file = paths.vectors_file(source, day)
+    if not file.exists():
+        return None
+    with np.load(file) as saved:
+        if (str(saved["model"]), str(saved["texts"])) != (LABEL, texts_digest(chunks)):
+            log.info("%s: %s is for other texts or another model: embedding again", source, file)
+            return None
+        vectors = list(saved["vectors"].astype(np.float32))
+    run.add_input(file)
+    log.info("%s: %d vectors read from %s, nothing embedded", source, len(vectors), file)
+    return vectors
+
+
+def save_vectors(source: str, day: date, chunks: list[Chunk], vectors: list, run: Run) -> None:
+    """The vectors, in half precision as in the database, with their model and texts' checksum.
+    Written under another name, then renamed: a stopped write leaves no file that looks whole."""
+    file = paths.vectors_file(source, day)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    part = file.with_name(file.name + ".part")
+    with part.open("wb") as f:
+        np.savez(f, model=LABEL, texts=texts_digest(chunks),
+                 vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
+    part.replace(file)
+    run.add_output(file)
+
+
 def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
          chunks: list[Chunk], vectors: list, figures: list[tuple], run_id: str) -> None:  # fmt: skip
     """Replace the source's items of the day, with their chunks, item vectors and figures. One
@@ -521,9 +562,12 @@ def run_day(day: date) -> list[str]:
                 figures = figure_rows(figures, run.run_id)
                 log.info("%s: read %d items, %d chunks and %d figures with a URL for %s",
                          source, len(items), len(chunks), len(figures), day)  # fmt: skip
-                if chunks and embed_down:
-                    raise ValueError("embed failed earlier in this run")
-                vectors = embed_source(chunks, run) if chunks else []
+                vectors = saved_vectors(source, day, chunks, run) if chunks else []
+                if vectors is None:  # chunks without saved vectors: embed them
+                    if embed_down:
+                        raise ValueError("embed failed earlier in this run")
+                    vectors = embed_source(chunks, run)
+                    save_vectors(source, day, chunks, vectors, run)
                 load(conn, source, day, items, chunks, vectors, figures, run.run_id)
             # A --switch since the run's first check (load checks again): this source keeps its
             # old rows, and the ones after it fail the same way. Before EMBED_ERRORS, which
