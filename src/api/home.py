@@ -114,11 +114,13 @@ WHERE u.user_id = %s
 ORDER BY t.name
 """
 
-# The loads of these items that each of these topics was not compared with yet.
+# The loads of these items, of the front page's days, that each of these topics was not compared
+# with yet. An older item keeps the topics it has: its passages may be gone, and its page must not
+# wait for embed.
 UNTAGGED_SQL = """
 SELECT DISTINCT t.topic_id, i.day, i.run_id
 FROM items i CROSS JOIN unnest(%(topics)s::text[]) AS t(topic_id)
-WHERE i.item_id = ANY(%(ids)s)
+WHERE i.item_id = ANY(%(ids)s) AND i.day = ANY(%(days)s)
   AND NOT EXISTS (SELECT FROM topic_runs r
                   WHERE r.topic_id = t.topic_id AND r.day = i.day AND r.run_id = i.run_id)
 """
@@ -386,14 +388,16 @@ def followed_topics(user_id: str) -> list[Topic]:
 
 
 def topics_on(item_ids: list[str], topics: list[Topic]) -> dict[str, list[Topic]]:
-    """Each item's topics among these, closest first. The loads of these items a topic was not yet
-    compared with are compared first (an area: one embedding, by the embed service, as /search).
-    None in mock mode, which has no chunks to compare with."""
+    """Each item's topics among these, closest first. The loads of these items in the front page's
+    window (ranking.py) that a topic was not yet compared with are compared first (an area: one
+    embedding, by the embed service, as /search). None in mock mode, which has no chunks."""
     if os.environ.get("SEARCH_MODE") != "live":
         return {}
     by_id = {topic.id: topic for topic in topics}
     with retrieval.connect() as conn:
-        todo = conn.execute(UNTAGGED_SQL, {"ids": item_ids, "topics": list(by_id)}).fetchall()
+        days = ranking.days(conn).window
+        params = {"ids": item_ids, "topics": list(by_id), "days": days}
+        todo = conn.execute(UNTAGGED_SQL, params).fetchall()
     # Areas are embedded with no connection held: waking embed can take two minutes.
     pending = {row["topic_id"] for row in todo}
     vectors = {t.id: retrieval.embed_profile(", ".join([t.name, *t.aliases]))  # "Retrieval, RAG"

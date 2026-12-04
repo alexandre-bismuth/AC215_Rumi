@@ -47,7 +47,8 @@ CREATE TABLE chunks (
     ord       int NOT NULL,
     text      text NOT NULL,
     embedding vector(3) NOT NULL,
-    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
+    section_path text[] NOT NULL DEFAULT '{}'  -- for the item page's closest passage
 );
 """
 # Lane A's tables, with the columns home.py reads: replacing the real ones, if the API's startup
@@ -220,6 +221,28 @@ def test_an_older_days_item_is_compared_with_its_own_days_load(db, monkeypatch):
     assert home.topics_on(["arxiv:0"], [speech]) == {"arxiv:0": [speech]}
     days = db.execute("SELECT DISTINCT day FROM topic_runs").fetchall()
     assert [str(r["day"]) for r in days] == ["2026-10-08"]  # 10/09's load waits for its picks
+
+
+def test_an_item_older_than_the_window_keeps_its_topics_without_embed(db, monkeypatch):
+    """Its page opens with the topics it has, even with embed down: nothing is compared."""
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    db.execute("INSERT INTO items (item_id, day, title, abstract, published_at, categories) "
+               "VALUES ('arxiv:old', '2026-10-02', 'Old', 'A.', '2026-10-02', '{cs.CL}')")  # fmt: skip
+    db.execute("INSERT INTO chunks VALUES ('arxiv:old#c0000', 'arxiv:old', 0, 'Old.', '[1,0,0]')")
+    db.execute("INSERT INTO item_topics VALUES ('speech', 'arxiv:old', 0.9)")
+
+    def down(text):
+        raise search.Unavailable("embed is down")
+
+    monkeypatch.setattr(search, "embed_profile", down)
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
+    robotics = home.Topic(id="cs.RO", name="Robotics", kind="category")
+    assert home.topics_on(["arxiv:old"], [speech, robotics]) == {"arxiv:old": [speech]}
+    assert db.execute("SELECT count(*) AS n FROM topic_runs").fetchone()["n"] == 0
+    db.execute(TOPICS)
+    db.execute("INSERT INTO user_topics VALUES ('dev-user', 'speech')")
+    response = TestClient(app).get("/items/arxiv:old")  # the item page, which made the 503
+    assert response.status_code == 200 and response.json()["topics"][0]["id"] == "speech"
 
 
 def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
