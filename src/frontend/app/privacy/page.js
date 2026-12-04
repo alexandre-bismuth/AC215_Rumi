@@ -17,7 +17,7 @@ export default function PrivacyPage() {
           <li><strong>Your research:</strong> the description you write, the topics you follow, and the text of the sources you add (below), never the files themselves.</li>
           <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
           <li><strong>Gemini features:</strong> whether you asked for them and our answer, and what each Gemini call cost (its token counts and price, never its text).</li>
-          <li><strong>Your settings:</strong> the twice-weekly email (on or off, the day, the time) and your time zone.</li>
+          <li><strong>Your settings:</strong> the twice-weekly email (on or off, the time) and your time zone.</li>
         </ul>
         <p>Rumi has no ads, no analytics and no trackers, and sells nothing.</p>
       </Part>

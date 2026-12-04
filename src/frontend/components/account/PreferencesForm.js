@@ -27,7 +27,7 @@ export default function PreferencesForm({ saved, zones }) {
       <label className="flex items-start gap-3 text-body text-ink">
         <input type="checkbox" name="weekly_email" checked={on} onChange={(e) => setOn(e.target.checked)} className="mt-1 size-4 accent-ink" />
         <span>
-          Email me my best papers twice a week, on Monday and Friday
+          Email me my best papers twice a week, on Mondays and Fridays
           <span className="block text-meta text-grey">
             Rumi doesn’t send emails yet: your choice is saved, and the first email goes out once sending starts.
           </span>

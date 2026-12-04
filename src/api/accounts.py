@@ -55,13 +55,8 @@ CREATE TABLE IF NOT EXISTS profiles (
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS interests_at timestamptz;
 ALTER TABLE profiles ALTER COLUMN interests_at SET DEFAULT now();
 -- The newest edition (its day) the last email covered: the next covers the editions after it
--- (weekly_email.py). Added only where missing, as above.
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
-                   AND table_name = 'profiles' AND column_name = 'last_email_edition') THEN
-        ALTER TABLE profiles ADD COLUMN last_email_edition date;
-    END IF;
-END $$;
+-- (weekly_email.py).
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS last_email_edition date;
 
 -- Each user's latest 👍/👎 on each paper: the ranking model's training labels.
 CREATE TABLE IF NOT EXISTS feedback (

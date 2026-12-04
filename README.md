@@ -1,6 +1,6 @@
 # Rumi
 
-Rumi keeps academics up to date with new research. Every day it picks the papers that matter in your field and the ones that fit your own work, explains why, and once a week emails the best of them.
+Rumi keeps academics up to date with new research. Every day it picks the papers that matter in your field and the ones that fit your own work, explains why, and on Mondays and Fridays emails the best of them.
 
 Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
