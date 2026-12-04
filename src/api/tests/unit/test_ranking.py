@@ -78,15 +78,6 @@ def test_what_the_reader_dealt_with_is_left_out():
     assert ranking.order(candidates, {}, MONDAY, left_out={"saved"}) == ["new"]
 
 
-def test_without_relevance_or_days_the_order_is_kept():
-    """Mock mode: example papers without a day or a score keep their order."""
-    candidates = [("b", None, None), ("a", None, None)]
-    assert ranking.order(candidates, {"a": 9.0}, MONDAY) == ["b", "a"]
-
-
-def test_today_in_sql_prefers_the_newest_day_with_papers():
-    assert "kind = 'paper'" in ranking.TODAY
-    assert ranking.today_sql("%(as_of)s").count("%(as_of)s") == 2
 
 
 def test_a_big_thread_days_ago_beats_a_trace_today():

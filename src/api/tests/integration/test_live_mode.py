@@ -98,8 +98,8 @@ def live(monkeypatch, fake_accounts, fake_home):
                         lambda ids: {i: PAPERS[i] for i in ids if i in PAPERS})  # fmt: skip
     day = date(2026, 10, 9)
     days = ranking.Days(day, day, [day])
-    monkeypatch.setattr(search_client, "_days", lambda as_of=None: days)
-    monkeypatch.setattr(search_client, "_window_hot", lambda as_of=None: (days, {}))
+    monkeypatch.setattr(search_client, "_days", lambda: days)
+    monkeypatch.setattr(search_client, "_window_hot", lambda: (days, {}))
     monkeypatch.setattr(search_client, "_best_passages", lambda ids, vector: {})
     monkeypatch.setattr(search_client, "_dealt_with", lambda user_id, ids, newest: set())
 
@@ -119,7 +119,7 @@ def test_older_days_add_only_their_hot_items_compared_directly(monkeypatch):
     hot = {"arxiv:old": (friday, 2.0), "arxiv:far": (friday, 2.0), "arxiv:cold": (friday, 0.5)}
     searched, compared = [], []
     monkeypatch.setattr(search_client, "_window_hot",
-                        lambda as_of=None: (ranking.Days(today, today, [today, friday]), hot))  # fmt: skip
+                        lambda: (ranking.Days(today, today, [today, friday]), hot))  # fmt: skip
     monkeypatch.setattr(retrieval, "search",
                         lambda query, limit, day, vector: searched.append(day) or [])  # fmt: skip
 

@@ -164,19 +164,19 @@ def _vote_scores(ids: list[str], user_id: str, vector: list[float]) -> dict[str,
                 for row in conn.execute(VOTED_SQL, (str(moved), ids))}  # fmt: skip
 
 
-def _days(as_of: date | None = None) -> ranking.Days:
+def _days() -> ranking.Days:
     """Today, the newest edition and the window's days (ranking.py); today alone in mock mode,
     whose papers have no day."""
     if _mode() == "mock":
         return ranking.Days(date.today(), date.today(), [])
     with retrieval.connect() as conn:
-        return ranking.days(conn, as_of)
+        return ranking.days(conn)
 
 
-def _window_hot(as_of: date | None = None) -> tuple[ranking.Days, dict[str, tuple[date, float]]]:
+def _window_hot() -> tuple[ranking.Days, dict[str, tuple[date, float]]]:
     """The front page's days and the hot scores of the window's items (ranking.window_hot)."""
     with retrieval.connect() as conn:
-        return ranking.window_hot(conn, as_of)
+        return ranking.window_hot(conn)
 
 
 # Each item's passage closest to a vector, with its similarity.
@@ -218,8 +218,8 @@ def _dealt_with(user_id: str, ids: list[str], newest: date | None) -> set[str]:
         return {row["item_id"] for row in conn.execute(DEALT_WITH_SQL, params)}
 
 
-def _live_front(query: str, user_id: str, limit: int, as_of: date | None):
-    window, hot_items = _window_hot(as_of)
+def _live_front(query: str, user_id: str, limit: int):
+    window, hot_items = _window_hot()
     # A user's query is their profile (the home): its vector is stored.
     vector = _profile_vector(user_id, query) if user_id else retrieval.embed_profile(query)
     # Today's and newer editions: one search each, so no day's papers crowd out another's. Chunks
@@ -252,12 +252,12 @@ def _live_front(query: str, user_id: str, limit: int, as_of: date | None):
                      relevance[i], hot.get(i, 0.0)) for i in picks]  # fmt: skip
 
 
-def front(query: str, user_id: str = "", limit: int = 13, as_of: date | None = None
+def front(query: str, user_id: str = "", limit: int = 13
           ) -> tuple[ranking.Days, list[tuple[Item, float | None, float]]]:  # fmt: skip
-    """The front page for this profile and user, as on as_of (None: now): its days, and its items
-    best first, each with its relevance (None in mock mode) and hot score."""
+    """The front page for this profile and user: its days, and its items best first, each with
+    its relevance (None in mock mode) and hot score."""
     if _mode() == "live":
-        return _live_front(query, user_id, limit, as_of)
+        return _live_front(query, user_id, limit)
     # The mock ignores the query and returns the example papers in order, none of them hot.
     relevant = [item for item in _mock_items() if item.section == "relevant"]
     return _days(), [(item, None, 0.0) for item in relevant[:limit]]
@@ -274,12 +274,14 @@ def search(query: str, limit: int = 5, user_id: str = "") -> list[Item]:
 
 
 def hot_top(limit: int = 5) -> list[tuple[Item, float]]:
-    """The window's items with the highest hot score, highest first, with it: "Must see"'s
-    candidates (ranking.top). None in mock mode."""
+    """The window's items with the highest hot score, highest first, with it, leaving out those at
+    0: the one function "Must see" (Iris) calls for its candidates. Under ranking.HOT_MIN an item
+    has a trace of attention (a like or two), not a discussion. None in mock mode."""
     if _mode() == "mock":
         return []
-    with retrieval.connect() as conn:
-        best = ranking.top(conn, limit)
+    _, found = _window_hot()
+    best = sorted(((i, h) for i, (_, h) in found.items() if h > 0), key=lambda p: (-p[1], p[0]))
+    best = best[:limit]
     rows = _paper_rows([i for i, _ in best])
     return [(_to_item(rows[i]), h) for i, h in best if i in rows]
 

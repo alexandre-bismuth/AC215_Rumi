@@ -19,10 +19,10 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
   its relevance to the reader times (1 + HOT_BOOST * hot).
 
 No reader data exists yet to fit these weights on: each is a choice, said so where it is set, and
-`python ranking.py` prints what they do to a given day's page (below).
+`python ranking.py` prints what they do to the page.
 
-Run as a script: the top of the page for a day and a profile, and the day's top by hot.
-    uv run python ranking.py --day 2026-11-23 --profile "I study retrieval for long contexts."
+Run as a script: the window's top by hot, and the front page for a profile.
+    uv run python ranking.py --profile "I study retrieval for long contexts."
 """
 
 import math
@@ -68,22 +68,17 @@ HOT_MIN = 0.7
 HOT_BOOST = 0.05
 
 
-def today_sql(as_of: str = "NULL") -> str:
-    """Today in SQL: the newest edition that has papers, else the newest edition, on or before
-    as_of (a SQL date; NULL for none). The newest first, by the index on items.day."""
-    until = f"coalesce({as_of}::date, 'infinity')"
-    return (f"coalesce((SELECT day FROM items WHERE kind = 'paper' AND day <= {until} "
-            f"ORDER BY day DESC LIMIT 1), (SELECT max(day) FROM items WHERE day <= {until}))")  # fmt: skip
+# Today in SQL, what /search, /context-search and the front page call today: the newest edition
+# that has papers, else the newest edition. The newest first, by the index on items.day.
+TODAY = ("coalesce((SELECT day FROM items WHERE kind = 'paper' ORDER BY day DESC LIMIT 1), "
+         "(SELECT max(day) FROM items))")  # fmt: skip
 
-
-TODAY = today_sql()  # what /search, /context-search and the front page call today
-
-# Today, the newest edition and the window's days with items, newest first, on or before as_of.
-# The newest edition is the newest day anything was loaded for: a Saturday may have posts only.
-NEWEST_SQL = "(SELECT max(day) FROM {table} WHERE day <= coalesce(%(as_of)s::date, 'infinity'))"
+# Today, the newest edition and the window's days with items, newest first. The newest edition is
+# the newest day anything was loaded for: a Saturday may have posts only.
+NEWEST_SQL = "(SELECT max(day) FROM {table})"
 DAYS_SQL = f"""
 WITH newest AS (SELECT greatest({{newest}}) AS day)
-SELECT {today_sql("%(as_of)s")} AS today, newest.day AS newest,
+SELECT {TODAY} AS today, newest.day AS newest,
        ARRAY(SELECT DISTINCT day FROM items
              WHERE day BETWEEN newest.day - %(back)s AND newest.day
              ORDER BY day DESC) AS days
@@ -99,19 +94,17 @@ FROM (SELECT l.dst_item AS item_id, p.source,
              sum(coalesce((p.details ->> 'comments')::int, 0)) AS replies
       FROM (SELECT DISTINCT src_item, dst_item FROM item_links WHERE dst_item = ANY(%(ids)s)) l
       JOIN posts p ON p.post_id = l.src_item  -- once per post, whatever its relations
-      WHERE p.day <= coalesce(%(as_of)s::date, 'infinity')
       GROUP BY 1, 2) AS per_source
 GROUP BY item_id
 """
-# How many readers saved each item, and gave it 👍, by then (counts, never who).
+# How many readers saved each item, and gave it 👍 (counts, never who).
 READERS_SQL = """
 SELECT item_id, count(*)::int AS saves, 0 AS upvotes FROM saved
-WHERE item_id = ANY(%(ids)s) AND saved_at::date <= coalesce(%(as_of)s::date, 'infinity')
+WHERE item_id = ANY(%(ids)s)
 GROUP BY item_id
 UNION ALL
 SELECT item_id, 0, count(*)::int FROM feedback
 WHERE vote = 'up' AND item_id = ANY(%(ids)s)
-  AND voted_at::date <= coalesce(%(as_of)s::date, 'infinity')
 GROUP BY item_id
 """
 # The window's items that anything above counts, with their day: those whose hot can be above 0.
@@ -153,12 +146,12 @@ class Days:
     window: list[date]
 
 
-def days(conn, as_of: date | None = None) -> Days:
-    """The front page's days, as on as_of (None: now)."""
+def days(conn) -> Days:
+    """The front page's days."""
     tables = ["items", "posts"] if _exists(conn, "posts") else ["items"]
     newest = ", ".join(NEWEST_SQL.format(table=t) for t in tables)
     sql = DAYS_SQL.replace("{newest}", newest)
-    row = conn.execute(sql, {"as_of": as_of, "back": WINDOW_DAYS - 1}).fetchone()
+    row = conn.execute(sql, {"back": WINDOW_DAYS - 1}).fetchone()
     return Days(row["today"], row["newest"], row["days"])
 
 
@@ -166,10 +159,10 @@ def _exists(conn, table: str) -> bool:
     return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
 
 
-def signals(conn, item_ids: list[str], as_of: date | None = None) -> dict[str, Signals]:
+def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
     """What each item's hot score counts, by id; items with nothing to count are left out."""
     found: dict[str, Signals] = {}
-    params = {"ids": item_ids, "as_of": as_of, "engaged": ENGAGED}
+    params = {"ids": item_ids, "engaged": ENGAGED}
     if _exists(conn, "posts") and _exists(conn, "item_links"):  # made by load_posts
         for row in conn.execute(ATTENTION_SQL, params):
             found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
@@ -185,71 +178,50 @@ def edition_end(day: date) -> datetime:
     return datetime.combine(day, EDITION_END, EASTERN)
 
 
-def window_hot(conn, as_of: date | None = None) -> tuple[Days, dict[str, tuple[date, float]]]:
-    """The front page's days, as on as_of (None: now), and each window item that anything counts,
-    with its edition and hot score as on the newest edition (id: (edition, hot)). An item without
-    any is at 0."""
-    window = days(conn, as_of)
+def window_hot(conn) -> tuple[Days, dict[str, tuple[date, float]]]:
+    """The front page's days, and each window item that anything counts, with its edition and hot
+    score as on the newest edition (id: (edition, hot)). An item without any is at 0."""
+    window = days(conn)
     sources = ["SELECT item_id FROM saved", "SELECT item_id FROM feedback WHERE vote = 'up'"]
     if _exists(conn, "posts") and _exists(conn, "item_links"):
         sources.append("SELECT dst_item FROM item_links")
     rows = conn.execute(SIGNALLED_SQL.format(sources=" UNION ".join(sources)),
                         {"days": window.window}).fetchall()  # fmt: skip
-    counted = signals(conn, [r["item_id"] for r in rows], as_of)
+    counted = signals(conn, [r["item_id"] for r in rows])
     return window, {r["item_id"]: (r["day"], hot(counted[r["item_id"]], (window.newest - r["day"]).days))
                     for r in rows if r["item_id"] in counted}  # fmt: skip
 
 
-def top(conn, limit: int, as_of: date | None = None) -> list[tuple[str, float]]:
-    """The window's items with the highest hot score, highest first, without those at 0: "Must
-    see"'s candidates. (id, hot) pairs. Those under HOT_MIN have a trace of attention (a like or
-    two), not a discussion."""
-    _, found = window_hot(conn, as_of)
-    ranked = sorted(((i, h) for i, (_, h) in found.items() if h > 0), key=lambda p: (-p[1], p[0]))
-    return ranked[:limit]
-
-
-def order(candidates: list[tuple[str, date | None, float | None]], hot_of: dict[str, float],
-          today: date | None, left_out: set[str] = frozenset()) -> list[str]:  # fmt: skip
+def order(candidates: list[tuple[str, date, float]], hot_of: dict[str, float], today: date,
+          left_out: set[str] = frozenset()) -> list[str]:  # fmt: skip
     """The front page's order: candidates are (id, edition, relevance), best relevance first.
     Left out: left_out (what the reader dealt with), and items older than today whose hot is under
-    HOT_MIN. Without relevance (mock mode) the order is kept."""
-    kept = [(i, day, rel) for i, day, rel in candidates if i not in left_out
-            and (day is None or today is None or day >= today or hot_of.get(i, 0) >= HOT_MIN)]  # fmt: skip
-    if any(rel is None for _, _, rel in kept):
-        return [i for i, _, _ in kept]
+    HOT_MIN."""
+    kept = [(i, day, rel) for i, day, rel in candidates
+            if i not in left_out and (day >= today or hot_of.get(i, 0) >= HOT_MIN)]  # fmt: skip
     # Stable: equal scores keep the relevance order.
     kept.sort(key=lambda c: -c[2] * (1 + HOT_BOOST * hot_of.get(c[0], 0.0)))
     return [i for i, _, _ in kept]
 
 
 def main() -> None:  # pragma: no cover - the harness, run by hand
-    """Print the front page for a profile as on a day, and that day's top items by hot."""
+    """Print the window's top items by hot, and the front page for a profile."""
     import argparse
 
-    import search
     import search_client
 
     p = argparse.ArgumentParser(description=main.__doc__)
-    p.add_argument("--day", type=date.fromisoformat, help="as on this edition (default: newest)")
     p.add_argument("--profile", help="a research description; without it only the top by hot")
     p.add_argument("--top", type=int, default=10)
     args = p.parse_args()
-    with search.connect() as conn:
-        window = days(conn, args.day)
-        print(f"today {window.today}, newest {window.newest}, window:",
-              ", ".join(map(str, window.window)), "\n")  # fmt: skip
-        best = top(conn, args.top, args.day)
-        counted = signals(conn, [i for i, _ in best], args.day)
-        titles = {r["item_id"]: (r["title"], r["day"]) for r in conn.execute(
-            "SELECT item_id, title, day FROM items WHERE item_id = ANY(%s)", ([i for i, _ in best],))}  # fmt: skip
-    print(f"Top {args.top} by hot:")
-    for rank, (i, h) in enumerate(best, 1):
-        title, day = titles[i]
-        print(f"{rank:2}. {h:5.2f} {day} {i} {counted[i]}\n    {title[:100]}")
+    print("Top by hot:")
+    for rank, (item, h) in enumerate(search_client.hot_top(args.top), 1):
+        print(f"{rank:2}. {h:5.2f} {item.day} {item.id} {item.title[:90]}")
     if args.profile:
         print("\nFront page:")
-        _, found = search_client.front(args.profile, as_of=args.day)
+        window, found = search_client.front(args.profile)
+        print(f"today {window.today}, newest {window.newest}, window:",
+              ", ".join(map(str, window.window)))  # fmt: skip
         for rank, (item, rel, h) in enumerate(found, 1):
             print(f"{rank:2}. rel {rel:.3f} hot {h:4.2f} {item.day} {item.id} {item.title[:80]}")
 

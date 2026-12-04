@@ -26,6 +26,13 @@ pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL
 
 FRIDAY, SATURDAY, MONDAY = date(2026, 11, 20), date(2026, 11, 21), date(2026, 11, 23)
 
+
+def as_on(conn, day: date) -> None:
+    """The database as it was on that morning: later items and posts are gone."""
+    conn.execute("DELETE FROM items WHERE day > %s", (day,))
+    if conn.execute("SELECT to_regclass('posts') AS t").fetchone()["t"]:
+        conn.execute("DELETE FROM posts WHERE day > %s", (day,))
+
 # index's and load_posts' tables, with the columns these read (3-dimensional vectors).
 SCHEMA = """
 CREATE TABLE items (
@@ -115,21 +122,24 @@ def db(monkeypatch):
 
 
 def test_today_is_the_newest_edition_with_papers(db):
-    days = ranking.days(db, SATURDAY)  # Saturday's edition holds an announcement only
-    assert (days.today, days.newest) == (FRIDAY, SATURDAY)
-    assert days.window == [SATURDAY, FRIDAY]  # 11/18 to 11/21, the days with items
     days = ranking.days(db)
     assert (days.today, days.newest) == (MONDAY, MONDAY)
     assert days.window == [MONDAY, SATURDAY, FRIDAY]  # Friday to Monday: not Tuesday 11/17
     assert search_client.day() == "2026-11-23"
+    as_on(db, SATURDAY)  # Saturday's edition holds an announcement only
+    days = ranking.days(db)
+    assert (days.today, days.newest) == (FRIDAY, SATURDAY)
+    assert days.window == [SATURDAY, FRIDAY]  # 11/18 to 11/21, the days with items
 
 
 def test_the_newest_edition_counts_a_day_of_posts_only(db):
     """Saturday morning: comments loaded, no item yet. Friday's papers are then a day old."""
+    as_on(db, SATURDAY)
     db.execute("DELETE FROM items WHERE item_id = 'lab:sat'")
-    assert ranking.days(db, SATURDAY).newest == FRIDAY
+    assert ranking.days(db).newest == FRIDAY
     add_posts(db)
-    assert ranking.days(db, SATURDAY).newest == SATURDAY  # hn:1 and bluesky:feed2
+    as_on(db, SATURDAY)
+    assert ranking.days(db).newest == SATURDAY  # hn:1 and bluesky:feed2
 
 
 def test_after_a_long_break_in_papers_the_window_still_ends_at_the_newest_edition(db):
@@ -176,9 +186,7 @@ def test_likes_count_not_posts_and_sources_need_engagement(db):
     quiet = counted["arxiv:fri-quiet"]
     assert (quiet.likes, quiet.replies, quiet.sources) == (0, 0, 0)  # two unliked feed posts
     assert ranking.hot(quiet, 0) == 0.0
-    # As on Monday, the story posted on Tuesday 11/24 isn't counted yet.
-    assert "arxiv:mon" not in ranking.signals(db, ["arxiv:mon"], MONDAY)
-    assert ranking.signals(db, ["arxiv:mon"])["arxiv:mon"].likes == 90
+    assert counted["arxiv:mon"].likes == 90
 
 
 def test_readers_saves_and_upvotes_are_counted_never_downvotes(db):
@@ -189,38 +197,40 @@ def test_readers_saves_and_upvotes_are_counted_never_downvotes(db):
     counted = ranking.signals(db, ["arxiv:mon", "arxiv:tue"])  # no posts tables: no error
     assert (counted["arxiv:mon"].saves, counted["arxiv:mon"].upvotes) == (2, 1)
     assert "arxiv:tue" not in counted
-    assert ranking.signals(db, ["arxiv:mon"], date(2026, 11, 1)) == {}  # saved since
 
 
 def test_without_the_posts_tables_hot_is_zero(db):
     assert ranking.window_hot(db)[1] == {}
-    assert ranking.top(db, 5) == []
+    assert search_client.hot_top(5) == []
 
 
 def test_hot_decays_from_the_items_edition(db):
     add_posts(db)
-    day, hot = ranking.window_hot(db, MONDAY)[1]["arxiv:fri"]
+    as_on(db, MONDAY)
+    day, hot = ranking.window_hot(db)[1]["arxiv:fri"]
     raw = ranking.Signals(likes=54, replies=21, sources=2).raw()
     assert (day, hot) == (FRIDAY, pytest.approx(raw / 4))  # three days old: (1 + 3) ** 1
 
 
 def test_the_top_by_hot_covers_the_window_only(db):
     add_posts(db)
-    best = ranking.top(db, 5, MONDAY)
+    assert search_client.hot_top(5)[0][0].id == "arxiv:mon"  # with 11/24's story
+    as_on(db, MONDAY)
     # arxiv:old and arxiv:tue are outside the window; unliked feed posts give arxiv:fri-quiet none.
-    assert [i for i, _ in best] == ["arxiv:fri"]
-    assert search_client.hot_top(5)[0][0].id == "arxiv:mon"  # with 11/24's story, as of now
+    assert [item.id for item, _ in search_client.hot_top(5)] == ["arxiv:fri"]
 
 
 def test_mondays_page_keeps_fridays_hot_paper_and_drops_the_quiet_one(db):
     add_posts(db)
-    window, found = search_client.front("speech", as_of=MONDAY)
+    as_on(db, MONDAY)
+    window, found = search_client.front("speech")
     ids = [item.id for item, _, _ in found]
     assert window.today == MONDAY
     assert ids == ["arxiv:fri", "arxiv:mon"]  # quiet Friday, Saturday and Tuesday left out
     assert [item.day for item, _, _ in found] == ["2026-11-20", "2026-11-23"]
     # On Saturday, Friday is today: all its papers are there, and Saturday's announcement.
-    window, found = search_client.front("speech", as_of=SATURDAY)
+    as_on(db, SATURDAY)
+    window, found = search_client.front("speech")
     assert window.today == FRIDAY
     assert {item.id for item, _, _ in found} == {"arxiv:fri", "arxiv:fri-quiet", "lab:sat"}
 
