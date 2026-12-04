@@ -242,5 +242,37 @@
       "mimeType": "text/markdown",
       "content": "The workflow `daily-run` ended ${metric.label.status}. If a step failed, the paper steps after it were skipped and the comments still ran. A run refused because another was active, or a cancelled one, ran nothing more.\n\n1. Which steps failed or were skipped: `gcloud workflows executions list daily-run --location us-east4 --project rumi-ac215 --limit 1 --format 'value(name,error.payload)'`\n2. A step's errors: `gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=JOB AND severity>=ERROR' --project rumi-ac215 --freshness 1d`\n3. Fixed, or worth a retry: Actions > Daily run > Run workflow, with the edition's day. It resumes at the first step the edition hasn't finished. arXiv replaces its feed soon after midnight Eastern, so today's papers can be fetched until then.\n4. Say in the team chat what you found."
     }
+  },
+  {
+    "displayName": "Rumi: daily run did not start",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "No run of the daily-run workflow started for 24 h 30 min",
+        "conditionAbsent": {
+          "filter": "resource.type=\"workflows.googleapis.com/Workflow\" AND resource.label.workflow_id=\"daily-run\" AND metric.type=\"workflows.googleapis.com/started_execution_count\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "300s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ],
+          "duration": "88200s",
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "alertStrategy": {
+      "autoClose": "86400s"
+    },
+    "documentation": {
+      "subject": "Rumi: the daily run did not start",
+      "mimeType": "text/markdown",
+      "content": "No run of the workflow `daily-run` has started for 24 h 30 min: the 8:03 am start (Eastern) didn't happen. Its schedule is missing, paused, or its start was refused. Nothing of today's edition ran.\n\n1. The schedule and its last attempt: `gcloud scheduler jobs describe daily-run --location us-east4 --project rumi-ac215 --format 'value(state,schedule,timeZone,lastAttemptTime,status)'`\n2. A refused start's error: `gcloud logging read 'resource.type=cloud_scheduler_job AND resource.labels.job_id=daily-run' --project rumi-ac215 --freshness 2d --limit 5`\n3. No schedule: Actions > Daily run > Run workflow with \"deploy\" (it creates the schedule while `DAILY_RUN` is on). Paused on purpose: snooze this alert.\n4. Start today's edition: Actions > Daily run > Run workflow. arXiv replaces its feed soon after midnight Eastern, so today's papers can be fetched until then.\n5. Say in the team chat what you found."
+    }
   }
 ]
