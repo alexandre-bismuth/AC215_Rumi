@@ -73,9 +73,9 @@ def raw_name(url: str, suffix: str) -> str:
 
 
 def on_hosts(url: str, hosts: tuple[str, ...]) -> bool:
-    """True if `url` is https on one of `hosts`."""
+    """True if `url` is https on one of `hosts`, with no user or password in it."""
     parts = urlparse(url)
-    return parts.scheme == "https" and parts.hostname in hosts and not parts.username
+    return parts.scheme == "https" and parts.hostname in hosts and "@" not in parts.netloc
 
 
 class Web:
@@ -122,17 +122,17 @@ class Web:
         return content
 
     def allowed(self, url: str) -> bool:
-        host = urlparse(url).netloc
+        host = urlparse(url).hostname
         if host not in self.robots:
             parser, robots = RobotFileParser(), f"https://{host}/robots.txt"
             try:
-                for _ in range(MAX_REDIRECTS + 1):  # a robots file may move, on https only
+                for _ in range(MAX_REDIRECTS + 1):  # a robots file may move, on its own host
                     content, location = self.request(robots)
                     if location is None:
                         parser.parse(content.decode(errors="replace").splitlines())
                         break
                     robots = urljoin(robots, location)
-                    if urlparse(robots).scheme != "https":
+                    if not on_hosts(robots, (host,)):
                         raise Unreachable(f"{host}: robots file redirected to {robots}")
                 else:
                     raise Unreachable(f"{host}: robots file redirected too often")
@@ -155,7 +155,7 @@ class Web:
     def request(self, url: str) -> tuple[bytes, str | None]:
         """One answer: (its bytes, None), or (b"", where it redirects). Retried on a rate limit,
         a server error, a network failure or an answer slower than MAX_SECONDS."""
-        host = urlparse(url).netloc
+        host = urlparse(url).hostname  # lower-cased: one host, one timer
         for attempt in range(1, RETRIES + 1):
             self.wait_turn(host)
             try:

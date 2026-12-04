@@ -124,3 +124,32 @@ def test_raw_names_are_safe_and_distinct():
         raw_name("https://x.test/b/post", ".html"),
     )
     assert a.startswith("post-") and a.endswith(".html") and a != b
+
+
+def test_a_robots_file_redirected_off_its_host_or_off_https_fails(tmp_path):
+    for target in ("https://169.254.169.254/latest/", "http://lab.example.test/robots.txt"):
+        site = Site({"https://lab.example.test/robots.txt": (301, "", {"location": target}),
+                     URL: "a"})  # fmt: skip
+        with pytest.raises(Unreachable, match="robots"):
+            site.web().get(URL, tmp_path / "a", HOSTS)
+        assert target not in site.asked
+
+
+def test_an_address_with_a_user_or_password_is_not_read(tmp_path):
+    for address in ("https://:pw@lab.example.test/blog/post", "https://u@lab.example.test/x"):
+        with pytest.raises(Offsite):
+            Site({}).web().get(address, tmp_path / "a", HOSTS)
+
+
+def test_an_answer_slower_than_the_limit_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(web_module, "MAX_SECONDS", -1)  # every answer is already too slow
+    with pytest.raises(Unreachable):
+        Site({URL: "a"}).web().get(URL, tmp_path / "a", HOSTS)
+
+
+def test_one_host_in_two_cases_shares_one_timer(tmp_path):
+    sleeps = []
+    web = Site({URL: "a", "https://lab.example.test/blog/b": "b"}).web(sleeps)  # httpx lowers it
+    web.get(URL, tmp_path / "a", HOSTS)
+    web.get("https://LAB.example.test/blog/b", tmp_path / "b", HOSTS)
+    assert len([s for s in sleeps if s > 0.5]) == 2  # robots, a, b: each waited for the one before
