@@ -59,11 +59,6 @@ TYPE_PRIOR: dict[str, float] = {}
 # of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
 GRAVITY = 1.0
 
-# The front page: an item older than today stays only with this much hot: the least that counts as
-# a discussion (ENGAGED likes on one site) at the window's oldest age, Friday's paper on Monday:
-# (ln 6 + 1) / 4. On the week above, 1 (about 20 likes on one site, chosen for a 7-day window)
-# kept none of Friday's papers on Monday; the best had 6 likes and a reply.
-HOT_MIN = 0.7
 # Once on the page, an item's relevance is multiplied by 1 + HOT_BOOST * hot. A choice: a hot of 2
 # is worth a 10% closer passage. Barely tested: few older items reach a page on that week.
 HOT_BOOST = 0.05
@@ -132,6 +127,14 @@ class Signals:
 def hot(signals: Signals, age_days: int) -> float:
     """The hot score of an item this many days after its edition."""
     return signals.raw() / (1 + max(age_days, 0)) ** GRAVITY
+
+
+# The front page: an item older than today stays only with this much hot (or more): the least
+# that counts as a discussion (ENGAGED likes on one site) at the window's oldest age, Friday's
+# paper on Monday: (ln 6 + 1) / 4 = 0.698. On the week above, 1 (about 20 likes on one site,
+# chosen for a 7-day window) kept none of Friday's papers on Monday; the best had 6 likes and a
+# reply.
+HOT_MIN = hot(Signals(likes=ENGAGED, sources=1), WINDOW_DAYS - 1)
 
 
 @dataclass
