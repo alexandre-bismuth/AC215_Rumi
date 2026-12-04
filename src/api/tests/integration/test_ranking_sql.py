@@ -63,6 +63,9 @@ ITEMS = [
     ("arxiv:tue", "2026-11-17", "paper", [1, 0.1, 0]),
     ("arxiv:fri", "2026-11-20", "paper", [1, 0.2, 0]),
     ("arxiv:fri-quiet", "2026-11-20", "paper", [1, 0, 0]),
+    ("arxiv:fri-small", "2026-11-20", "paper", [1, 0.05, 0]),
+    ("arxiv:liked", "2026-11-20", "paper", [0, 1, 0]),
+    ("arxiv:reposted", "2026-11-20", "paper", [0, 1, 0]),
     ("lab:sat", "2026-11-21", "announcement", [1, 0.3, 0]),
     ("arxiv:mon", "2026-11-23", "paper", [1, 0.4, 0]),
 ]
@@ -75,6 +78,9 @@ POST_ROWS = [
     ("bluesky:feed2", "2026-11-21", "bluesky", 0, 0, ["arxiv:fri-quiet"]),
     ("hn:old", "2026-11-11", "hn", 400, 300, ["arxiv:old"]),
     ("hn:late", "2026-11-24", "hn", 90, 40, ["arxiv:mon"]),  # after Monday: unseen as on Monday
+    ("bluesky:c", "2026-11-21", "bluesky", 3, 0, ["arxiv:fri-small"]),  # a comment liked 3 times
+    ("bluesky:liked", "2026-11-20", "bluesky", 30, 0, ["arxiv:liked"]),  # one post liked 30 times
+    *[(f"bluesky:repost{n}", "2026-11-20", "bluesky", 1, 0, ["arxiv:reposted"]) for n in range(10)],
 ]
 
 
@@ -174,7 +180,7 @@ def test_search_and_context_search_use_today(db):
                "WHERE item_id = 'lab:sat'")  # fmt: skip
     assert db.execute(f"SELECT {ranking.TODAY} AS day").fetchone()["day"] == FRIDAY
     found = {r.item_id for r in search.search("speech", vector=[1.0, 0.0, 0.0])}
-    assert found == {"arxiv:fri", "arxiv:fri-quiet"}
+    assert found == {i for i, day, _, _ in ITEMS if day == "2026-11-20"}  # Friday's
 
 
 def test_likes_count_not_posts_and_sources_need_engagement(db):
@@ -188,6 +194,14 @@ def test_likes_count_not_posts_and_sources_need_engagement(db):
     assert (quiet.likes, quiet.replies, quiet.sources) == (0, 0, 0)  # two unliked feed posts
     assert ranking.hot(quiet, 0) == 0.0
     assert counted["arxiv:mon"].likes == 90
+
+
+def test_one_post_liked_30_times_beats_ten_liked_once(db):
+    """The hand check through the database: likes are counted, not posts."""
+    add_posts(db)
+    counted = ranking.signals(db, ["arxiv:liked", "arxiv:reposted"])
+    assert (counted["arxiv:liked"].likes, counted["arxiv:reposted"].likes) == (30, 10)
+    assert ranking.hot(counted["arxiv:liked"], 0) > ranking.hot(counted["arxiv:reposted"], 0)
 
 
 def test_readers_count_once_each_and_only_from_three(db):
@@ -233,7 +247,8 @@ def test_the_top_by_hot_covers_the_window_only(db):
     assert search_client.hot_top(5)[0][0].id == "arxiv:mon"  # with 11/24's story
     as_on(db, MONDAY)
     # arxiv:old and arxiv:tue are outside the window; unliked feed posts give arxiv:fri-quiet none.
-    assert [item.id for item, _ in search_client.hot_top(5)] == ["arxiv:fri"]
+    top = [item.id for item, _ in search_client.hot_top(5)]
+    assert top[0] == "arxiv:fri" and "arxiv:tue" not in top and "arxiv:fri-quiet" not in top
 
 
 def test_mondays_page_keeps_fridays_hot_paper_and_drops_the_quiet_one(db):
@@ -242,13 +257,16 @@ def test_mondays_page_keeps_fridays_hot_paper_and_drops_the_quiet_one(db):
     window, found = search_client.front("speech")
     ids = [item.id for item, _, _ in found]
     assert window.today == MONDAY
-    assert ids == ["arxiv:fri", "arxiv:mon"]  # quiet Friday, Saturday and Tuesday left out
+    # The hand check through the database: Friday's 50-point Hacker News thread stays on Monday,
+    # Friday's Bluesky comment liked 3 times does not; quiet Friday and Saturday are left out.
+    assert ids == ["arxiv:fri", "arxiv:mon"]
     assert [item.day for item, _, _ in found] == ["2026-11-20", "2026-11-23"]
     # On Saturday, Friday is today: all its papers are there, and Saturday's announcement.
     as_on(db, SATURDAY)
     window, found = search_client.front("speech")
     assert window.today == FRIDAY
-    assert {item.id for item, _, _ in found} == {"arxiv:fri", "arxiv:fri-quiet", "lab:sat"}
+    assert {item.id for item, _, _ in found} == {
+        "arxiv:fri", "arxiv:fri-quiet", "arxiv:fri-small", "lab:sat"}  # fmt: skip
 
 
 def test_what_the_reader_saved_or_voted_on_before_todays_edition_is_left_out(db):

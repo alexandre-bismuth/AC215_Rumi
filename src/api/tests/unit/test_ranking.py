@@ -12,16 +12,15 @@ from ranking import Signals, hot
 FRIDAY, MONDAY = date(2026, 11, 20), date(2026, 11, 23)
 
 
-def test_posts_nobody_liked_count_nothing():
-    """A person would agree: a feed that reposts a title ten times, unliked, is not attention."""
-    assert hot(Signals(likes=0, replies=0, sources=0), 0) == 0.0
+# "Posts nobody liked count nothing" and "likes count, not posts" are about what the database
+# counts: test_ranking_sql.py checks them there.
 
 
-def test_likes_count_not_posts():
-    """A person would agree: one post liked 30 times beats ten posts liked once each."""
-    one_liked = Signals(likes=30, sources=1)
-    ten_reposts = Signals(likes=10, sources=1)  # the same site's ten posts: one source
-    assert hot(one_liked, 0) > hot(ten_reposts, 0)
+def test_a_thread_25_times_as_liked_counts_a_few_times_as_much():
+    """A person would agree: 494 likes on Hacker News say more than 20 on Bluesky, but not 25
+    times more, or one site's scale would drown every other signal (the log scale)."""
+    big, small = hot(Signals(likes=494, sources=1), 0), hot(Signals(likes=20, sources=1), 0)
+    assert small < big < 3 * small
 
 
 def test_a_second_site_counts_more_than_more_of_the_same():

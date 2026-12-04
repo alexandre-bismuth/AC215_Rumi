@@ -215,6 +215,22 @@ def test_items_loaded_later_the_same_day_get_their_topics(db, monkeypatch):
     ]  # fmt: skip
 
 
+def test_a_load_not_on_the_page_is_not_compared(db, monkeypatch):
+    """Two loads of 10/09 exist; only the picks' load is compared, by every kind of topic."""
+    monkeypatch.setenv("SEARCH_MODE", "live")
+    db.execute("INSERT INTO items (item_id, day, title, abstract, published_at, categories, "
+               "details, kind, source, run_id) VALUES ('lab:asr', '2026-10-09', 'ASR news', 'A.', "
+               "'2026-10-09', '{cs.RO}', '{}', 'announcement', 'lab', 'index-2')")  # fmt: skip
+    db.execute("INSERT INTO chunks VALUES ('lab:asr#c0000', 'lab:asr', 0, "
+               "'ASR news from Google DeepMind', '[1,0,0]')")  # fmt: skip
+    speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
+    robotics = home.Topic(id="cs.RO", name="Robotics", kind="category")
+    deepmind = home.Topic(id="deepmind", name="Google DeepMind", kind="lab", aliases=["DeepMind"])
+    home.topics_on(["arxiv:1"], [speech, robotics, deepmind])
+    tagged = db.execute("SELECT DISTINCT item_id FROM item_topics").fetchall()
+    assert "lab:asr" not in {r["item_id"] for r in tagged}
+
+
 def test_an_older_days_item_is_compared_with_its_own_days_load(db, monkeypatch):
     monkeypatch.setenv("SEARCH_MODE", "live")
     speech = home.Topic(id="speech", name="Speech recognition", aliases=["ASR"])
