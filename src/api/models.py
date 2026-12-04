@@ -27,6 +27,8 @@ SOURCE_NAMES = {
     "mistral": "Mistral AI",
     "apple": "Apple Machine Learning Research",
     "anthropic": "Anthropic",
+    "hn": "Hacker News",  # sites of posts about items (paper.py)
+    "bluesky": "Bluesky",
 }
 
 

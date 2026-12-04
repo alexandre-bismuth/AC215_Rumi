@@ -1,6 +1,7 @@
 """Runs one edition's jobs in order, each waiting for the one before:
 
-    papers: ingest-papers -> process-papers -> index
+    papers: ingest-papers -> process-papers -> index -> index --prune (the chunks of editions
+            older than the newest 4 with papers are deleted; the bucket keeps everything)
     posts:  every source, for the edition and again for the edition before (points are young
             when first read) -> load-posts for both
 
@@ -10,9 +11,9 @@
     uv run python run.py --scheduled                            # what the schedule runs
     uv run python run.py --day 2026-12-03 --dry-run             # print the commands only
 
-Papers never wait on posts: a failing paper step skips the paper steps after it, a failing source
-skips nothing, and the run fails at the end, once everything else ran. Nothing here deletes by
-age: the only deletes are index and load_posts replacing one source's day.
+Papers never wait on posts: a failing paper step skips the paper steps after it (so nothing is
+deleted after a failed load), a failing source skips nothing, and the run fails at the end, once
+everything else ran.
 
 --scheduled is today's edition (Eastern), and it may be started several times a morning
 (daily-run.yml): before RUN_TIME it does nothing, and after, it runs only the groups whose last
@@ -35,16 +36,22 @@ PAPER_STEPS = ["ingest-papers", "process-papers", "index"]
 SOURCES = ["ingest-hn"]
 # Each group is done once its last job has succeeded for the day.
 LAST_JOB = {"papers": "index", "posts": "load-posts"}
+# index --prune's own time limit, shorter than index's: a delete took 1 to 5 s at 4 editions,
+# inside the database's 0.6 GB; most of it is the image starting.
+PRUNE_MINUTES = 10
 
 
 def execute_command(job: str, day: date, args: list[str] | None = None,
-                    env: dict[str, str] | None = None) -> list[str]:  # fmt: skip
-    """gcloud's command that runs the job for one edition and waits until it ends."""
+                    env: dict[str, str] | None = None, minutes: int | None = None) -> list[str]:  # fmt: skip
+    """gcloud's command that runs the job for one edition and waits until it ends; `minutes`
+    replaces the job's time limit for this execution."""
     env_vars = ",".join(f"{k}={v}" for k, v in {"RUMI_DAY": day.isoformat(), **(env or {})}.items())
     command = ["gcloud", "run", "jobs", "execute", job, "--project", PROJECT, "--region", REGION,
                "--wait", "--update-env-vars", env_vars]  # fmt: skip
     if args:  # replaces the image's command, so it names the program too
         command += ["--args", ",".join(["python", "main.py", *args])]
+    if minutes:
+        command += ["--task-timeout", f"{minutes}m"]
     return command
 
 
@@ -59,6 +66,7 @@ def plan(day: date, steps: str, max_papers: int | None = None) -> list[tuple[str
         return [("papers", execute_command("ingest-papers", day, env=cap)),
                 ("papers", execute_command("process-papers", day))]  # fmt: skip
     papers = [("papers", execute_command(job, day)) for job in PAPER_STEPS]
+    papers += [("papers", execute_command("index", day, ["--prune"], minutes=PRUNE_MINUTES))]
     before = day - timedelta(days=1)
     posts = [("posts", execute_command(source, day)) for source in SOURCES]
     posts += [("posts", execute_command(source, before, ["--refresh"])) for source in SOURCES]

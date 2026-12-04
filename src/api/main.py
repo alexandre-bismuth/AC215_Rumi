@@ -54,6 +54,7 @@ def create_tables() -> None:
             me.create_columns()  # the preferences, on users
             onboarding.create_tables()  # topics and sources (they reference users)
             home.create_tables()
+            paper.create_tables()
             chat.create_tables()
             invites.create_tables()
     except (search.Unavailable, psycopg.Error) as error:

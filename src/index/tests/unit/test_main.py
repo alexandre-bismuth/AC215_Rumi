@@ -241,7 +241,17 @@ class FakeConnection:
 
     def fetchone(self):
         sql, params, _ = self.statements[-1]
-        return (self.labels.get(params[0]),) if sql == main.COLUMN_LABEL else None
+        if sql == main.EMPTY:
+            return (True,)  # a new database: no chunks yet
+        if sql == main.CHUNKS_EXIST:
+            return (False,)  # nor a chunks table
+        return (self.labels.get(params[1]),) if sql == main.COLUMN_LABEL else None
+
+    def fetchall(self):
+        sql, _, _ = self.statements[-1]
+        if sql == main.COLUMN_TYPES:  # a database made by SCHEMA: nothing to upgrade
+            return [("embedding", "halfvec"), ("vote_passage", "bool")]
+        return []
 
     def executemany(self, sql, rows):
         if self.refused and any(self.refused in row[:2] for row in rows):  # an item_id
@@ -314,23 +324,36 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    schema, label, name_label, lock, live, delete, items, chunks, figures = conn.statements
+    (timeout, chunks_exist, schema, timeout_again, label, empty, name_label, not_plain,
+     old_columns, lock, live, delete, items, chunks, vote_passages, item_vectors,
+     figures) = conn.statements  # fmt: skip
+    assert chunks_exist[0] == main.CHUNKS_EXIST  # a new database: no chunks to lock first
+    # The schema step, then the model's check and the upgrade, each giving up on a lock in 5 s.
+    assert timeout[0] == timeout_again[0] == "SET LOCAL lock_timeout = '5s'"
     assert schema == (main.SCHEMA, None, 0)
-    # A new database: the first day names the live vectors' model.
-    assert label == (main.COLUMN_LABEL, ("embedding",), 0)
+    # A new database: the first day names the live vectors' model, index's own.
+    assert label == (main.COLUMN_LABEL, ("chunks", "embedding"), 0) and empty[0] == main.EMPTY
     assert isinstance(name_label[0], main.sql.Composed)
+    # Then looks for vector columns not kept in the row, and a layout to upgrade: none here.
+    assert (not_plain, old_columns) == ((main.NOT_PLAIN, None, 0), (main.COLUMN_TYPES, None, 0))
     # The rest in one transaction: readers see the old day or the new one, never half of it.
     # It locks chunks, then checks the live model again (a --switch meanwhile: test_reembed_sql).
     assert lock[0] == "LOCK TABLE chunks IN ROW EXCLUSIVE MODE" and live[:2] == label[:2]
-    assert {number for _, _, number in (lock, live, delete, items, chunks, figures)} == {1}
+    assert {number for _, _, number in (lock, live, delete, items, chunks, vote_passages,
+                                        item_vectors, figures)} == {1}  # fmt: skip
     # A re-run replaces arXiv's day, and any of its papers loaded under another day.
     assert delete[1] == (DAY, "arxiv", ["arxiv:2610.13672", "arxiv:2610.13673"])
     assert [row[0] for row in items[1]] == ["arxiv:2610.13672", "arxiv:2610.13673"]
     assert [row[8] for row in items[1]] == [["cs.CL"], ["cs.CL"]]  # categories, for filters
-    # Each chunk with its own vector.
-    assert [(row[0], float(row[6][0])) for row in chunks[1]] == [
-        (chunk(n).chunk_id, n) for n in range(3)
+    # Each chunk with what was embedded before its text, and its own vector.
+    assert [(row[0], row[5], float(row[6][0])) for row in chunks[1]] == [
+        (chunk(n).chunk_id, "A title > Intro", n) for n in range(3)
     ]
+    # Then each paper's vote passage is marked, and its item vector computed, under the live model.
+    assert vote_passages[:2] == (main.VOTE_PASSAGES, {"items": [
+        "arxiv:2610.13672", "arxiv:2610.13673"]})  # fmt: skip
+    assert item_vectors[:2] == (main.ITEM_VECTORS, {"model": main.LABEL, "items": [
+        "arxiv:2610.13672", "arxiv:2610.13673"]})  # fmt: skip
     # Only the figure with a URL: the page can't show the other one yet.
     assert [row[0] for row in figures[1]] == ["arxiv:2610.13672#fig1"]
 
@@ -341,9 +364,11 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
         "derived/chunks/arxiv/2026-10-09.jsonl",
         "derived/figures/arxiv/2026-10-09.jsonl",
     ]
-    assert manifest["outputs"] == [{"table": "items", "records": 2},
-                                   {"table": "chunks", "records": 3},
-                                   {"table": "figures", "records": 1}]  # fmt: skip
+    # The chunks' vectors, kept in the bucket, then the rows.
+    assert manifest["outputs"][0]["path"] == "derived/vectors/arxiv/2026-10-09.npz"
+    assert manifest["outputs"][1:] == [{"table": "items", "records": 2},
+                                       {"table": "chunks", "records": 3},
+                                       {"table": "figures", "records": 1}]  # fmt: skip
     assert manifest["params"]["embedder"] == {"device": "cpu"}
     assert manifest["params"]["dtype"] == "float32"
     assert manifest["params"]["items_by_source"] == {"arxiv": 2}
@@ -387,9 +412,13 @@ def test_every_source_of_items_is_loaded_in_its_own_transaction(three_sources, f
     manifest = saved_manifest(data_dir)
     assert manifest["params"]["items_by_source"] == {"arxiv": 2, "labnews": 1}
     assert manifest["params"]["failed"] == []
-    assert manifest["outputs"] == [{"table": "items", "records": 3},
-                                   {"table": "chunks", "records": 5},
-                                   {"table": "figures", "records": 1}]  # fmt: skip
+    assert [o["path"] for o in manifest["outputs"][:2]] == [
+        "derived/vectors/arxiv/2026-10-09.npz",
+        "derived/vectors/labnews/2026-10-09.npz",
+    ]
+    assert manifest["outputs"][2:] == [{"table": "items", "records": 3},
+                                       {"table": "chunks", "records": 5},
+                                       {"table": "figures", "records": 1}]  # fmt: skip
     assert [i["path"] for i in manifest["inputs"]][3:] == [
         "normalized/items/hn/2026-10-09.jsonl",
         "normalized/items/labnews/2026-10-09.jsonl",
@@ -466,7 +495,7 @@ def test_rows_the_database_refuses_fail_their_source_only(three_sources, fake_db
     assert main.run_day(DAY) == ["labnews"]
     manifest = saved_manifest(data_dir)
     assert manifest["params"]["items_by_source"] == {"arxiv": 2}
-    assert manifest["outputs"][0] == {"table": "items", "records": 2}
+    assert next(o for o in manifest["outputs"] if "table" in o) == {"table": "items", "records": 2}
 
 
 @pytest.mark.parametrize("missing", ["chunks", "figures"])
@@ -549,9 +578,11 @@ def test_the_flags_run_reembed_or_switch_instead_of_the_day(monkeypatch):
     monkeypatch.setattr(main, "run_day", lambda day: calls.append("day") or [])
     monkeypatch.setattr(main, "reembed", lambda: calls.append("reembed"))
     monkeypatch.setattr(main, "switch", lambda: calls.append("switch"))
+    monkeypatch.setattr(main, "upgrade_only", lambda: calls.append("upgrade"))
     main.main(["--reembed"])
     main.main(["--switch"])
-    assert calls == ["reembed", "switch"]  # no RUMI_DAY needed
+    main.main(["--upgrade"])
+    assert calls == ["reembed", "switch", "upgrade"]  # no RUMI_DAY needed
 
 
 def test_a_day_is_not_indexed_into_another_models_vectors():
@@ -562,3 +593,114 @@ def test_a_day_is_not_indexed_into_another_models_vectors():
     conn = FakeConnection("secret", labels={"embedding": main.LABEL})
     main.check_live_model(conn)
     assert len(conn.statements) == 1  # read, nothing written
+
+
+def test_a_chunk_stores_what_was_embedded_before_its_text_not_a_second_copy():
+    assert main.prefix(chunk(0)) == "A title > Intro"  # "A title > Intro\ntext 0"
+    assert main.prefix(chunk(0).model_copy(update={"text_for_embedding": "text 0"})) is None
+    with pytest.raises(ValueError, match="not <prefix>"):
+        main.prefix(chunk(0).model_copy(update={"text_for_embedding": "A title\nother text"}))
+
+
+def test_a_chunk_whose_embedded_text_is_not_prefix_and_text_fails_before_embedding(
+    three_sources, fake_db, data_dir
+):
+    other = chunk(0, NEWS).model_copy(update={"text_for_embedding": "the text, rewritten"})
+    write_news([item(NEWS, "announcement")], [other])
+    assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn"]  # labnews keeps its old rows
+    assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]  # labnews not embedded
+
+
+def test_a_day_loaded_again_reads_its_vectors_back_instead_of_embedding(
+    arxiv_day, fake_db, data_dir
+):
+    main.run_day(DAY)
+    saved = np.load(data_dir / "derived/vectors/arxiv/2026-10-09.npz")
+    assert (str(saved["model"]), saved["vectors"].dtype, saved["vectors"].shape) == (
+        main.LABEL,
+        np.float16,
+        (3, 2),
+    )
+    fake_embed.calls = []
+    main.run_day(DAY)  # the same day again
+    assert fake_embed.calls == []  # nothing embedded
+    (*_, conn) = fake_db
+    (chunks,) = [
+        rows for sql, rows, _ in conn.statements if str(sql).startswith("INSERT INTO chunks")
+    ]
+    assert [float(row[6][0]) for row in chunks] == [0, 1, 2]  # the saved vectors
+    assert saved_manifest_with(data_dir, "inputs", "derived/vectors/arxiv/2026-10-09.npz")
+
+
+def saved_manifest_with(data_dir, key: str, path: str) -> bool:
+    """Whether one of the manifests lists this file in its inputs or outputs."""
+    for file in (data_dir / "manifests" / "index").glob("*.json"):
+        if path in [entry.get("path") for entry in json.loads(file.read_text())[key]]:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("change", ["model", "texts"])
+def test_vectors_saved_for_other_texts_or_another_model_are_not_used(
+    arxiv_day, fake_db, data_dir, monkeypatch, change
+):
+    main.run_day(DAY)
+    if change == "model":
+        monkeypatch.setattr(main, "LABEL", "rumi-embedder@other")
+        monkeypatch.setattr(main, "check_live_model", lambda conn: None)
+    else:
+        write_jsonl(paths.chunks_file("arxiv", DAY),
+                    [chunk(n).model_copy(update={"text": f"new {n}", "text_for_embedding":
+                                                 f"A title > Intro\nnew {n}"}) for n in range(3)])  # fmt: skip
+    fake_embed.calls = []
+    main.run_day(DAY)
+    assert len(fake_embed.calls) == 1  # embedded again, and saved for the new ones
+    saved = np.load(data_dir / "derived/vectors/arxiv/2026-10-09.npz")
+    assert str(saved["texts"]) == main.texts_digest(
+        main.read_source("arxiv", DAY, main.Run("index", params={}))[1]
+    )
+
+
+def test_saved_vectors_let_a_source_load_while_embed_is_down(three_sources, fake_db, data_dir,
+                                                            monkeypatch):  # fmt: skip
+    main.run_day(DAY)  # both sources' vectors saved
+    (data_dir / "derived/vectors/arxiv/2026-10-09.npz").unlink()
+
+    def down(chunks):
+        raise RuntimeError("embed unreachable")
+
+    monkeypatch.setattr(main, "embed", down)
+    assert main.run_day(DAY) == ["arxiv"]  # labnews loads from its file
+    assert replaced(fake_db[-1:]) == ["hn", "labnews"]
+
+
+def test_the_prune_flag_prunes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(main, "prune", lambda: calls.append("prune"))
+    main.main(["--prune"])
+    assert calls == ["prune"]
+
+
+def test_an_unreadable_vectors_file_is_embedded_again_and_written_anew(
+    arxiv_day, fake_db, data_dir
+):
+    file = data_dir / "derived/vectors/arxiv/2026-10-09.npz"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"cut short")
+    assert main.run_day(DAY) == []
+    assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]
+    assert str(np.load(file)["model"]) == main.LABEL
+
+
+def test_a_vectors_file_that_cannot_be_written_does_not_stop_the_load(arxiv_day, fake_db, data_dir,
+                                                                       caplog):  # fmt: skip
+    (data_dir / "derived").mkdir(parents=True, exist_ok=True)
+    (data_dir / "derived" / "vectors").write_text("a file where the folder goes")
+    assert main.run_day(DAY) == []  # loaded all the same
+    assert "not written" in caplog.text
+    assert [o["table"] for o in saved_manifest(data_dir)["outputs"]] == [
+        "items",
+        "chunks",
+        "figures",
+    ]

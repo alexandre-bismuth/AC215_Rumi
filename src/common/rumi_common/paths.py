@@ -39,6 +39,12 @@ def chunks_file(source: str, day: date) -> Path:
     return data_dir() / "derived" / "chunks" / source / f"{day.isoformat()}.jsonl"
 
 
+def vectors_file(source: str, day: date) -> Path:
+    """The vectors index computed for a source's chunks of that day, kept so loading the day
+    again needs no GPU, e.g. derived/vectors/arxiv/2026-10-09.npz."""
+    return data_dir() / "derived" / "vectors" / source / f"{day.isoformat()}.npz"
+
+
 def figures_file(source: str, day: date) -> Path:
     """A source's figures of that day, e.g. derived/figures/arxiv/2026-10-09.jsonl."""
     return data_dir() / "derived" / "figures" / source / f"{day.isoformat()}.jsonl"
