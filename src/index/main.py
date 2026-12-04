@@ -438,6 +438,12 @@ def prepare(conn) -> None:
     upgrade(conn)
 
 
+# The weekday (Monday 0) of the edition on which --prune also builds the chunks' indexes again:
+# Saturday's, which has no papers, on a quiet morning. A b-tree page is reused only once empty, and
+# the vote passages left on old pages keep them from emptying: the indexes grew 5 MB a day in 12
+# simulated mornings. Rebuilding takes 5 s at 1 CPU, 81 s at the small machine's 0.2.
+REINDEX_WEEKDAY = 5
+
 # The items of older editions that still have chunks other than their vote passage: --prune
 # deletes those chunks. An item already pruned keeps its vote passage and isn't picked again.
 OLD_ITEMS = """
@@ -479,6 +485,10 @@ def prune() -> int:
         # follow the smaller table (VACUUM runs outside a transaction). No index to rebuild.
         conn.autocommit = True
         conn.execute("VACUUM (ANALYZE) chunks")
+        if newest and newest.weekday() == REINDEX_WEEKDAY:
+            # CONCURRENTLY: searches and loads go on meanwhile.
+            conn.execute("REINDEX TABLE CONCURRENTLY chunks")
+            run.params["reindexed"] = True
     log.info("deleted %d chunks of the editions before %s (newest %d with papers kept)",
              deleted, since or "none", KEEP_EDITIONS)  # fmt: skip
     run.outputs.append({"table": "chunks", "deleted": deleted})

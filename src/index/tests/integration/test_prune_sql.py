@@ -170,3 +170,19 @@ def test_votes_on_older_papers_count_as_before_six_editions_later(db, monkeypatc
     assert [m for i, m in vectors if i == paper] == [base]
     assert sum(m == "rumi-embedder@new" for _, m in vectors) == 4
     assert main.prune() == 0  # the vote passages stay through the switch
+
+
+def index_files(db) -> set:
+    query = "SELECT relfilenode FROM pg_class WHERE relname IN ('chunks_pkey', 'chunks_item')"
+    return {f for (f,) in db.execute(query)}
+
+
+def test_the_indexes_are_built_again_on_saturdays_edition_only(db):
+    for n in range(4):  # Monday to Thursday
+        add(db, FIRST + timedelta(days=n))
+    files = index_files(db)
+    main.prune()
+    assert index_files(db) == files
+    add(db, FIRST + timedelta(days=5), "announcement")  # Saturday's edition
+    main.prune()
+    assert index_files(db).isdisjoint(files)  # new files: rebuilt
