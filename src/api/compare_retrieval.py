@@ -96,7 +96,8 @@ CREATE TABLE items (
     abstract     text NOT NULL,
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper'  -- /search's today is the newest day with papers
 );
 CREATE TABLE chunks (
     chunk_id     text PRIMARY KEY,

@@ -1,7 +1,7 @@
 """/search: the chunks closest to a user's research profile (Retrieval's router).
 
 The profile is embedded by the embed service (src/embed) with the instruction the model was
-trained with, then Postgres returns the chunks of one pipeline day (the latest indexed, unless the
+trained with, then Postgres returns the chunks of one pipeline day (today, ranking.TODAY, unless the
 request names another) whose vectors are closest to it (pgvector, cosine distance).
 
 Vector only: on 556 held-out users, adding keyword search (fused with RRF) ranked their papers
@@ -24,6 +24,7 @@ from pathlib import Path
 import google.auth
 import google.oauth2.credentials
 import httpx
+import ranking
 from fastapi import APIRouter, Depends
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
@@ -53,21 +54,21 @@ EMBED_MODEL = "{}@{}".format(
 )
 
 # One day's chunks, closest first.
-# - day: the requested one, or the latest indexed (as /context-search and the digest use).
+# - day: the requested one, or today: the newest edition that has papers (ranking.TODAY).
 # - <=> is cosine distance, so 1 - distance is the cosine similarity. At one day (~10k chunks)
 #   Postgres finds it faster to compare every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms)
 #   than to use the HNSW index on chunks.embedding; the index takes over as the table grows. With
 #   the index, the day filter applies after the approximate search, which could leave fewer chunks
 #   of that day than asked: search() turns on pgvector's iterative scan, which keeps searching
 #   until it has enough.
-SQL = """
+SQL = f"""
 SELECT c.chunk_id, c.item_id, i.title, i.url,
        coalesce(i.details -> 'authors', '[]') AS authors,
        i.published_at, c.section_path, c.text,
        (1 - (c.embedding <=> %(vector)s::vector))::float AS score
 FROM chunks c JOIN items i USING (item_id)
 WHERE c.item_id IN (SELECT item_id FROM items
-                    WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items))
+                    WHERE day = coalesce(%(day)s::date, {ranking.TODAY}))
 ORDER BY c.embedding <=> %(vector)s::vector, c.chunk_id
 LIMIT %(limit)s
 """
@@ -183,7 +184,7 @@ def search(
 ) -> list[Result]:
     """The chunks of one day's papers closest to the profile, best first.
 
-    day: the pipeline day to search; None means the latest indexed one.
+    day: the pipeline day to search; None means today (ranking.TODAY).
     vector: the profile's vector if it is stored already (search_client.py); else it is embedded.
     """
     start = time.perf_counter()

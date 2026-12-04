@@ -1,5 +1,8 @@
-"""The home (UI lane B): the front page of today's papers for one user (GET /digest), their
-saved papers (/saved) and paper search (/search/papers).
+"""The home (UI lane B): the front page for one user (GET /digest), their saved papers (/saved)
+and paper search (/search/papers).
+
+- **The front page** covers the last 4 editions: today's items, and older ones only while
+  they are hot enough, ordered by relevance to the user and hot (ranking.py, search_client.front).
 
 - **Headlines and summaries** are written by Gemini once per paper and shared by every user, so
   the prompt holds only the paper's title and abstract, never anything about a user.
@@ -10,8 +13,10 @@ saved papers (/saved) and paper search (/search/papers).
   paper is on an arXiv category's topic when it is listed in that category; on a lab's when the
   lab is named in its title block (where the authors' affiliations are); on an area's when its
   closest passage is close to the area's name and other names, as /search compares a profile with
-  the chunks. Each topic is compared with a day's papers the first time someone who follows it
-  opens the home that day; the matches are kept in `item_topics`.
+  the chunks. Each topic is compared with a load of items (a day's items that one run of index
+  loaded) the first time a front page that shows one of them is opened by someone who follows it;
+  the matches are kept in `item_topics`, the loads compared in `topic_runs`. Items loaded later
+  the same day (announcements after papers) are a new load, so they are compared too.
 - **Saved papers** are kept per user in `saved`.
 The tables are created when the API starts (main.py), like the accounts tables.
 """
@@ -21,6 +26,7 @@ import logging
 import os
 import re
 import uuid
+from datetime import date
 from typing import Annotated
 
 import accounts
@@ -28,6 +34,7 @@ import google.auth.exceptions
 import httpx
 import invites
 import llm
+import ranking
 import search as retrieval
 import search_client
 from fastapi import APIRouter, Depends, HTTPException
@@ -48,9 +55,7 @@ HOME_SIZE = 13
 # papers above it were on the area, broad ones ("Evaluation") the noisiest; with a few other names
 # each (4 areas), 22 in 26. Category and lab matches score 1.
 TOPIC_MIN_SCORE = 0.60
-# The papers kept per area and day, best first: far more than a day has above the cutoff. An area
-# with rows for a day was compared with its papers already; categories and labs are matched again
-# while they have none, which needs no embedding.
+# The papers kept per area and load, best first: far more than a day has above the cutoff.
 TOPIC_KEEP = 50
 SEARCH_LIMIT = 30  # papers a search returns
 
@@ -83,6 +88,14 @@ CREATE TABLE IF NOT EXISTS item_topics (
     PRIMARY KEY (topic_id, item_id)
 );
 
+-- The loads of items each topic was compared with: a day's items as one run of index loaded them.
+CREATE TABLE IF NOT EXISTS topic_runs (
+    topic_id text NOT NULL,
+    day      date NOT NULL,
+    run_id   text NOT NULL,                   -- items.run_id
+    PRIMARY KEY (topic_id, day, run_id)
+);
+
 -- The papers each user saved.
 CREATE TABLE IF NOT EXISTS saved (
     user_id  text NOT NULL REFERENCES users ON DELETE CASCADE,
@@ -100,36 +113,42 @@ WHERE u.user_id = %s
 ORDER BY t.name
 """
 
-# Which of these topics have already been compared with the day's papers.
-TAGGED_SQL = """
-SELECT DISTINCT topic_id
-FROM item_topics JOIN items USING (item_id)
-WHERE items.day = %s AND topic_id = ANY(%s)
+# The loads of these items, of the front page's days, that each of these topics was not compared
+# with yet. An older item keeps the topics it has: its passages may be gone, and its page must not
+# wait for embed.
+UNTAGGED_SQL = """
+SELECT DISTINCT t.topic_id, i.day, i.run_id
+FROM items i CROSS JOIN unnest(%(topics)s::text[]) AS t(topic_id)
+WHERE i.item_id = ANY(%(ids)s) AND i.day = ANY(%(days)s)
+  AND NOT EXISTS (SELECT FROM topic_runs r
+                  WHERE r.topic_id = t.topic_id AND r.day = i.day AND r.run_id = i.run_id)
 """
+TAGGED_SQL = "INSERT INTO topic_runs VALUES (%(topic)s, %(day)s, %(run)s) ON CONFLICT DO NOTHING"
 
-# An area against one day's papers: each paper's closest chunk, the TOPIC_KEEP closest papers.
+# An area against one load's items: each item's closest chunk, the TOPIC_KEEP closest items.
 TAG_AREA_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
 FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s
+WHERE i.day = %(day)s AND i.run_id = %(run)s
 GROUP BY c.item_id
 ORDER BY 3 DESC
 LIMIT %(keep)s
 ON CONFLICT DO NOTHING
 """
-# An arXiv category's topic (its id is the category's code): the day's papers listed in it.
+# An arXiv category's topic (its id is the category's code): the load's papers listed in it.
 TAG_CATEGORY_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
-SELECT %(topic)s, item_id, 1 FROM items WHERE day = %(day)s AND %(topic)s = ANY(categories)
+SELECT %(topic)s, item_id, 1 FROM items
+WHERE day = %(day)s AND run_id = %(run)s AND %(topic)s = ANY(categories)
 ON CONFLICT DO NOTHING
 """
-# A lab: the day's papers whose title block (their first chunk) names it, by any of its names.
+# A lab: the load's items whose title block (their first chunk) names it, by any of its names.
 TAG_LAB_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT DISTINCT %(topic)s, c.item_id, 1
 FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s AND c.ord = 0
+WHERE i.day = %(day)s AND i.run_id = %(run)s AND c.ord = 0
   AND c.tsv @@ ANY(ARRAY(SELECT phraseto_tsquery('english', n) FROM unnest(%(names)s::text[]) n))
 ON CONFLICT DO NOTHING
 """
@@ -246,9 +265,10 @@ class Card(Item):
 
 
 class FrontPage(BaseModel):
-    """GET /digest: today's picks for the user, best first, and what the filters need."""
+    """GET /digest: the user's picks of the last 4 editions, best first, and what the filters
+    need."""
 
-    date: str  # the papers' day
+    date: str  # today: the newest edition that has papers (ranking.py); older picks say their day
     has_profile: bool  # without one there is nothing to rank by
     relevant: list[Card]  # the picks, after the source and topic filters
     sources: list[Source]  # counted before the filters
@@ -281,11 +301,6 @@ def create_tables() -> None:
 def delete_user(conn, user_id: str) -> None:
     """Delete what the home keeps about a user: their saved papers (DELETE /me, lane D)."""
     conn.execute("DELETE FROM saved WHERE user_id = %s", (user_id,))
-
-
-def _exists(conn, table: str) -> bool:
-    """Whether a table exists: lane A's topics tables may not, yet."""
-    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
 
 
 def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
@@ -331,15 +346,18 @@ def release(owner: uuid.UUID) -> None:
         conn.execute("DELETE FROM item_text_claims WHERE owner = %s", (owner,))
 
 
-def of_latest_day(item_ids: list[str]) -> list[str]:
-    """The ids among these of the latest indexed day's papers: Gemini writes texts for those only,
-    so a day costs at most its own papers. All of them in mock mode, whose papers have no day."""
+def in_window(item_ids: list[str]) -> list[str]:
+    """The ids among these of the items the front page can show (ranking.py's window): Gemini
+    writes texts for those only, so the platform pays at most for the window's items that are
+    read, each once. All of them in mock mode, whose papers have no day."""
     if os.environ.get("SEARCH_MODE") != "live":
         return item_ids
     with retrieval.connect() as conn:
-        rows = conn.execute("SELECT item_id FROM items WHERE item_id = ANY(%s) "
-                            "AND day = (SELECT max(day) FROM items)", (item_ids,))  # fmt: skip
-        return [row["item_id"] for row in rows]
+        window = ranking.days(conn).window
+        rows = conn.execute("SELECT item_id FROM items WHERE item_id = ANY(%s) AND day = ANY(%s)",
+                            (item_ids, window))  # fmt: skip
+        found = {row["item_id"] for row in rows}
+    return [i for i in item_ids if i in found]
 
 
 def save_paper(user: User, item_id: str) -> None:
@@ -359,35 +377,39 @@ def unsave_paper(user_id: str, item_id: str) -> None:
 def followed_topics(user_id: str) -> list[Topic]:
     """The topics the user follows, by name; none while lane A's tables don't exist."""
     with retrieval.connect() as conn:
-        if not _exists(conn, "user_topics"):
+        if not ranking.exists(conn, "user_topics"):
             return []
         return [Topic(**row) for row in conn.execute(FOLLOWED_SQL, (user_id,))]
 
 
-def topics_on(item_ids: list[str], topics: list[Topic], day: str) -> dict[str, list[Topic]]:
-    """Each paper's topics among these, closest first. Topics not yet compared with the day's
-    papers are compared first (an area: one embedding, by the embed service, as /search). None in
-    mock mode, which has no chunks to compare with."""
+def topics_on(item_ids: list[str], topics: list[Topic]) -> dict[str, list[Topic]]:
+    """Each item's topics among these, closest first. The loads of these items in the front page's
+    window (ranking.py) that a topic was not yet compared with are compared first (an area: one
+    embedding, by the embed service, as /search). None in mock mode, which has no chunks."""
     if os.environ.get("SEARCH_MODE") != "live":
         return {}
     by_id = {topic.id: topic for topic in topics}
     with retrieval.connect() as conn:
-        done = {row["topic_id"] for row in conn.execute(TAGGED_SQL, (day, list(by_id)))}
+        days = ranking.days(conn).window
+        params = {"ids": item_ids, "topics": list(by_id), "days": days}
+        todo = conn.execute(UNTAGGED_SQL, params).fetchall()
     # Areas are embedded with no connection held: waking embed can take two minutes.
+    pending = {row["topic_id"] for row in todo}
     vectors = {t.id: retrieval.embed_profile(", ".join([t.name, *t.aliases]))  # "Retrieval, RAG"
-               for t in topics if t.id not in done and t.kind not in ("category", "lab")}  # fmt: skip
+               for t in topics if t.id in pending and t.kind not in ("category", "lab")}  # fmt: skip
     with retrieval.connect() as conn:
-        for topic in topics:
-            if topic.id in done:
-                continue
-            params = {"topic": topic.id, "day": day}
-            if topic.kind == "category":
-                conn.execute(TAG_CATEGORY_SQL, params)
-            elif topic.kind == "lab":
-                conn.execute(TAG_LAB_SQL, params | {"names": [topic.name, *topic.aliases]})
-            else:
-                vector = str(vectors[topic.id])
-                conn.execute(TAG_AREA_SQL, params | {"vector": vector, "keep": TOPIC_KEEP})
+        for row in todo:
+            topic = by_id[row["topic_id"]]
+            params = {"topic": topic.id, "day": row["day"], "run": row["run_id"]}
+            with conn.transaction():  # a load is marked compared only with its matches kept
+                if topic.kind == "category":
+                    conn.execute(TAG_CATEGORY_SQL, params)
+                elif topic.kind == "lab":
+                    conn.execute(TAG_LAB_SQL, params | {"names": [topic.name, *topic.aliases]})
+                else:
+                    vector = str(vectors[topic.id])
+                    conn.execute(TAG_AREA_SQL, params | {"vector": vector, "keep": TOPIC_KEEP})
+                conn.execute(TAGGED_SQL, params)
         rows = conn.execute(ON_TOPICS_SQL, (item_ids, list(by_id), TOPIC_MIN_SCORE)).fetchall()
     found: dict[str, list[Topic]] = {}
     for row in rows:
@@ -400,7 +422,7 @@ def matching_ids(q: str) -> list[str]:
     like = "%" + re.sub(r"([%_\\])", r"\\\1", q) + "%"  # q's own % and _ are not wildcards
     params = {"q": q, "like": like, "min": TOPIC_MIN_SCORE, "limit": SEARCH_LIMIT}
     with retrieval.connect() as conn:
-        topics = SEARCH_TOPICS if _exists(conn, "topics") else ""
+        topics = SEARCH_TOPICS if ranking.exists(conn, "topics") else ""
         return [row["item_id"] for row in conn.execute(SEARCH_SQL.format(topics=topics), params)]
 
 
@@ -425,7 +447,7 @@ def why(item: Item, topics: list[Topic]) -> str:
 def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None = None,
           picks: bool = False) -> list[Card]:  # fmt: skip
     """The papers as cards, with their texts, the user's vote and whether they saved them.
-    picks: they are the user's picks of the day, so each says why."""
+    picks: they are the user's picks of the front page, so each says why."""
     ids = [item.id for item in items]
     written = texts(ids)
     votes = accounts.get_votes(user.id, ids)
@@ -443,13 +465,17 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
 
 
 def front_page(user: User, source: str | None = None, topic: str | None = None) -> FrontPage:
-    """The user's picks of the day, with the counts the filters show, then filtered."""
+    """The user's picks, with the counts the filters show, then filtered."""
     profile = accounts.get_profile(user.id)
-    day = search_client.day()
     # Without a profile there is nothing to rank by: an empty query would return arbitrary papers.
-    picks = search_client.search(profile.interests, HOME_SIZE, user.id) if profile else []
+    if profile:
+        window, found = search_client.front(profile.interests, user.id, HOME_SIZE)
+        day = (window.today or date.today()).isoformat()
+    else:
+        day, found = search_client.day(), []
+    picks = found
     followed = followed_topics(user.id)
-    on = topics_on([p.id for p in picks], followed, day) if picks and followed else {}
+    on = topics_on([p.id for p in picks], followed) if picks and followed else {}
     shown = cards(user, picks, on, picks=True)
 
     sources = [Source(id=s, name=name_of(s), count=sum(c.source == s for c in shown))
@@ -527,8 +553,8 @@ def digest(user: CurrentUser, source: str | None = None, topic: str | None = Non
 @router.post("/digest/texts")
 def digest_texts(request: PaperIds, user: CurrentUser) -> dict:
     """Write the missing headlines and summaries of these papers (the ids GET /digest gave), if
-    they are of the latest day."""
-    return {"written": write_texts(search_client.get_items(of_latest_day(request.ids)))}
+    the front page can show them."""
+    return {"written": write_texts(search_client.get_items(in_window(request.ids)))}
 
 
 @router.get("/saved")

@@ -9,13 +9,14 @@ import MoreLess from "./MoreLess";
 import PaperFigure from "./PaperFigure";
 import SaveButton from "./SaveButton";
 import { capitalized, noun } from "@/lib/format";
-import { metaLine, paperHref } from "./format";
+import { fromDay, metaLine, paperHref } from "./format";
 
-export default function LeadStory({ item }) {
+// today: the front page's day, so an older pick says which day it is from.
+export default function LeadStory({ item, today }) {
   const hasFigure = Boolean(item.figures?.[0]?.url);
   const headline = (
     <div className="flex flex-col gap-3">
-      <p className="text-meta text-grey">Top pick for you. {metaLine(item)}</p>
+      <p className="text-meta text-grey">Top pick for you. {fromDay(item, today)}{metaLine(item)}</p>
       <h2 className="font-serif text-headline font-semibold leading-tight text-balance">
         <Link href={paperHref(item)} className="text-ink no-underline hover:text-blue">
           <MathText text={item.headline} />

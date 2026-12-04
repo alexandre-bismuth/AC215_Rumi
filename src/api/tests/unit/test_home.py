@@ -85,6 +85,11 @@ def test_the_front_page_counts_sources_and_topics_then_filters(ada_with_profile)
     assert [c.kind for c in home.front_page(ADA, source="openai").relevant] == ["announcement"]
 
 
+def test_the_front_page_sends_no_hot_score(ada_with_profile):
+    """With few readers, an item's hot score could tell one reader what another saved."""
+    assert all("hot" not in card for card in home.front_page(ADA).model_dump()["relevant"])
+
+
 def test_no_texts_are_pending_without_gemini(ada_with_profile):
     assert home.front_page(ADA).texts_pending == []
 
