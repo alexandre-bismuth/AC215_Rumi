@@ -106,8 +106,8 @@ export default function Landing() {
         <h2 className="font-serif text-headline font-normal leading-tight">Your own front page, every morning.</h2>
         <p className="max-w-prose text-body text-grey">
           Describe your research in a few sentences, pick your topics, and Rumi ranks each day’s
-          papers against them. Ask about any paper and save the ones you want to keep. A weekly
-          email is coming soon.
+          papers against them. Ask about any paper and save the ones you want to keep. An email on
+          Mondays and Fridays is coming soon.
         </p>
         <Button href="/signin" variant="secondary">Build my digest</Button>
       </section>

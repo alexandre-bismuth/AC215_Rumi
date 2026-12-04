@@ -85,7 +85,7 @@ test.describe("onboarding flows", () => {
     const chip = page.getByRole("button", { name: /^Symplectic geometry/ });
     await expect(chip).toHaveAttribute("aria-pressed", wasPicked ? "false" : "true");
 
-    await page.getByLabel("Email me my top papers each week").check();
+    await page.getByLabel("Email me my top papers on Mondays and Fridays").check();
     await page.getByRole("button", { name: "Build my front page" }).click();
     await expect(page).toHaveURL(/\/$/, { timeout: 30_000 }); // the front page can take a while to build
   });

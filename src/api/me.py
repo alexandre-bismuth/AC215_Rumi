@@ -1,12 +1,13 @@
 """The signed-in user's account: their preferences, and deleting everything Rumi keeps about them.
 
-Preferences (the weekly email and the time zone) are columns on users, so a user has them from
-their first sign-in, before any profile. The account page (/account) reads and changes them.
+Preferences (the email on Mondays and Fridays, its time, and the time zone) are columns on users,
+so a user has them from their first sign-in, before any profile. The account page (/account)
+reads and changes them.
 """
 
 import logging
 from datetime import time
-from typing import Annotated, Literal
+from typing import Annotated
 
 import accounts
 import chat
@@ -22,11 +23,11 @@ from users import get_current_user
 log = logging.getLogger("me")
 router = APIRouter()
 CurrentUser = Annotated[User, Depends(get_current_user)]
-Day = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 # The columns, added to the users table accounts.py creates. It already exists wherever the API
 # has run, so CREATE TABLE IF NOT EXISTS can't add them: they are added once, when the first one
-# is missing. Users from before keep the weekly-email choice and time zone of their profile.
+# is missing. Users from before keep the weekly-email choice and time zone of their profile. The
+# email goes on Mondays and Fridays now: email_day stays, no longer read or written.
 COLUMNS = """
 DO $$ BEGIN
 IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
@@ -46,25 +47,23 @@ END IF;
 END $$;
 """
 
-GET = "SELECT weekly_email, email_day, email_time, timezone FROM users WHERE user_id = %s"
+GET = "SELECT weekly_email, email_time, timezone FROM users WHERE user_id = %s"
 
 # A change sends only some fields: the others are NULL here, and coalesce keeps their value.
 SAVE = """
 UPDATE users SET weekly_email = coalesce(%(weekly_email)s, weekly_email),
-                 email_day = coalesce(%(email_day)s, email_day),
                  email_time = coalesce(%(email_time)s, email_time),
                  timezone = coalesce(%(timezone)s, timezone)
 WHERE user_id = %(user_id)s
-RETURNING weekly_email, email_day, email_time, timezone
+RETURNING weekly_email, email_time, timezone
 """
 
 
 class Preferences(BaseModel):
-    """The weekly email (whether, which day, what time) and the user's time zone. The defaults
-    are a new user's, as in the columns above."""
+    """The email on Mondays and Fridays (whether, what time) and the user's time zone. The
+    defaults are a new user's, as in the columns above."""
 
     weekly_email: bool = False
-    email_day: Day = "monday"
     email_time: time = time(8, 30)  # sent and shown as "08:30"
     timezone: str = "UTC"  # e.g. "America/New_York"
 

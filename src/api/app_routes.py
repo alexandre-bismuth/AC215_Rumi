@@ -10,6 +10,7 @@ them, and every copy of the API sees the same ones.
 import logging
 import os
 import re
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
@@ -30,8 +31,8 @@ from users import get_current_user, sign_in_required
 log = logging.getLogger("app")
 router = APIRouter()
 
-# How many of the reader's front-page picks the weekly email shows. A fixed number for now; later
-# the list length varies with the ranking's scores, between a minimum and a maximum.
+# How many picks the email shows at most. A fixed number for now; later the list length varies
+# with the ranking's scores, between a minimum and a maximum.
 DIGEST_SIZE = 5
 # Where the email's "Read in Rumi" links point.
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
@@ -122,15 +123,19 @@ def get_profile(user: CurrentUser) -> Profile:
     return profile
 
 
-def build_digest(user: User) -> list[home.Card]:
-    """The weekly email's items: the reader's front page (home.py), its first DIGEST_SIZE picks,
-    with the texts already written (else the title and the abstract's first sentence). "Must see"
-    is left out while it is the example papers (search_client.must_see)."""
-    return home.front_page(user).relevant[:DIGEST_SIZE]
+def build_digest(user: User, after: date | None, through: date | None) -> list[home.Card]:
+    """The email's items, and its preview's: the reader's DIGEST_SIZE best picks of the editions
+    after `after` (the newest their last email covered) up to `through` (search_client.since),
+    with the texts already written (else the title and the abstract's first sentence)."""
+    profile = accounts.get_profile(user.id)
+    if profile is None:
+        return []
+    return home.cards(user, search_client.since(profile.interests, user.id, after, through,
+                                                DIGEST_SIZE))  # fmt: skip
 
 
 def email_html(items: list[home.Card], unsubscribe_url: str | None = None) -> str:
-    """The weekly email as HTML. The preview has no unsubscribe link: its footer points to the
+    """The email as HTML. The preview has no unsubscribe link: its footer points to the
     account page only."""
     return templates.get_template("weekly_email.html").render(
         items=items, app_url=APP_URL, unsubscribe_url=unsubscribe_url
@@ -175,8 +180,8 @@ def take_back_feedback(item_id: str, user: CurrentUser) -> None:
 
 @router.get("/email/preview", response_class=HTMLResponse)
 def email_preview(user: CurrentUser) -> str:
-    """The weekly email as HTML, for the in-app preview: what the reader would get now."""
-    return email_html(build_digest(user))
+    """The email as HTML, for the in-app preview: what the reader would get now."""
+    return email_html(build_digest(user, *search_client.unsent(user.id)))
 
 
 class Unsubscribe(BaseModel):

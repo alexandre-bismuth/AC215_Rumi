@@ -106,8 +106,8 @@ export default function TopicPicker({ picks }) {
           className="mt-1 size-4 shrink-0 accent-ink"
         />
         <span>
-          Email me my top papers each week
-          <span className="block text-meta text-grey">You can choose the day and time in your account.</span>
+          Email me my top papers on Mondays and Fridays
+          <span className="block text-meta text-grey">You can choose the time in your account.</span>
         </span>
       </label>
 

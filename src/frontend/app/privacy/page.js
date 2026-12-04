@@ -17,7 +17,7 @@ export default function PrivacyPage() {
           <li><strong>Your research:</strong> the description you write, the topics you follow, and the text of the sources you add (below), never the files themselves.</li>
           <li><strong>What you do in Rumi:</strong> the papers you save, “More like this” and “Less like this”, and your chats about papers.</li>
           <li><strong>Gemini features:</strong> whether you asked for them and our answer, and what each Gemini call cost (its token counts and price, never its text).</li>
-          <li><strong>Your settings:</strong> the weekly email (on or off, the day, the time) and your time zone.</li>
+          <li><strong>Your settings:</strong> the twice-weekly email (on or off, the time) and your time zone.</li>
         </ul>
         <p>Rumi has no ads, no analytics and no trackers, and sells nothing.</p>
       </Part>
@@ -50,7 +50,7 @@ export default function PrivacyPage() {
             you: an approved account gets $10 of Gemini, which we pay for, and they turn off once
             it is used.
           </li>
-          <li>To send you the weekly email, only if you turn it on. Rumi doesn’t send it yet.</li>
+          <li>To send you the twice-weekly email, only if you turn it on. Rumi doesn’t send it yet.</li>
         </ul>
         <p>
           Only you see your data in the app. The students who run Rumi can reach the database to

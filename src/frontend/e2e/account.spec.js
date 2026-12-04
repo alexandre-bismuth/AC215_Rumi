@@ -15,19 +15,20 @@ async function openAccount(page, reload = false) {
 test("the account page shows each part", async ({ page }) => {
   await page.goto("/account");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Account");
-  for (const part of ["Your research", "Weekly email", "Delete my data"]) {
+  for (const part of ["Your research", "Twice-weekly email", "Delete my data"]) {
     await expect(page.getByRole("region", { name: part })).toBeVisible();
   }
 });
 
-test("the weekly email can be set with the keyboard", async ({ page }) => {
+test("the email can be set with the keyboard", async ({ page }) => {
   await openAccount(page);
-  const on = page.getByRole("checkbox", { name: /Send me a weekly email/ });
+  const on = page.getByRole("checkbox", { name: /Email me my best papers/ });
   await on.focus();
   if (await on.isChecked()) await page.keyboard.press("Space"); // start from off
-  await expect(page.getByLabel("Day")).toBeDisabled();
+  const time = page.getByLabel("Time", { exact: true });
+  await expect(time).toBeDisabled();
   await page.keyboard.press("Space");
   await expect(on).toBeChecked();
   await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Day")).toBeFocused(); // no day or time while off; both once on
+  await expect(time).toBeFocused(); // reachable once the email is on
 });

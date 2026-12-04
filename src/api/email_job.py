@@ -7,7 +7,7 @@
 Standard library only, so a deploy can run it without the api's packages. The job runs on the
 api's image, so it sends with the code the site runs. It:
 - runs as rumi-weekly-email, which may only reach rumi-db, read its password and Resend's key,
-  and call embed (a followed area's topics are embedded the first time a front page needs them);
+  and call embed (only if a reader's profile vector is missing);
 - reaches rumi-db as the api does: the Cloud SQL socket, the password as the file search.py reads;
 - tries once: the next run, 15 minutes later, is the retry.
 """

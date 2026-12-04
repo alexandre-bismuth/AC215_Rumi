@@ -19,7 +19,7 @@ test("a paper address that isn't a paper's id is an unknown page", async ({ requ
 
 test("the email preview is sandboxed and fits a phone's screen", async ({ page, isMobile }) => {
   await page.goto("/email");
-  const frame = page.getByTitle("Weekly email");
+  const frame = page.getByTitle("Twice-weekly email");
   await expect(frame).toHaveAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
   const link = frame.contentFrame().getByRole("link").first();
   await expect(link).toHaveAttribute("target", "_blank");

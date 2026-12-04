@@ -1,4 +1,4 @@
-"""The weekly email: who gets it now, and sending it through Resend's HTTP API.
+"""The email, on Mondays and Fridays: who gets it now, and sending it through Resend's HTTP API.
 
     python weekly_email.py                                   # one run: send to the readers due now
     python weekly_email.py --now 2026-12-07T13:30:00+00:00   # as if it were then (a dry run, a test)
@@ -30,37 +30,45 @@ RESEND_URL = os.environ.get("RESEND_URL", "https://api.resend.com")  # tests poi
 SENDER = os.environ.get("EMAIL_FROM", "Rumi <weekly@mail.getrumi.me>")
 APP_URL = app_routes.APP_URL  # where links point
 # Resend's free plan sends 100 emails a day: a run takes half at most, so one run can't spend the
-# whole day's, and it ends well inside the job's time limit (~1 s a reader).
+# whole day's.
 PER_RUN = 50
-STOP_AFTER = 8 * 60  # seconds: no new reader after this, inside the job's 10 minutes (email_job.py)
-SENT_WITHIN = timedelta(days=6)  # a reader sent this recently already had this week's email
+# Seconds: no new reader after this. A reader's email takes up to ~1.8 min more (a search per
+# edition, up to 8 at 10 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).
+STOP_AFTER = 7 * 60
+# A reader sent this recently already had this send day's email. A reader who changes time zone
+# can meet the same calendar day again for up to 50 hours (Kiritimati is UTC+14, Pago Pago UTC-11);
+# Monday's and Friday's emails are 3 days apart: a new time of day delays one by 2.5 hours at most.
+SENT_WITHIN = timedelta(hours=50)
 STALE_AFTER = timedelta(days=7)  # an older newest edition is nothing to send
 
 # Readers due at %(now)s, never sent first, then the longest waiting. "AT TIME ZONE" turns the run's
 # time into the reader's local time; a zone Postgres doesn't know counts as UTC, so one bad row
-# can't stop the query. to_char's day names are English, as email_day stores them.
+# can't stop the query. to_char's day names are English. users.email_day is no longer read.
 DUE_SQL = """
 WITH known AS (SELECT name FROM pg_timezone_names)
-SELECT user_id, email, last_email_at, (%(now)s AT TIME ZONE tz)::date AS local_day
-FROM (SELECT u.*, p.last_email_at, coalesce(k.name, 'UTC') AS tz
+SELECT user_id, email, last_email_at, last_email_edition,
+       (%(now)s AT TIME ZONE tz)::date AS local_day
+FROM (SELECT u.*, p.last_email_at, p.last_email_edition, coalesce(k.name, 'UTC') AS tz
       FROM users u JOIN profiles p USING (user_id) LEFT JOIN known k ON k.name = u.timezone
       WHERE u.weekly_email AND p.embedding_model = %(model)s) r
-WHERE rtrim(to_char(%(now)s AT TIME ZONE tz, 'day')) = email_day
+WHERE rtrim(to_char(%(now)s AT TIME ZONE tz, 'day')) IN ('monday', 'friday')
   AND (%(now)s AT TIME ZONE tz)::time >= email_time
   AND (last_email_at IS NULL OR last_email_at < %(now)s - %(within)s)
-  AND (last_email_at IS NULL OR date_trunc('week', last_email_at AT TIME ZONE tz)
-                                < date_trunc('week', %(now)s AT TIME ZONE tz))
   AND (%(only)s::text IS NULL OR user_id = %(only)s)
 ORDER BY last_email_at NULLS FIRST, user_id
 """
 # Compare and set: the claim holds only if nobody changed last_email_at since it was read. Of two
 # runs at once, the second waits for the first's update, sees the new value and claims nothing.
+# The email covers the editions after the last one's, up to the newest loaded now: an edition
+# loaded later is the next email's (search_client.since).
 CLAIM_SQL = """
-UPDATE profiles SET last_email_at = %(now)s
+UPDATE profiles SET last_email_at = %(now)s, last_email_edition = (SELECT max(day) FROM items)
 WHERE user_id = %(user)s AND last_email_at IS NOT DISTINCT FROM %(before)s
+RETURNING last_email_edition AS through
 """
 RELEASE_SQL = """
-UPDATE profiles SET last_email_at = %(before)s WHERE user_id = %(user)s AND last_email_at = %(now)s
+UPDATE profiles SET last_email_at = %(before)s, last_email_edition = %(edition)s
+WHERE user_id = %(user)s AND last_email_at = %(now)s
 """
 # The reader's unsubscribe token, made the first time: 32 random bytes.
 TOKEN_SQL = """
@@ -75,15 +83,18 @@ def due(now: datetime, only: str | None = None) -> list[dict]:
         return conn.execute(DUE_SQL, params).fetchall()
 
 
-def claim(reader: dict, now: datetime) -> bool:
+def claim(reader: dict, now: datetime) -> dict | None:
+    """The claim, with the newest edition the email covers ("through"); None if another run has
+    the reader."""
     with search.connect() as conn:
         params = {"now": now, "user": reader["user_id"], "before": reader["last_email_at"]}
-        return conn.execute(CLAIM_SQL, params).rowcount == 1
+        return conn.execute(CLAIM_SQL, params).fetchone()
 
 
 def release(reader: dict, now: datetime) -> None:
     with search.connect() as conn:
-        params = {"now": now, "user": reader["user_id"], "before": reader["last_email_at"]}
+        params = {"now": now, "user": reader["user_id"], "before": reader["last_email_at"],
+                  "edition": reader["last_email_edition"]}  # fmt: skip
         conn.execute(RELEASE_SQL, params)
 
 
@@ -98,25 +109,25 @@ def unsubscribe_query(user_id: str) -> str:
 
 def plain_text(items: list, unsubscribe: str) -> str:
     """The email's plain-text part, beside the HTML, for clients that show text only."""
-    parts = ["Your week in research: your top picks on Rumi's front page today."]
+    parts = ["New in your research: your best picks since your last email."]
     plain = app_routes.plain_math
     for item in items:
         link = APP_URL + app_routes.item_path(item.id)
         parts.append(f"{plain(item.headline)}\n{plain(item.summary)}\n{link}")
-    parts.append(f"Unsubscribe: {unsubscribe}\nChange the day: {APP_URL}/account#email")
+    parts.append(f"Unsubscribe: {unsubscribe}\nChange the time: {APP_URL}/account#email")
     return "\n\n".join(parts) + "\n"
 
 
 def send(client: httpx.Client, key: str, reader: dict, items: list) -> str:
     """Send one reader's email: "sent", "failed" (a later run tries again), "refused" (Resend
-    refused this email: not again this week) or "stop" (nothing more can be sent: the run ends)."""
+    refused this email: not again that day) or "stop" (nothing more can be sent: the run ends)."""
     query = unsubscribe_query(reader["user_id"])
     link = f"{APP_URL}/unsubscribe{query}"
     day: date = reader["local_day"]
     body = {
         "from": SENDER,
         "to": [reader["email"]],
-        "subject": f"Your week in research, {day:%B} {day.day}",
+        "subject": f"New in your research, {day:%B} {day.day}",
         "html": app_routes.email_html(items, link),
         "text": plain_text(items, link),
         # One click (RFC 8058): the mail client posts to the link, with no page in between.
@@ -167,7 +178,8 @@ def run(now: datetime, key: str | None, client: httpx.Client | None = None,
         log.info("%d due, none sent: the newest edition is from %s", len(readers), newest)
         return 0
     if not key:
-        pages = [(r, app_routes.build_digest(User(id=r["user_id"], email=r["email"])))
+        pages = [(r, app_routes.build_digest(User(id=r["user_id"], email=r["email"]),
+                                             *search_client.unsent(r["user_id"])))
                  for r in readers]  # fmt: skip
         ready = [r["user_id"] for r, items in pages if items]
         log.info("dry run, no RESEND_API_KEY: %d due, %d would get one: %s", len(readers),
@@ -180,12 +192,14 @@ def run(now: datetime, key: str | None, client: httpx.Client | None = None,
     for reader in readers:  # an empty page isn't an email: it doesn't count toward PER_RUN
         if counts["sent"] + counts["failed"] >= PER_RUN or time.monotonic() > deadline:
             break  # the rest wait for the next run
-        if not claim(reader, now):
+        claimed = claim(reader, now)
+        if claimed is None:
             counts["taken"] += 1  # another run has it
             continue
         outcome = "failed"
         try:
-            items = app_routes.build_digest(User(id=reader["user_id"], email=reader["email"]))
+            user = User(id=reader["user_id"], email=reader["email"])
+            items = app_routes.build_digest(user, reader["last_email_edition"], claimed["through"])
             outcome = send(client, key, reader, items) if items else "empty"
         except Exception as error:  # noqa: BLE001 - this reader only: the others still get theirs
             log.warning("no email for %s: %s", reader["user_id"], type(error).__name__)

@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     interests       text NOT NULL CHECK (char_length(interests) BETWEEN 1 AND 2000),
     weekly_email    boolean NOT NULL DEFAULT true,
     timezone        text NOT NULL DEFAULT 'UTC',    -- IANA name, e.g. "America/New_York"
-    last_email_at   timestamptz,                    -- when the last weekly email was sent
+    last_email_at   timestamptz,                    -- when the last email was sent
     -- The interests embedded (1024 numbers, as chunks.embedding), and the model revision that
     -- did it: once the model is retrained, a vector from another revision is stale.
     embedding       vector(1024),
@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS profiles (
 -- Profiles made before interests_at keep NULL there, read as updated_at (VOTE_MEANS).
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS interests_at timestamptz;
 ALTER TABLE profiles ALTER COLUMN interests_at SET DEFAULT now();
+-- The newest edition (its day) the last email covered: the next covers the editions after it
+-- (weekly_email.py).
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS last_email_edition date;
 
 -- Each user's latest 👍/👎 on each paper: the ranking model's training labels.
 CREATE TABLE IF NOT EXISTS feedback (

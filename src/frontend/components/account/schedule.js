@@ -1,9 +1,5 @@
-// The weekly email's days and times, as the API stores them ("monday", "08:30") and as people
-// read them ("Monday", "8:30 AM"). Used by the account page and the email preview.
-
-export const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-
-export const dayLabel = (day) => day[0].toUpperCase() + day.slice(1);
+// The email's times, as the API stores them ("08:30") and as people read them ("8:30 AM"). Used
+// by the account page and the email preview.
 
 // "08:30" → "8:30 AM"
 export function timeLabel(value) {

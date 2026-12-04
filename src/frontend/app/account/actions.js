@@ -13,13 +13,11 @@ const ERRORS = {
 };
 const failed = (error) => ERRORS[error.status] ?? ERRORS[0];
 
-// The weekly email and the time zone (PATCH /me/preferences). A disabled field isn't sent with the
-// form (the day and time while the email is off): the API then keeps its saved value.
+// The email and the time zone (PATCH /me/preferences). A disabled field isn't sent with the form
+// (the time while the email is off): the API then keeps its saved value.
 export async function savePreferences(previous, formData) {
   const change = { weekly_email: formData.get("weekly_email") === "on", timezone: formData.get("timezone") };
-  for (const name of ["email_day", "email_time"]) {
-    if (formData.has(name)) change[name] = formData.get(name);
-  }
+  if (formData.has("email_time")) change.email_time = formData.get("email_time");
   try {
     return { saved: await apiPatch("/me/preferences", change) };
   } catch (error) {

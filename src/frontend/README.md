@@ -12,7 +12,7 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 | `/saved` | Saved | The papers the user saved, last saved first |
 | `/search?q=…` | Search | Papers by title, author or topic, over every day Rumi has read |
 | `/items/<id>`, e.g. `/items/arxiv:2506.05176` | The paper | The paper, why it's here, its summary and abstract, More like this / Less like this, its discussion on other sites when it has one, related papers, and "Ask Rumi", its chat |
-| `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
+| `/email` | Email preview | The email of Mondays and Fridays, as it would look now, rendered by the API, at email width |
 | `/admin` | Gemini requests | Admins only (the API's `ADMIN_UIDS`): the requests for the invite-only Gemini features, with Approve and Decline, and what each approved user has spent. Users ask on `/welcome`, `/account` or a paper's page (`components/gemini/`) |
 
 The footer says so when the API doesn't answer on `GET /health`, and nothing while it does. 👍/👎 show the vote the API has saved, so a reload keeps it. The top bar shows who is signed in, with "Sign out".

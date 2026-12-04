@@ -24,7 +24,7 @@ test("the sign-in page says what Rumi keeps, and links to privacy and terms", as
   await expect(page.getByRole("heading", { name: "What Rumi keeps" })).toBeVisible();
 });
 
-for (const [path, title] of [["/privacy", "Privacy"], ["/terms", "Terms"], ["/about", "About"], ["/account", "Account"], ["/email", "Weekly email"]]) {
+for (const [path, title] of [["/privacy", "Privacy"], ["/terms", "Terms"], ["/about", "About"], ["/account", "Account"], ["/email", "Twice-weekly email"]]) {
   test(`${path} has its own title`, async ({ page }) => {
     await page.goto(path);
     await expect(page).toHaveTitle(`${title} | Rumi`);

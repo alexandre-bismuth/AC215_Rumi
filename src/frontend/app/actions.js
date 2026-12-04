@@ -34,7 +34,7 @@ function sitePath(next) {
 
 const SIGN_IN_ERRORS = {
   401: "Rumi couldn't check this sign-in. Try again.",
-  403: "This account gave Rumi no email address, which the weekly email needs. Use the other provider, or add an email to this account.",
+  403: "This account gave Rumi no email address, which the twice-weekly email needs. Use the other provider, or add an email to this account.",
 };
 
 // The API checks the token (GET /me), and only a token it accepts is kept. Returns its status.
