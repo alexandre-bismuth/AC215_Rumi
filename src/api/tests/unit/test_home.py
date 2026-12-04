@@ -8,6 +8,8 @@ import invites
 import llm
 import pytest
 import search_client
+from fastapi.testclient import TestClient
+from main import app
 from models import Item, Profile, User
 
 ADA = User(id="uid-ada", email="ada@example.com")
@@ -98,7 +100,9 @@ def test_texts_are_pending_for_picks_without_them(ada_with_profile, monkeypatch)
     monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
     ada_with_profile.texts["arxiv:2506.05176"] = ("Written", "Already.")
     pending = home.front_page(ADA).texts_pending
-    assert len(pending) == 5 and "arxiv:2506.05176" not in pending
+    # Four papers: the example announcement's lead (70 characters) is too short to write from.
+    assert len(pending) == 4 and "arxiv:2506.05176" not in pending
+    assert all(i.startswith("arxiv:") for i in pending)
 
 
 def test_saved_picks_say_so(ada_with_profile):
@@ -214,25 +218,6 @@ def test_an_announcement_gets_its_headline_summary_and_takeaways(fake_home, monk
     assert home.cards(ADA, [paper()])[0].takeaways == []
 
 
-def test_an_announcement_written_as_a_paper_gets_its_takeaways(ada_with_profile, monkeypatch):
-    """Texts written before announcements had their own prompt: a headline and a summary only."""
-    news = announcement()
-    ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
-    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN))
-    assert home.write_texts([news]) == 1
-    assert ada_with_profile.texts[news.id][2] == ["One.", "Two.", "Three.", "Four."]
-    assert home.write_texts([news]) == 0  # done now
-
-
-def test_an_announcement_without_takeaways_is_pending(ada_with_profile, monkeypatch):
-    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
-    news = next(i for i in search_client.search("x", 13) if i.kind == "announcement")
-    ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
-    assert news.id in home.front_page(ADA).texts_pending
-    ada_with_profile.texts[news.id] += (["One.", "Two.", "Three."],)
-    assert news.id not in home.front_page(ADA).texts_pending
-
-
 def test_nothing_is_written_from_a_short_text(fake_home, monkeypatch):
     monkeypatch.setattr(llm, "generate", lambda *a, **k: pytest.fail("Gemini was called"))
     assert home.write_announcement(announcement(text="x" * 499)) == 0
@@ -295,9 +280,7 @@ def test_a_rejected_answer_is_paid_for_at_most_twice(ada_with_profile, monkeypat
     for _ in range(10):
         home.write_texts([news])
     assert len(calls) == home.TEXT_TRIES and ada_with_profile.claims == {}
-    monkeypatch.setattr(
-        search_client, "front", lambda *a, **k: (search_client._days(), [(news, 0.7, 0.0)])
-    )
+    monkeypatch.setattr(search_client, "front", lambda *a, **k: (search_client._days(), [news]))
     assert news.id not in home.front_page(ADA).texts_pending
 
 
@@ -353,6 +336,48 @@ def test_each_announcement_is_claimed_just_before_its_call(fake_home, monkeypatc
     monkeypatch.setattr(llm, "generate", gemini)
     home.write_texts(news)
     assert len(asked) == 3 and set(fake_home.texts) == {a.id for a in news}
+
+
+def test_short_announcements_neither_take_the_cap_nor_stay_pending(ada_with_profile, monkeypatch):
+    """Four announcements too short to write from, ahead of a long one: the long one is written,
+    and the short ones leave texts_pending."""
+    calls = []
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: calls.append(1) or json.dumps(WRITTEN))
+    monkeypatch.setattr(llm, "available", lambda use, user_id=None: True)
+    short = [announcement(f"openai:s{n}", text="Short.") for n in range(4)]
+    long = announcement("openai:long")
+    assert home.write_texts([*short, long]) == 1 and len(calls) == 1
+    monkeypatch.setattr(search_client, "front",
+                        lambda *a, **k: (search_client._days(), [*short, announcement("openai:x")]))  # fmt: skip
+    assert home.front_page(ADA).texts_pending == ["openai:x"]
+
+
+def test_failures_are_read_once_and_again_after_the_claim(fake_home, monkeypatch):
+    """One read for the whole request, then one per call once it holds its claim: a load that
+    overlapped another's second rejection doesn't pay a third try."""
+    reads = []
+    real = home.failed
+    monkeypatch.setattr(home, "failed", lambda ids: reads.append(list(ids)) or real(ids))
+    calls = []
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: calls.append(1) or "")
+    home.write_texts([paper(f"arxiv:{n}") for n in range(13)])
+    assert len(reads) == 2  # the request's, then the papers' call's after its claim
+    free = home.claim
+
+    def claim_after_the_other_load_failed(item_ids, owner):
+        fake_home.failures["openai:news"] = home.TEXT_TRIES  # its second rejection, meanwhile
+        return free(item_ids, owner)
+
+    monkeypatch.setattr(home, "claim", claim_after_the_other_load_failed)
+    calls.clear()
+    assert home.write_texts([announcement()]) == 0 and calls == []
+
+
+def test_the_item_page_sends_an_announcements_takeaways(ada_with_profile):
+    news = next(i for i in search_client.search("x", 13) if i.kind == "announcement")
+    ada_with_profile.texts[news.id] = ("Headline", "Summary.", ["One.", "Two.", "Three."])
+    card = TestClient(app).get(f"/items/{news.id}").json()
+    assert card["takeaways"] == ["One.", "Two.", "Three."]
 
 
 def test_one_post_writes_at_most_four_announcements(fake_home, monkeypatch):

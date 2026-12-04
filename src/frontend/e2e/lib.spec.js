@@ -43,7 +43,9 @@ test("prices aren't math, math is", () => {
   expect(math("Evo$^2$ at $\\sim$10 ms, $x$ and $y$")).toBe(4);
   expect(math("Priced at $3/$15 per million tokens, or $0.0025-$0.298 per clip")).toBe(0);
   expect(math("$\\pm$3%, $>$90%, $2^{10}$ and $32$--$52%$")).toBe(5); // a digit after math
-  expect(math("Costs \\$1.50 per hour and runs 2$\\times$ faster")).toBe(1); // \\$ is a dollar
+  const priced = MathText({ text: "Costs \\$1.50 per hour and runs 2$\\times$ faster" });
+  expect(priced[0]).toBe("Costs $1.50 per hour and runs 2"); // \\$ shows as a dollar
+  expect(priced.filter((part) => typeof part !== "string")).toHaveLength(1);
 });
 
 test("a huge LaTeX box is capped", () => {

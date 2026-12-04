@@ -45,12 +45,6 @@ def test_a_big_hacker_news_discussion_stays_on_mondays_page():
     assert hot(Signals(likes=3, replies=0, sources=0), age) < ranking.HOT_MIN  # under ENGAGED
 
 
-def test_an_announcements_type_adds_its_prior(monkeypatch):
-    monkeypatch.setattr(ranking, "TYPE_PRIOR", {"release": 1.0})
-    assert hot(Signals(type="release"), 0) == 1.0
-    assert hot(Signals(type="statement"), 0) == 0.0
-
-
 def test_an_item_from_the_future_is_as_new_as_today():
     assert hot(Signals(likes=5), -1) == hot(Signals(likes=5), 0)
 

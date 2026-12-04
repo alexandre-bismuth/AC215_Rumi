@@ -92,8 +92,7 @@ END $$;
 -- after TEXT_TRIES, no call is made for it again and it keeps its fallback texts.
 CREATE TABLE IF NOT EXISTS item_text_failures (
     item_id   text PRIMARY KEY,
-    failures  int NOT NULL,
-    failed_at timestamptz NOT NULL DEFAULT now()
+    failures  int NOT NULL
 );
 
 -- The papers whose texts a call to Gemini is writing now, so two pages opened at once don't pay
@@ -279,17 +278,11 @@ FAILED_SQL = "SELECT item_id FROM item_text_failures WHERE item_id = ANY(%s) AND
 FAILURE_SQL = """
 INSERT INTO item_text_failures (item_id, failures) SELECT unnest(%s::text[]), 1
 ON CONFLICT (item_id) DO UPDATE
-SET failures = item_text_failures.failures + 1, failed_at = now()
+SET failures = item_text_failures.failures + 1
 """
-# An announcement's texts, over a paper's kind of texts (headline and summary only), never over
-# its own.
 ANNOUNCEMENT_TEXTS_SQL = """
 INSERT INTO item_texts (item_id, headline, summary, takeaways, model)
-VALUES (%s, %s, %s, %s, %s)
-ON CONFLICT (item_id) DO UPDATE
-SET headline = EXCLUDED.headline, summary = EXCLUDED.summary, takeaways = EXCLUDED.takeaways,
-    model = EXCLUDED.model, created_at = now()
-WHERE item_texts.takeaways IS NULL
+VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
 """
 # An announcement's text: its chunks, in order (its body; `abstract` holds only its lead).
 BODY_SQL = "SELECT text FROM chunks WHERE item_id = %s ORDER BY ord"
@@ -387,11 +380,6 @@ def delete_user(conn, user_id: str) -> None:
     conn.execute("DELETE FROM saved WHERE user_id = %s", (user_id,))
 
 
-def _exists(conn, table: str) -> bool:
-    """Whether a table exists: lane A's topics tables may not, yet."""
-    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
-
-
 def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
     """The written headline and summary of these papers, by id; papers without are left out."""
     with retrieval.connect() as conn:
@@ -421,6 +409,12 @@ def body(item: Item) -> str:
     return "\n\n".join(chunks) or item.abstract
 
 
+def writable(items: list[Item]) -> list[Item]:
+    """The announcements among these with enough text for Gemini (ANNOUNCEMENT_MIN_CHARS)."""
+    return [i for i in items
+            if i.kind == "announcement" and len(body(i)) >= ANNOUNCEMENT_MIN_CHARS]  # fmt: skip
+
+
 def saved_ids(user_id: str, item_ids: list[str] | None = None) -> list[str]:
     """The papers the user saved, newest first: all of them, or those among item_ids."""
     with retrieval.connect() as conn:
@@ -442,8 +436,7 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
 
 def store_announcement_texts(rows: list[tuple[str, str, str, list[str]]], model: str) -> None:
     """Keep written (id, headline, summary, takeaways) rows of announcements. One written
-    meanwhile keeps its first texts; one written as a paper's, before announcements had their
-    own, is replaced."""
+    meanwhile keeps its first texts."""
     with retrieval.connect() as conn:
         for row in rows:
             conn.execute(ANNOUNCEMENT_TEXTS_SQL, (*row, model))
@@ -514,7 +507,7 @@ def unsave_paper(user_id: str, item_id: str) -> None:
 def followed_topics(user_id: str) -> list[Topic]:
     """The topics the user follows, by name; none while lane A's tables don't exist."""
     with retrieval.connect() as conn:
-        if not _exists(conn, "user_topics"):
+        if not ranking.exists(conn, "user_topics"):
             return []
         return [Topic(**row) for row in conn.execute(FOLLOWED_SQL, (user_id,))]
 
@@ -559,7 +552,7 @@ def matching_ids(q: str) -> list[str]:
     like = "%" + re.sub(r"([%_\\])", r"\\\1", q) + "%"  # q's own % and _ are not wildcards
     params = {"q": q, "like": like, "min": TOPIC_MIN_SCORE, "limit": SEARCH_LIMIT}
     with retrieval.connect() as conn:
-        topics = SEARCH_TOPICS if _exists(conn, "topics") else ""
+        topics = SEARCH_TOPICS if ranking.exists(conn, "topics") else ""
         return [row["item_id"] for row in conn.execute(SEARCH_SQL.format(topics=topics), params)]
 
 
@@ -614,7 +607,7 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
         day = (window.today or date.today()).isoformat()
     else:
         day, found = search_client.day(), []
-    picks = [item for item, _, _ in found]
+    picks = found
     followed = followed_topics(user.id)
     on = topics_on([p.id for p in picks], followed) if picks and followed else {}
     shown = cards(user, picks, on, picks=True)
@@ -626,14 +619,15 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     # The picks still showing their title as headline, which Gemini can write. The texts are
     # shared by every reader, so the platform pays for them, not this reader (invites.py): none
     # are pending once its limit for the day is spent.
-    # An announcement is also pending while it has no takeaways (texts written as a paper's). An
-    # item whose answers were rejected TEXT_TRIES times is not: it keeps its fallback.
+    # Not pending, so they keep their fallback: an item whose answers were rejected TEXT_TRIES
+    # times, and an announcement too short to write from.
     pending = []
     if llm.available("suggest", invites.PLATFORM):
-        news = announcement_texts([c.id for c in shown if c.kind == "announcement"])
-        pending = [c.id for c in shown if c.headline == c.title
-                   or (c.kind == "announcement" and c.id not in news)]  # fmt: skip
-        pending = [i for i in pending if i not in failed(pending)]
+        untitled = [c for c in shown if c.headline == c.title]
+        give_up = failed([c.id for c in untitled])
+        short = {c.id for c in untitled if c.kind == "announcement"} - {
+            c.id for c in writable(untitled)}  # fmt: skip
+        pending = [c.id for c in untitled if c.id not in give_up | short]
     if source:
         shown = [c for c in shown if c.source == source]
     if topic:
@@ -657,9 +651,11 @@ def write_texts(items: list[Item]) -> int:
     whose answers were rejected TEXT_TRIES times are left out. Returns how many items were
     written; 0 without Gemini, once the platform's limit for the day is spent, or when the calls
     fail, so the page keeps its fallbacks."""
-    todo = [i for i in items if i.id not in failed([i.id for i in items])]
+    give_up = failed([i.id for i in items])
+    todo = [i for i in items if i.id not in give_up]
     papers = [i for i in todo if i.kind != "announcement"]
-    news = [i for i in todo if i.kind == "announcement"][:ANNOUNCEMENTS_PER_POST]
+    # The cap counts only announcements Gemini can write from: short ones never block a long one.
+    news = writable(todo)[:ANNOUNCEMENTS_PER_POST]
     calls = [lambda: write_papers(papers)] if papers else []
     calls += [lambda a=a: write_announcement(a) for a in news]
     with ThreadPoolExecutor(TEXT_CALLS) as pool:
@@ -672,10 +668,10 @@ def write_papers(papers: list[Item]) -> int:
     owner = uuid.uuid4()
     claimed = claim([i.id for i in papers], owner)
     try:
-        # Read once the papers are claimed: a call that just ended kept its texts before it
-        # released them, so they are seen here.
-        written = texts(claimed)
-        todo = [i for i in papers if i.id in claimed and i.id not in written]
+        # Read once the papers are claimed: a call that just ended kept its texts, or its
+        # rejection, before it released them, so they are seen here.
+        done = set(texts(claimed)) | failed(claimed)
+        todo = [i for i in papers if i.id in claimed and i.id not in done]
         if not todo:
             return 0
         sent = [{"id": i.id, "title": i.title, "abstract": i.abstract} for i in todo]
@@ -716,8 +712,8 @@ def write_announcement(item: Item) -> int:
     if not claim([item.id], owner):
         return 0  # another call is writing it
     try:
-        if item.id in announcement_texts([item.id]):
-            return 0  # written meanwhile
+        if texts([item.id]) or failed([item.id]):
+            return 0  # written, or rejected for the last time, meanwhile
         sent = {"source": item.source, "title": item.title, "text": text[:ANNOUNCEMENT_MAX_CHARS]}
         answer = llm.generate("suggest", json.dumps(sent, ensure_ascii=False),
                               system=ANNOUNCEMENT_PROMPT, schema=ANNOUNCEMENT_SCHEMA,

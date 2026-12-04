@@ -150,13 +150,8 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 - **The window:** the newest edition and the 3 before it (`WINDOW_DAYS = 4`), and nothing older: the front page reads no older item's passages, so the database may keep passages for those editions only (it still keeps every edition's today). `search_client.front` searches today's and newer editions, each apart so no day's papers crowd out another's; of the older ones in the window, it compares only the items hot enough to stay with the profile. It keeps each item's best passage over `MIN_SCORE`.
 - **Hot**, the same for every reader, from public attention only (Rumi's own saves and 👍 are not counted: with few readers, the page would tell one reader what another did): the likes and replies of the posts about an item (`posts`, `item_links`, from `load_posts`) and the number of sites whose posts reached 5 likes and replies (`ENGAGED`), each on a log scale, divided by (1 + days since its edition). Likes, not posts: summary feeds post a lot and are liked little. Without the `posts` table (mock mode, CI, the example day) posts count zero.
 - **The order:** today's items (and newer ones), plus older ones while their hot reaches `HOT_MIN`, by relevance times (1 + `HOT_BOOST` × hot). What the reader saved or voted on before today's edition is left out; what they act on today stays until tomorrow. An older pick shows its day.
-- **"Must see"'s candidates:** `search_client.hot_top(n)`, the window's top by hot. No hot score is sent to the browser.
-- **An announcement's type** (`items.details.type`, from its source step) adds `TYPE_PRIOR[type]`; the prior is empty until data says how much a type matters.
-- **No reader data exists to fit the weights on:** each is a named choice in `ranking.py`. To see what they do, with the database and `embed` running:
-
-```bash
-uv run python ranking.py --day 2026-11-23 --profile "I study retrieval for long contexts."
-```
+- **No hot score is sent to the browser.** "Must see" can read `ranking.window_hot` when it uses hot.
+- **No reader data exists to fit the weights on:** each is a named choice in `ranking.py`.
 
 ## How `/context-search` works (`context_search.py`)
 
@@ -278,7 +273,7 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `paper.py`: related papers, from the average of each paper's chunk vectors; the discussion and its summary, kept in `item_discussions` with the ids of the posts it was written from.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
-- `ranking.py`: what today is, the days the front page covers, and the hot score: every weight and threshold in one place ([below](#the-front-page-over-several-days-rankingpy)). Run it as a script to print the window's top by hot and the page for a profile.
+- `ranking.py`: what today is, the days the front page covers, and the hot score: every weight and threshold in one place ([below](#the-front-page-over-several-days-rankingpy)).
 - `search_client.py`: where the app routes get papers. `mock` mode reads `mock_items.json`. `live` mode calls `search.search()` in-process (no HTTP hop, no timeout against `embed`'s cold start, no query in the access log), keeps each paper's best chunk, leaves out papers whose best chunk scores under 0.60 (`MIN_SCORE`), and reads its kind, source, url, abstract and category from the `items` table (papers and announcements only: other kinds are posts, which point to an item). For now, the summary and description are the start of the abstract, the reasons quote the passage closest to the profile ("Closest passage: 4 Results", also on the paper's page, from the stored profile vector), there are no figures, and "Must see" is the example papers.
 - `mock_items.json`: eight example items with real titles, authors, dates and links: seven arXiv papers (2 "Must see", 5 "Relevant to you") and one OpenAI announcement ("Relevant to you", last), which shows an item that isn't an arXiv paper. Abstracts, descriptions and reasons are placeholders.
 - `tests/`: pytest tests, in `unit/` and `integration/` ([`docs/testing.md`](../../docs/testing.md)).
