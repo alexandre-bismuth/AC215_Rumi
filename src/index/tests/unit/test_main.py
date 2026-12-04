@@ -243,7 +243,7 @@ class FakeConnection:
         sql, params, _ = self.statements[-1]
         if sql == main.EMPTY:
             return (True,)  # a new database: no chunks yet
-        return (self.labels.get(params[0]),) if sql == main.COLUMN_LABEL else None
+        return (self.labels.get(params[1]),) if sql == main.COLUMN_LABEL else None
 
     def fetchall(self):
         sql, _, _ = self.statements[-1]
@@ -328,7 +328,7 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
     assert timeout[0] == timeout_again[0] == "SET LOCAL lock_timeout = '5s'"
     assert schema == (main.SCHEMA, None, 0)
     # A new database: the first day names the live vectors' model, index's own.
-    assert label == (main.COLUMN_LABEL, ("embedding",), 0) and empty[0] == main.EMPTY
+    assert label == (main.COLUMN_LABEL, ("chunks", "embedding"), 0) and empty[0] == main.EMPTY
     assert isinstance(name_label[0], main.sql.Composed)
     # Then looks for vector columns not kept in the row, and a layout to upgrade: none here.
     assert (not_plain, old_columns) == ((main.NOT_PLAIN, None, 0), (main.COLUMN_TYPES, None, 0))
