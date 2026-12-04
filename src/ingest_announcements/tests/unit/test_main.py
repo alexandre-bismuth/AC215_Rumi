@@ -383,3 +383,31 @@ def test_saved_answers_are_tied_to_the_prompt(data, monkeypatch):
     main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=gemini)
     assert ("A new model", items("alpha")[0].text) in gemini.asked  # asked again
     assert len(gemini.asked) == 3  # with the thin page and the gone one, which it also typed
+
+
+def test_a_rerun_never_shrinks_a_loaded_day_unless_asked(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
+    before = files("alpha")
+    for saved in paths.raw_dir("alpha", DAY).glob("*.xml"):  # a fresh place, nothing saved
+        saved.unlink()
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([])  # a valid feed, but empty
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == ["alpha"]
+    assert files("alpha") == before
+    for saved in paths.raw_dir("alpha", DAY).glob("*.xml"):
+        saved.unlink()
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist(),
+                        allow_shrink=True) == []  # fmt: skip
+    assert items("alpha") == []
+
+
+def test_the_step_refuses_a_day_whose_day_before_never_ran(data, monkeypatch):
+    monkeypatch.setenv("RUMI_DAY", "2026-12-03")
+    assert main.main([]) == 2  # 12/02 never ran
+    ran = []
+    monkeypatch.setattr(main, "run_day", lambda day, allow_shrink: ran.append(day) or [])
+    assert main.main(["--first-day"]) == 0 and ran == [date(2026, 12, 3)]
+    folder = data / "manifests" / "ingest_announcements"
+    folder.mkdir(parents=True)
+    (folder / "x.json").write_text(json.dumps({"params": {"day": "2026-12-02"}}))
+    assert main.main([]) == 0

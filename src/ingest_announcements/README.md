@@ -51,7 +51,8 @@ Read on 12/03; each robots file is at the site's `/robots.txt`.
 | | Path (under `data/`) | Content |
 |---|---|---|
 | Reads | the labs' feeds, sitemap and pages | |
-| Reads | `normalized/items/<lab>/<day before>.jsonl` | what the day before showed, not shown again |
+| Reads | `normalized/items/<lab>/<day before>.jsonl`, `<day after>.jsonl` | what the day before showed, not shown again; what the day after holds, left there |
+| Reads | `manifests/ingest_announcements/` | whether the day before ran (see "Which day") |
 | Writes | `raw/<lab>/<day>/` | the feed (`feed.xml` or `sitemap.xml`) and pages (`pages/`), unchanged; `fetched.jsonl` says when each was read; `gemini.jsonl`, Gemini's answers |
 | Writes | `normalized/items/<lab>/<day>.jsonl` | one `Item` per announcement: id `<lab>:<slug>`, its `url`, its lead as `text`, `published_at` from the feed, its type in `details` (`AnnouncementDetails`: release, research or policy) |
 | Writes | `derived/chunks/<lab>/<day>.jsonl` | its text in chunks, each with a section path (its headings, or the title before the first heading) |
@@ -64,7 +65,8 @@ A lab that failed writes nothing for the day, so the files of an earlier run sta
 - its feed is missing, disallowed, or not a feed (an error page served as a success is not saved, and the next run asks again);
 - a page is unreachable after 3 tries;
 - it refuses us (401, 403). A site that starts refusing is noticed, not read as a quiet day.
-- Gemini could not type one of its posts. A customer story shown as news is worse than an announcement that arrives with a later run, which looks again (see below).
+- Gemini could not be asked (no credentials) or kept failing. A customer story shown as news is worse than an announcement that arrives with a later run, which looks again (see below).
+- its new day would lose items its day already holds (a re-run that found an empty feed, say), unless `--allow-shrink` is given.
 
 The other labs are written, and the step exits 1 at the end. A post is skipped and counted, without failing its lab, when: its page is gone (404, 410) or disallowed; its address is on another site or has no path; or it appears twice in the feed.
 
@@ -72,8 +74,8 @@ The other labs are written, and the step exits 1 at the end. A post is skipped a
 
 The posts published in the day's window (`rumi_common/days.py`: a UTC day, or the daily run's edition), **and in the window before**, unless the day before already wrote them.
 - **Late posts:** feeds date some posts before they appear. Anthropic gives only a date (read as midnight UTC), and OpenAI rounds to the hour. Without the window before, a post dated 00:00 on the day of the run but put online after it would fall between two editions.
-- **Catching up:** it also picks up a lab that failed the day before, and a post Gemini could not type.
-- **Run the days in order, once per edition.** An item is in one day's file only. A day skips what the day before already wrote, and a re-run of an older day skips what the day after already holds. Don't use the comment sources' pattern of running the day before again with `--refresh`: there is no `--refresh` here.
+- **Catching up:** it also picks up a lab that failed the day before.
+- **Run the days in order, once per edition.** The step refuses a day whose day before never ran, unless `--first-day` is given (the first day, or a gap meant): skipping a day would lose its posts for good. An item is in one day's file only. A day skips what the day before already wrote, and a re-run of an older day skips what the day after already holds. Don't use the comment sources' pattern of running the day before again with `--refresh`: there is no `--refresh` here.
 
 ## Which posts are kept
 
@@ -81,8 +83,11 @@ Customer stories, partnerships and deals, interviews and podcasts, event recaps,
 
 1. **The lab's own rules** (`labs.py`): addresses (`openai.com/business/`, Microsoft's podcasts) and the categories the lab gives the post (OpenAI's, NVIDIA's, Anthropic's).
 2. **The same rules for every lab** (`rules.py`): the title ("NVIDIA's Ian Buck: …" interviews, "recap", "appoints", "partnership", "acquires", "how to", …) and partnership verbs in the feed's own summary ("partners with", "Google and AIM launched").
-3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. **The job's account needs the Vertex AI User role before it is switched on:** without credentials every post is left out, so the feed labs write empty files, and posts older than the window before are never picked up again. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
+3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. **The job's account needs the Vertex AI User role before the job is switched on:** without credentials, every lab Gemini is asked about fails each day and writes nothing, and the step exits 1 every day. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
    - **Hugging Face's feed has no summaries:** its posts are typed from the title alone.
+   - **A post Gemini answers without a type** (a refusal, an empty or malformed answer) is left out as "other" and logged with its address, if Gemini typed other posts in the run; otherwise Gemini is taken to be down and the lab fails. The answer is saved, so the post never fails its lab again.
+   - **Saved answers are tied to the model and the prompt:** after a change, a re-run asks again.
+   - **The rules read titles with format characters and combining marks removed** (zero-width, direction marks, tags), so none can hide a word. Look-alike letters from other scripts (a Cyrillic "а") are not folded: the Gemini check behind the rules catches what they let through, for every lab but Anthropic.
    - **Not asked for Anthropic:** its own categories already leave out its partnerships and company news (1.0% leaked, below). They also give the type: Models and Product, release; Policy, Security and Safeguards, policy; `/research/`, research. The only Gemini test on Anthropic used titles rebuilt from the addresses, and it lost announcements for no gain.
 
 **Measured on posts labelled by hand.** "C/I/E" means customer stories, partnerships, interviews and events. "Other" means people news, guides, and essays without a statement.
@@ -138,6 +143,15 @@ Run on 12/03 with rules only, editions in order, before Amazon was turned off. T
   - Two addresses never share an id. On OpenAI's feed, last segments alone collide three times.
   - A path whose segments hold anything but letters, digits, `_` and `-` gets a hash of the path: "/a.b" and "/a/b" would otherwise be one id. So does an id longer than 100 characters, which is cut first.
   - The query string is not part of the id: no lab's posts differ only by it.
+
+## Troubleshooting
+
+- **A post Gemini can never type keeps failing its lab** (only when no other post of the run was typed): add its line to `raw/<lab>/<day>/gemini.jsonl` by hand, with the fields of the other lines and `"type": "other"` (or its real type), then run the day again.
+- **To withdraw a post** (a lab took it down, or it should never have shown):
+  - **Read from its page:** delete its saved page under `raw/<lab>/<day>/pages/` and run the day again with `--allow-shrink`. The page is asked again, answers 404, and the post is skipped.
+  - **Full-post feeds** (Microsoft Research, NVIDIA): the text comes from the saved `feed.xml`. Either delete it, so the feed is asked again: that also drops every other post that has left the live feed since, which is why `--allow-shrink` is needed. Or remove the post's `<item>` from the saved feed by hand, which keeps the others but makes the raw file no longer the site's answer.
+  - **Then run `index`** for that day.
+- **The day before never ran:** run it first, or pass `--first-day` if the gap is meant.
 
 ## Code
 

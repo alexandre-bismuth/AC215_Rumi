@@ -17,13 +17,16 @@ For each lab, one at a time:
    chunks
 
 A lab that had nothing writes three empty files. A lab that failed writes nothing for the day, so
-its files of an earlier run stay: its site failed or refused us, its feed isn't one, or Gemini
-could not type a post (a customer story shown as news is worse than an announcement that arrives
-with a later run). The other labs are written, and the step exits 1 at the end.
+its files of an earlier run stay: its site failed or refused us, its feed isn't one, Gemini is
+down (a customer story shown as news is worse than an announcement that arrives with a later
+run), or its new day would lose items the day holds (unless --allow-shrink). The other labs are
+written, and the step exits 1 at the end. The step refuses a day whose day before never ran
+(unless --first-day).
 
 Saved answers are never replaced: a re-run of a day reads them, and asks only for what is missing.
 """
 
+import argparse
 import hashlib
 import json
 import logging
@@ -60,6 +63,10 @@ MIN_CHARS = 500
 LOOKBACK = timedelta(days=1)
 MAX_ID = 100  # characters in an item id, as the app accepts
 SAFE_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")  # a path segment that can stand in an id as it is
+
+
+class Shrinking(RuntimeError):
+    """The new day would lose items the day already holds."""
 
 
 def item_id(lab: Lab, url: str) -> str | None:
@@ -245,8 +252,10 @@ def run_lab(lab: Lab, web: Web, day: date, count, classifier: Classifier, run_id
 
 
 def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LABS,
-            classifier: Classifier | None = None) -> list[str]:  # fmt: skip
-    """Every lab's day, one lab at a time. Returns the labs that failed: they wrote nothing."""
+            classifier: Classifier | None = None, allow_shrink: bool = False) -> list[str]:  # fmt: skip
+    """Every lab's day, one lab at a time. Returns the labs that failed: they wrote nothing. A
+    lab whose new day would lose items its day already holds fails too, unless allow_shrink: a
+    re-run (an empty answer, a post gone from a feed) never empties a loaded day by accident."""
     run = Run("ingest_announcements", params={"day": day.isoformat(), "labs": {},
               "min_chars": MIN_CHARS, "lookback_days": LOOKBACK.days})  # fmt: skip
     web = web or Web()
@@ -257,6 +266,10 @@ def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LAB
         counts, started = Counter(), time.monotonic()
         try:
             items, chunks = run_lab(lab, web, day, count, classifier, run.run_id, counts)
+            lost = ids_of(lab, day) - {item.item_id for item in items}
+            if lost and not allow_shrink:
+                raise Shrinking(f"would remove {len(lost)} item(s) the day holds: "
+                                f"{sorted(lost)[:3]}; run with --allow-shrink to mean it")  # fmt: skip
         except Exception as error:  # its site, its feed, Gemini, or a page our code can't read
             log.exception("%s failed, nothing written for %s", lab.source, day)
             failed.append(lab.source)
@@ -283,8 +296,32 @@ def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LAB
     return failed
 
 
+def previous_day_ran(day: date) -> bool:
+    """True if a run of the day before wrote its manifest (even with labs that failed: this day's
+    window before catches them up)."""
+    folder, previous = paths.data_dir() / "manifests" / "ingest_announcements", str(day - LOOKBACK)
+    return any(json.loads(m.read_text())["params"]["day"] == previous
+               for m in folder.glob("*.json"))  # fmt: skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Fetch one day of the labs' announcements (RUMI_DAY).")
+    p.add_argument(
+        "--first-day",
+        action="store_true",
+        help="run although the day before never ran (the first day, or a gap meant)",
+    )
+    p.add_argument("--allow-shrink", action="store_true",
+                   help="let a lab's day lose items it already holds")  # fmt: skip
+    args = p.parse_args(argv)
+    day = date.fromisoformat(os.environ["RUMI_DAY"])
+    if not args.first_day and not previous_day_ran(day):
+        log.error("%s never ran: run the days in order, or pass --first-day", day - LOOKBACK)
+        return 2
+    return 1 if run_day(day, allow_shrink=args.allow_shrink) else 0
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    failed = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))
-    sys.exit(1 if failed else 0)
+    sys.exit(main())
