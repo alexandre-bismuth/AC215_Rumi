@@ -9,8 +9,9 @@ Everything is created in its own schema, dropped at the end.
 """
 
 import os
-from datetime import date
+from datetime import date, timedelta
 
+import home
 import psycopg
 import pytest
 import search
@@ -172,3 +173,53 @@ def test_a_day_whose_passages_are_gone_says_so(database):
     assert response.json()["detail"].startswith("The passages of 2026-10-08 are no longer kept")
     # A day with no items at all is simply empty.
     assert client.post("/search", json={"q": "accents", "day": "2026-10-07"}).json() == []
+
+
+# Several days of 2,000 chunks each, with vectors as wide as index's (1024 half-precision numbers,
+# kept in the row), so the planner weighs reading one day through chunks_item against reading the
+# table. With IN (SELECT ...), two days were enough for it to read every day's chunks.
+DAYS_SCHEMA = """
+DROP SCHEMA IF EXISTS blocks_test CASCADE;
+CREATE SCHEMA blocks_test;
+SET search_path = blocks_test, public;
+CREATE TABLE items (item_id text PRIMARY KEY, day date NOT NULL, title text NOT NULL,
+                    url text NOT NULL, published_at timestamptz NOT NULL, details jsonb);
+CREATE INDEX items_day ON items (day);
+CREATE TABLE chunks (chunk_id text PRIMARY KEY, item_id text NOT NULL REFERENCES items,
+                     ord int NOT NULL, section_path text[] NOT NULL, text text NOT NULL,
+                     embedding halfvec(1024) NOT NULL);
+ALTER TABLE chunks ALTER COLUMN embedding SET STORAGE PLAIN;
+CREATE INDEX chunks_item ON chunks (item_id);
+CREATE TABLE item_topics (topic_id text, item_id text, score real, PRIMARY KEY (topic_id, item_id));
+INSERT INTO items
+SELECT 'x:' || d || '.' || n, date '2026-11-01' + d, 'A paper', 'u', now(), '{}'
+FROM generate_series(1, DAYS) d, generate_series(1, 20) n;
+INSERT INTO chunks
+SELECT i.item_id || '#c' || k, i.item_id, k, '{}', 'text',
+       -- k in the WHERE makes it run for each row: one random vector per chunk
+       (SELECT array_agg(random()) FROM generate_series(1, 1024) WHERE k > 0)::halfvec(1024)
+FROM items i, generate_series(1, 100) k;
+ANALYZE items; ANALYZE chunks;
+"""
+
+
+def blocks(conn, query: str, params: dict) -> int:
+    """The blocks a query touched (read or found in memory), from EXPLAIN (ANALYZE, BUFFERS)."""
+    plan = conn.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchone()
+    top = plan["QUERY PLAN"][0]["Plan"]
+    return top.get("Shared Hit Blocks", 0) + top.get("Shared Read Blocks", 0)
+
+
+@pytest.mark.parametrize("days", [2, 4])
+def test_a_search_and_a_topic_read_one_days_chunks_whatever_the_days_loaded(days):
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute(DAYS_SCHEMA.replace("DAYS", str(days)))  # several statements: no parameters
+        query = "SELECT pg_relation_size('chunks') / current_setting('block_size')::int AS pages"
+        one_day = conn.execute(query).fetchone()["pages"] / days
+        vector = str([1.0] + [0.0] * 1023)
+        search_blocks = blocks(conn, search.SQL, {"vector": vector, "day": None, "limit": 50})
+        topic = {"topic": "t", "vector": vector, "day": date(2026, 11, 1) + timedelta(days=days),
+                 "keep": 50}  # fmt: skip
+        topic_blocks = blocks(conn, home.TAG_AREA_SQL, topic)
+        conn.execute("DROP SCHEMA blocks_test CASCADE")
+    assert search_blocks < 1.5 * one_day and topic_blocks < 1.5 * one_day

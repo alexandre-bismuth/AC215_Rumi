@@ -55,6 +55,9 @@ EMBED_MODEL = "{}@{}".format(
 # One day's chunks, closest first, every one compared exactly: there is no vector index (src/index).
 # - day: the requested one, or the latest indexed (as /context-search and the digest use).
 # - <=> is cosine distance, so 1 - distance is the cosine similarity. Vectors are half precision.
+# - The day's items as an array, not IN (SELECT ...): with two days loaded, the planner read every
+#   day's chunks for IN (34,000 blocks), and only the day's through chunks_item for the array
+#   (16,000). tests/integration/test_search_sql.py fails if a search reads more than its day.
 # - Not in two steps (the day's items closest by their item vector, then their chunks): keeping
 #   every paper the front page picks took 89% of the example day's items and 50 to 67% of two days
 #   of 450 (60 profiles), so no fixed share is safe; at those shares two steps were only about
@@ -65,8 +68,8 @@ SELECT c.chunk_id, c.item_id, i.title, i.url,
        i.published_at, c.section_path, c.text,
        (1 - (c.embedding <=> %(vector)s::halfvec))::float AS score
 FROM chunks c JOIN items i USING (item_id)
-WHERE c.item_id IN (SELECT item_id FROM items
-                    WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items))
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items
+                            WHERE day = (SELECT coalesce(%(day)s::date, max(day)) FROM items)))
 ORDER BY c.embedding <=> %(vector)s::halfvec, c.chunk_id
 LIMIT %(limit)s
 """

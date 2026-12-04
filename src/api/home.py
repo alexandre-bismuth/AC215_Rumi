@@ -108,11 +108,13 @@ WHERE items.day = %s AND topic_id = ANY(%s)
 """
 
 # An area against one day's papers: each paper's closest chunk, the TOPIC_KEEP closest papers.
+# The day's papers as an array: the planner then reads their chunks only, never every day's
+# (search.py's SQL).
 TAG_AREA_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
-FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s
+FROM chunks c
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items WHERE day = %(day)s))
 GROUP BY c.item_id
 ORDER BY 3 DESC
 LIMIT %(keep)s
@@ -128,8 +130,8 @@ ON CONFLICT DO NOTHING
 TAG_LAB_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT DISTINCT %(topic)s, c.item_id, 1
-FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s AND c.ord = 0
+FROM chunks c
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items WHERE day = %(day)s)) AND c.ord = 0
   AND c.tsv @@ ANY(ARRAY(SELECT phraseto_tsquery('english', n) FROM unnest(%(names)s::text[]) n))
 ON CONFLICT DO NOTHING
 """
