@@ -2,7 +2,7 @@
 # Builds the example day and uploads it to our public bucket. `make app` downloads it and db loads
 # it into a new, empty database, so a fresh clone shows real papers without running the pipeline:
 # the 112 papers, 9,749 chunks, their item vectors and 641 figures of 2026-10-09, with the vectors
-# index computed on the GPU.
+# that `index` computed on the GPU, in half precision.
 #
 # Licences: a paper's metadata (title, abstract, authors) is free to share (arXiv's is CC0), but
 # its text only under an open licence. So papers under CC BY 4.0, CC BY-SA 4.0 or CC Zero keep
