@@ -201,8 +201,11 @@ def test_main_deploys_the_workflow_and_the_schedule(monkeypatch, scheduled, verb
     assert gcloud.ran[0][gcloud.ran[0].index("--source") + 1].endswith("workflow.yaml")
 
 
-def test_main_deploys_only_the_workflow_without_schedule(monkeypatch):
-    gcloud = FakeGcloud()
+@pytest.mark.parametrize(("scheduled", "commands"), [(False, 1), (True, 2)])
+def test_a_deploy_creates_no_schedule_but_keeps_one_up_to_date(monkeypatch, scheduled, commands):
+    """The Run button's deploy, for a test before DAILY_RUN is on, schedules nothing; once a
+    schedule exists, every deploy updates the steps in its message."""
+    gcloud = FakeGcloud(scheduled)
     monkeypatch.setattr(run.subprocess, "run", gcloud)
     run.main(["--deploy"])
-    assert len(gcloud.ran) == 1
+    assert len(gcloud.ran) == commands

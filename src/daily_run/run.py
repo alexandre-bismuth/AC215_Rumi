@@ -159,13 +159,14 @@ def start_command(argument: dict) -> list[str]:
 
 
 def deploy_commands(schedule: bool, exists: bool) -> list[list[str]]:
-    """The workflow, then the schedule (if asked): each morning at START, Eastern time, it starts
-    every step for that day's edition. `exists`: update the schedule rather than create it."""
+    """The workflow, then the schedule: each morning at START, Eastern time, it starts every step
+    for that day's edition. A schedule that exists is always updated, so the steps in its message
+    follow STEPS; it is created only when asked (`schedule`)."""
     where = ["--project", PROJECT, "--location", REGION]
     commands = [["gcloud", "workflows", "deploy", WORKFLOW, *where,
                  "--source", str(Path(__file__).with_name("workflow.yaml")),
                  "--service-account", ACCOUNT]]  # fmt: skip
-    if schedule:
+    if schedule or exists:
         url = f"https://workflowexecutions.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}/workflows/{WORKFLOW}/executions"
         body = {"argument": json.dumps(argument(None, STEPS))}  # no day: today's, Eastern
         commands.append([
@@ -190,11 +191,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--max-papers", type=int, help="a test: this many papers, no database")
     p.add_argument("--dry-run", action="store_true", help="print what would run, start nothing")
     p.add_argument("--deploy", action="store_true", help="update the workflow")
-    p.add_argument("--schedule", action="store_true", help="with --deploy: and the schedule")
+    p.add_argument("--schedule", action="store_true", help="with --deploy: create the schedule")
     args = p.parse_args(argv)
 
     if args.deploy:
-        exists = args.schedule and not args.dry_run and schedule_exists()
+        exists = schedule_exists()
         for command in deploy_commands(args.schedule, exists):
             print(shlex.join(command), flush=True)
             if not args.dry_run:

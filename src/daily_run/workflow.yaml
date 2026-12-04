@@ -6,9 +6,9 @@
 #   steps      in order, each {name, group, chained, job, args, days_before, env, timeout, wait}
 #
 # Rules:
-# - one run at a time: a second one stops before running anything;
+# - one run at a time: if another run is active, the later one stops before running anything;
 # - one step after another, each waiting for its job's execution to end (the connector polls
-#   it, for up to the step's `wait` seconds);
+#   it, for up to the step's `wait` seconds). Retries are the jobs' own (jobs.py), never here;
 # - a failed step of a chained group (each step reads what the one before wrote) skips the
 #   group's later steps; the other groups go on, so papers never wait on the rest;
 # - the run fails at the end, naming what failed or was skipped, which raises the alert
@@ -21,8 +21,11 @@ main:
           - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
           - location: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
           - workflow: ${sys.get_env("GOOGLE_CLOUD_WORKFLOW_ID")}
+          - me: ${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
           - today: ${text.substring(time.format(sys.now(), run.time_zone), 0, 10)}
           - day: ${default(map.get(run, "day"), today)}
+          - first: null # the earliest active run's id
+          - first_start: ${sys.now() + 60}
           - failed: "" # what failed or was skipped, for the error at the end
           - broken: [] # the chained groups that had a failure
     - list_active_runs:
@@ -31,10 +34,26 @@ main:
           parent: ${"projects/" + project + "/locations/" + location + "/workflows/" + workflow}
           filter: state="ACTIVE"
         result: active
-    - one_at_a_time: # this run is one of the active ones
+    - find_the_earliest:
+        for:
+          value: other
+          in: ${default(map.get(active, "executions"), [])}
+          steps:
+            - is_it_earlier:
+                switch:
+                  - condition: ${time.parse(other.startTime) < first_start}
+                    steps:
+                      - keep_it:
+                          assign:
+                            - parts: ${text.split(other.name, "/")}
+                            - first: ${parts[len(parts) - 1]}
+                            - first_start: ${time.parse(other.startTime)}
+    - one_at_a_time:
         switch:
-          - condition: ${len(default(map.get(active, "executions"), [])) > 1}
-            raise: "Another daily run is active: this one ran nothing"
+          - condition: ${first != null and first != me}
+            steps:
+              - stop:
+                  raise: ${"Run " + first + " is still active; this one ran nothing"}
     - run_each_step:
         for:
           value: step
@@ -44,14 +63,19 @@ main:
                 assign:
                   - rumi_day: ${text.substring(time.format(time.parse(day + "T12:00:00Z") - 86400 * step.days_before), 0, 10)}
                   - label: ${step.name + " for " + rumi_day}
-            - skip_after_a_failure:
+                  - day_variable: {"name": "RUMI_DAY", "value": "${rumi_day}"}
+                  - skip: ${step.group in broken}
+            - note_skipped:
                 switch:
-                  - condition: ${step.group in broken}
+                  - condition: ${skip}
                     steps:
-                      - note_skipped:
+                      - add_it:
                           assign:
                             - failed: ${failed + "; skipped " + label}
-                          next: continue
+            - skip_after_a_failure:
+                switch:
+                  - condition: ${skip}
+                    next: continue
             - run_job:
                 try:
                   call: googleapis.run.v2.projects.locations.jobs.run
@@ -61,7 +85,7 @@ main:
                       overrides:
                         containerOverrides:
                           - args: ${step.args}
-                            env: '${list.concat(step.env, {"name": "RUMI_DAY", "value": rumi_day})}'
+                            env: ${list.concat(step.env, day_variable)}
                         timeout: ${step.timeout}
                     connector_params:
                       timeout: ${step.wait}
@@ -81,6 +105,8 @@ main:
     - fail_at_the_end:
         switch:
           - condition: ${failed != ""}
-            raise: ${"Edition " + day + failed}
+            steps:
+              - fail:
+                  raise: ${"Edition " + day + failed}
     - done:
         return: '${"Edition " + day + ": every step succeeded"}'

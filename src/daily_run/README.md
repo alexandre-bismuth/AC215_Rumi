@@ -15,7 +15,7 @@ The rules:
 - **One step after another,** each reading what the steps before it wrote.
 - **Papers never wait on the rest.** A failed paper step skips the paper steps after it; a failed source skips nothing.
 - **The run fails at the end,** naming each step that failed or was skipped. That raises the alert "Rumi: daily run failed" ([`src/monitoring`](../monitoring/alerts.json)), emailed to the team.
-- **One run at a time:** a second start stops before running anything.
+- **One run at a time:** if another run is active, the later start stops before running anything.
 - **A weekday with no arXiv batch fails** `ingest-papers` (an arXiv holiday). Saturday's and Sunday's editions are empty and succeed.
 
 ## When it runs
@@ -34,7 +34,7 @@ The rules:
 
 ## Turning it on and off
 
-**Off until the repository variable `DAILY_RUN` is `on`** (Settings → Secrets and variables → Actions → Variables). Until then a push builds nothing and creates no schedule. The Run button always works, so the first runs can be made by hand.
+**Off until the repository variable `DAILY_RUN` is `on`** (Settings → Secrets and variables → Actions → Variables). Until then a push builds nothing, and a Run button's deploy creates no schedule (it keeps one that exists up to date). The Run button always works, so the first runs can be made by hand.
 
 **Once on,** a push to `main` that changes a step's code builds the images, waits for a running edition to end, and updates the jobs, the workflow and the schedule. A push that changes only docs or tests does nothing.
 

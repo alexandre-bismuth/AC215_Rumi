@@ -50,8 +50,8 @@ jobs:
 
   # Builds each job's image from its Dockerfile, as Compose does, tagged with the commit, then
   # updates the jobs to use them (src/daily_run/jobs.py), and the workflow and the schedule
-  # (src/daily_run/run.py --deploy). The schedule only on a push: a Run button's deploy, for a
-  # test before DAILY_RUN is on, schedules nothing.
+  # (src/daily_run/run.py --deploy). The schedule is created only by a push: a Run button's
+  # deploy, for a test before DAILY_RUN is on, creates none (it updates one that exists).
   deploy:
     needs: ci
     if: (github.event_name == 'push' && vars.DAILY_RUN == 'on') || inputs.deploy
@@ -92,8 +92,9 @@ jobs:
             docker rmi "$IMG:$SHA" </dev/null && docker builder prune -af </dev/null > /dev/null
           done
           echo "SHA=$SHA" >> "$GITHUB_ENV"
-      # Images are never swapped under a running edition. Before the first deploy there is no
-      # workflow: the list fails and nothing is waited for.
+      # So the images aren't swapped under a running edition (a run starting during the next
+      # minute's updates could still be). Before the first deploy there is no workflow: the list
+      # fails and nothing is waited for.
       - name: Wait for a running edition to end
         run: |
           while gcloud workflows executions list daily-run --location us-east4 --project rumi-ac215 \
