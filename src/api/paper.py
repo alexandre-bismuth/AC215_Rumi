@@ -83,6 +83,8 @@ SET summary = EXCLUDED.summary, post_ids = EXCLUDED.post_ids, model = EXCLUDED.m
 # the 179 discussed papers had one person's words, mostly a feed restating the paper, and a
 # summary of one post only says it again above it.
 MIN_PEOPLE = 2
+# The sites posts come from, as shown; other sites show as their item sources' names (models.py).
+SITES = {"hn": "Hacker News", "bluesky": "Bluesky"}
 POSTS_SENT = 40  # the most liked; the most any paper had that week was 10
 POST_CHARS = 1_500  # of a post's text sent: a Bluesky post has at most 300
 SUMMARY_CHARS = 700  # the prompt asks for 600
@@ -170,7 +172,7 @@ def posts_about(item_id: str) -> list[Post]:
             rows = conn.execute(POSTS_SQL, (item_id,)).fetchall()
     except psycopg.errors.UndefinedTable:
         return []
-    return [Post(id=r["post_id"], source=r["source"], source_name=name_of(r["source"]),
+    return [Post(id=r["post_id"], source=r["source"], source_name=SITES.get(r["source"]) or name_of(r["source"]),
                  kind=r["kind"], title=r["title"], text=r["text"],
                  url=r["details"].get("discussion_url") or r["url"], link=r["url"],
                  author=r["details"].get("author"), points=r["details"].get("points"),
