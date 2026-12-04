@@ -11,7 +11,7 @@ The Rumi web app: a [Next.js](https://nextjs.org/) app (React, plain JavaScript)
 | `/` (signed in) | Front page (`components/home/`) | Today's picks: a lead story, then a grid, each with a headline written for skimming, the paper's own title, why it's there, Save, More like this / Less like this; sources and the user's topics as filters (`/?source=arxiv`, `/?topic=…`). `/digest` redirects here |
 | `/saved` | Saved | The papers the user saved, last saved first |
 | `/search?q=…` | Search | Papers by title, author or topic, over every day Rumi has read |
-| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | The paper | The paper, why it's here, its summary and abstract, More like this / Less like this, related papers, and "Ask Rumi", its chat |
+| `/items/<id>`, e.g. `/items/arxiv:2506.05176` | The paper | The paper, why it's here, its summary and abstract, More like this / Less like this, its discussion on other sites when it has one, related papers, and "Ask Rumi", its chat |
 | `/email` | Weekly email preview | The weekly email, rendered by the API, at email width |
 | `/admin` | Gemini requests | Admins only (the API's `ADMIN_UIDS`): the requests for the invite-only Gemini features, with Approve and Decline, and what each approved user has spent. Users ask on `/welcome`, `/account` or a paper's page (`components/gemini/`) |
 
@@ -69,6 +69,7 @@ npm run lint    # ESLint with Next.js's recommended rules
 - `app/**/page.js`: one file per URL; the folder path is the URL. `loading.js` next to a page is its loading screen.
 - `app/error.js`, `app/global-error.js`, `app/not-found.js`: the error and not-found pages.
 - `app/actions.js`: server actions, the functions the browser calls (the onboarding form, 👍/👎). They run on the Next.js server and call the API from there, so the browser never needs the API's address.
+- `app/items/[id]/discussion/route.js`: the discussion's GET and POST, asked by `components/home/Discussion.js` once the page is shown, so the page never waits for Gemini.
 - `app/items/[id]/chat/route.js`: the one route handler of the chat. Its answers stream, and a server action returns only once, at the end. It passes the API's stream on and adds the sign-in, as actions do. `components/chat/` draws the chat: Markdown and math, with no raw HTML.
 - `app/globals.css`: all styles ([Styling](#styling)).
 - `components/`: the parts pages share: `ItemCard`, `FeedbackButtons`, `OnboardingForm`, `TimezoneField`, `NavLinks` (the top-bar links, hidden on sign-in and onboarding), `AccountMenu`, `SignInButtons`, `PendingHint`, and `MathText`, which renders the LaTeX math in paper text with [KaTeX](https://katex.org/), on the server.
