@@ -10,7 +10,7 @@ The workflow does nothing in the cloud until the repository variable `DAILY_RUN`
 
 Each morning, for today's edition (Eastern date), so the front page is complete by 10:30:
 
-1. `ingest-papers` → `process-papers` → `index`;
+1. `ingest-papers` → `process-papers` → `index` → `index --prune`;
 2. every source (`ingest-hn`), for the edition and again for the edition before, since points are young when first read;
 3. `load-posts` for both editions.
 
@@ -62,9 +62,14 @@ Settings that aren't in the repository: arXiv's contact address is the repositor
 
 A source of posts is one line in `SOURCES` ([`run.py`](run.py)) and one job in [`jobs.py`](jobs.py), named like its folder.
 
-## Nothing is deleted by age
+## Four editions of passages in the database
 
-Every edition stays in the database and the bucket. The only deletes are `index` and `load_posts` replacing one source's day when it is run again.
+The database runs on a machine with 0.6 GB of memory, so after each load `index --prune` deletes the passages (chunks) of the editions older than the newest 4 that have papers. Weekend editions have none, so on Monday the passages go back to Wednesday's. Everything else stays: the items, their item vectors (so an older item can still be found and related), figures, posts, and every file in the bucket, vectors included, so an older day can be loaded again without the GPU.
+
+- It never runs after a failed paper step, refuses a day after today, and deletes nothing while fewer than 4 editions have papers. Counted from the run's day, so running an earlier day again never touches newer editions.
+- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB at 4 editions of 45,000 passages: 1 to 5 s for a delete and `VACUUM`. Twelve mornings in a row kept `chunks` at 950 to 963 MB on disk once the window was full (180,000 passages, plus the free space the next load reuses), with each load taking 6 to 8.5 s.
+
+The other deletes are `index` and `load_posts` replacing one source's day when it is run again.
 
 ## Run and test
 

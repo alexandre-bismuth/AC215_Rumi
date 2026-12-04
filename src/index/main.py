@@ -3,15 +3,17 @@
 Reads:  normalized/items/<source>/<day>.jsonl, derived/chunks/<source>/<day>.jsonl and
         derived/figures/<source>/<day>.jsonl, for every source that wrote items that day and
         every paper source (links.PAPER_SOURCES)
-Writes: the items, chunks, item_vectors and figures tables in Postgres, plus a run manifest
+Writes: the items, chunks, item_vectors and figures tables in Postgres, each source's chunk
+        vectors in derived/vectors/<source>/<day>.npz, plus a run manifest
 
 The items here are the ones with their own page (STANDALONE_KINDS): papers, announcements. A new
 source needs no change here: it writes the three files (chunks and figures empty if it has
 none), and this step loads them. Posts about these items are load_posts's.
 
 Re-running a day replaces each source's items of that day, with their chunks and figures, in one
-transaction, right after its chunks are embedded. One source's bad or missing file doesn't keep
-the others out: the run loads the rest, then fails.
+transaction, right after its chunks are embedded, or read back from their vectors file when it was
+written for the same texts and model: loading a day again then needs no GPU. One source's bad or
+missing file doesn't keep the others out: the run loads the rest, then fails.
 
     python main.py               # the day in RUMI_DAY
     python main.py --reembed     # every stored chunk again, with the model in EMBED_MODEL, into
@@ -19,17 +21,20 @@ the others out: the run loads the rest, then fails.
     python main.py --switch      # swap the two columns: the new vectors go live in one step,
                                  # with the item vectors recomputed from them
     python main.py --upgrade     # only bring an older database to the current layout (README)
+    python main.py --prune       # delete the chunks of editions older than the newest 4 with
+                                 # papers, up to RUMI_DAY (the daily run, after index)
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
 time as embed's traffic and the API's model move (embed's README). --switch again goes back.
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import google.auth
@@ -45,6 +50,7 @@ from pgvector.psycopg import register_vector
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from rumi_common import paths
+from rumi_common.days import EASTERN
 from rumi_common.jsonl import read_jsonl
 from rumi_common.links import PAPER_SOURCES
 from rumi_common.manifest import Run
@@ -387,6 +393,49 @@ def prepare(conn) -> None:
     upgrade(conn)
 
 
+KEEP_EDITIONS = 4  # editions with papers whose chunks the database keeps (the bucket keeps all)
+# The newest editions with papers, up to the run's day.
+PAPER_DAYS = """
+SELECT DISTINCT day FROM items WHERE kind = 'paper' AND day <= %s ORDER BY day DESC LIMIT %s
+"""
+OLD_ITEMS = "SELECT DISTINCT item_id FROM chunks JOIN items USING (item_id) WHERE day < %s"
+
+
+def prune(day: date) -> int:
+    """--prune: delete the chunks of every item older than the newest KEEP_EDITIONS editions
+    with papers, up to `day` (the run's), so re-running a day deletes the same rows and never
+    touches a newer one. Fewer such editions: nothing deleted. Everything else stays: the items,
+    their item vectors, figures and posts, and the bucket's files, so an older item keeps its page
+    and can still be found and related, and its day can be loaded again. Returns how many chunks
+    were deleted."""
+    if day > datetime.now(EASTERN).date():  # a mistyped day would delete chunks still in use
+        raise SystemExit(f"{day} is after today (Eastern): nothing deleted")
+    run = Run("index", params={"mode": "prune", "day": day.isoformat(),
+                               "keep_editions": KEEP_EDITIONS})  # fmt: skip
+    deleted = 0
+    with connect() as conn:
+        prepare(conn)  # an older database first gets its item vectors
+        days = [d for (d,) in conn.execute(PAPER_DAYS, (day, KEEP_EDITIONS))]
+        if len(days) == KEEP_EDITIONS:
+            run.params["oldest_kept"] = days[-1].isoformat()
+            with conn.transaction():
+                items = [i for (i,) in conn.execute(OLD_ITEMS, (days[-1],))]
+                # Computed again from the chunks about to go: no item loses its vector with them.
+                save_item_vectors(conn, column_model(conn, "embedding"), items)
+                query = "DELETE FROM chunks WHERE item_id = ANY(%s)"
+                deleted = conn.execute(query, (items,)).rowcount
+        conn.commit()
+        # The space the deleted rows took goes to the next load (VACUUM runs outside a
+        # transaction). No vector index: nothing to rebuild.
+        conn.autocommit = True
+        conn.execute("VACUUM chunks")
+    log.info("deleted %d chunks of the editions before %s (newest %d with papers kept)",
+             deleted, run.params.get("oldest_kept", "none"), KEEP_EDITIONS)  # fmt: skip
+    run.outputs.append({"table": "chunks", "deleted": deleted})
+    log.info("wrote %s", run.save())
+    return deleted
+
+
 def upgrade_only() -> None:
     """--upgrade: the layout brought up to date, and nothing else: no embedding, no GPU."""
     with connect() as conn:
@@ -456,6 +505,44 @@ def embed_source(chunks: list[Chunk], run: Run) -> list:
     return vectors
 
 
+def texts_digest(chunks: list[Chunk]) -> str:
+    """One checksum of the chunks' embedded texts, in order: the vectors file is reused only for
+    the very texts it was computed from."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        digest.update(chunk.text_for_embedding.encode() + b"\0")
+    return digest.hexdigest()
+
+
+def saved_vectors(source: str, day: date, chunks: list[Chunk], run: Run) -> list | None:
+    """The chunks' vectors from the source's vectors file, if it was written with this model for
+    these texts; None otherwise."""
+    file = paths.vectors_file(source, day)
+    if not file.exists():
+        return None
+    with np.load(file) as saved:
+        if (str(saved["model"]), str(saved["texts"])) != (LABEL, texts_digest(chunks)):
+            log.info("%s: %s is for other texts or another model: embedding again", source, file)
+            return None
+        vectors = list(saved["vectors"].astype(np.float32))
+    run.add_input(file)
+    log.info("%s: %d vectors read from %s, nothing embedded", source, len(vectors), file)
+    return vectors
+
+
+def save_vectors(source: str, day: date, chunks: list[Chunk], vectors: list, run: Run) -> None:
+    """The vectors, in half precision as in the database, with their model and texts' checksum.
+    Written under another name, then renamed: a stopped write leaves no file that looks whole."""
+    file = paths.vectors_file(source, day)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    part = file.with_name(file.name + ".part")
+    with part.open("wb") as f:
+        np.savez(f, model=LABEL, texts=texts_digest(chunks),
+                 vectors=np.array(vectors, dtype=np.float16))  # fmt: skip
+    part.replace(file)
+    run.add_output(file)
+
+
 def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
          chunks: list[Chunk], vectors: list, figures: list[tuple], run_id: str) -> None:  # fmt: skip
     """Replace the source's items of the day, with their chunks, item vectors and figures. One
@@ -521,9 +608,12 @@ def run_day(day: date) -> list[str]:
                 figures = figure_rows(figures, run.run_id)
                 log.info("%s: read %d items, %d chunks and %d figures with a URL for %s",
                          source, len(items), len(chunks), len(figures), day)  # fmt: skip
-                if chunks and embed_down:
-                    raise ValueError("embed failed earlier in this run")
-                vectors = embed_source(chunks, run) if chunks else []
+                vectors = saved_vectors(source, day, chunks, run) if chunks else []
+                if vectors is None:  # chunks without saved vectors: embed them
+                    if embed_down:
+                        raise ValueError("embed failed earlier in this run")
+                    vectors = embed_source(chunks, run)
+                    save_vectors(source, day, chunks, vectors, run)
                 load(conn, source, day, items, chunks, vectors, figures, run.run_id)
             # A --switch since the run's first check (load checks again): this source keeps its
             # old rows, and the ones after it fail the same way. Before EMBED_ERRORS, which
@@ -661,7 +751,7 @@ def switch() -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The day in RUMI_DAY, or --reembed, --switch or --upgrade (docstring above). argv: the command line's
+    """The day in RUMI_DAY, or --reembed, --switch, --upgrade or --prune (docstring above). argv: the command line's
     flags (sys.argv[1:] when run); none if not given, as in the tests."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line per request
@@ -672,6 +762,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     mode.add_argument("--switch", action="store_true", help="swap embedding and embedding_next")
     mode.add_argument("--upgrade", action="store_true", help="only update an older layout")
+    mode.add_argument("--prune", action="store_true", help="delete older editions' chunks")
     args = parser.parse_args(argv or [])
     if args.reembed:
         reembed()
@@ -679,6 +770,8 @@ def main(argv: list[str] | None = None) -> None:
         switch()
     elif args.upgrade:
         upgrade_only()
+    elif args.prune:
+        prune(date.fromisoformat(os.environ["RUMI_DAY"]))
     else:
         not_loaded = run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day, from .env
         if not_loaded:

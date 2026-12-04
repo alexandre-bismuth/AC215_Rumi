@@ -11,6 +11,7 @@ Everything is created in its own schema, dropped at the end.
 
 import json
 import os
+import shutil
 from datetime import UTC, date, datetime
 
 import main
@@ -258,7 +259,7 @@ def rows_of(source: str) -> list:
 
 
 def test_a_switch_while_a_source_is_embedded_fails_that_source_and_mixes_nothing(
-    database, monkeypatch, caplog
+    database, monkeypatch, caplog, tmp_path
 ):
     # A second source on the same day, loaded with the base model: the rows it must keep.
     write_news([item(NEWS, "announcement")], [chunk(n, NEWS) for n in range(2)])
@@ -276,6 +277,7 @@ def test_a_switch_while_a_source_is_embedded_fails_that_source_and_mixes_nothing
         return [unit(0) for _ in chunks]
 
     monkeypatch.setattr(main, "embed", embed)
+    shutil.rmtree(tmp_path / "derived" / "vectors")  # embedded again, not read back
     assert main.run_day(DAY) == ["labnews"]
     assert f"labnews not loaded: the database's vectors come from {NEW}" in caplog.text
     assert rows_of("arxiv") != arxiv  # loaded again, before the switch

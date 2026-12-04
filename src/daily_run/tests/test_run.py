@@ -28,6 +28,7 @@ def test_a_run_goes_papers_then_sources_then_posts():
         ("ingest-papers", "2026-12-03", False),
         ("process-papers", "2026-12-03", False),
         ("index", "2026-12-03", False),
+        ("index", "2026-12-03", True),  # --prune, once the edition is loaded
         ("ingest-hn", "2026-12-03", False),
         ("ingest-hn", "2026-12-02", True),  # the edition before, read again: --refresh
         ("load-posts", "2026-12-02", False),
@@ -38,7 +39,7 @@ def test_a_run_goes_papers_then_sources_then_posts():
 def test_a_failing_source_stops_nothing_and_fails_the_run_at_the_end():
     gcloud = FakeGcloud(failing=("ingest-hn",))
     failed = run.run(DAY, "all", gcloud)
-    assert len(gcloud.ran) == 7  # every step ran
+    assert len(gcloud.ran) == 8  # every step ran
     assert len(failed) == 2 and all("ingest-hn" in f for f in failed)
 
 
@@ -48,11 +49,12 @@ def test_a_failing_paper_step_skips_the_paper_steps_after_it_but_not_the_posts()
     assert [job for job, _, _ in gcloud.ran] == [
         "ingest-papers", "ingest-hn", "ingest-hn", "load-posts", "load-posts"
     ]  # fmt: skip
-    assert [f.split()[4] for f in failed] == ["ingest-papers", "process-papers", "index"]
+    # Nothing is deleted after a failed load: --prune is skipped with the rest.
+    assert [f.split()[4] for f in failed] == ["ingest-papers", "process-papers", "index", "index"]
 
 
 def test_steps_pick_the_papers_or_the_posts():
-    assert [c[4] for _, c in run.plan(DAY, "papers")] == run.PAPER_STEPS
+    assert [c[4] for _, c in run.plan(DAY, "papers")] == [*run.PAPER_STEPS, "index"]
     assert next(c[4] for _, c in run.plan(DAY, "posts")) == "ingest-hn"
 
 
@@ -75,7 +77,7 @@ def test_main_fails_when_a_step_fails(monkeypatch, capsys):
 def test_main_dry_run_runs_nothing(monkeypatch, capsys):
     monkeypatch.setattr(run.subprocess, "run", lambda c, check: pytest.fail("ran a command"))
     run.main(["--day", "2026-12-03", "--dry-run"])
-    assert capsys.readouterr().out.count("gcloud run jobs execute") == 7
+    assert capsys.readouterr().out.count("gcloud run jobs execute") == 8
 
 
 def test_a_test_run_stops_before_the_database():
@@ -145,3 +147,9 @@ def test_executions_are_read_from_gcloud(monkeypatch):
 def test_main_needs_a_day_unless_scheduled():
     with pytest.raises(SystemExit):
         run.main([])
+
+
+def test_the_prune_runs_index_with_its_own_short_time_limit():
+    (_, prune) = run.plan(DAY, "papers")[-1]
+    assert prune[prune.index("--args") + 1] == "python,main.py,--prune"
+    assert prune[prune.index("--task-timeout") + 1] == f"{run.PRUNE_MINUTES}m"

@@ -12,6 +12,7 @@ The embedding runs on our GPU service, [`embed`](../embed/README.md) on Cloud Ru
 | Reads | `derived/chunks/<source>/<day>.jsonl` | `Chunk` records: required from every source with papers or announcements that day, empty if it has none |
 | Reads | `derived/figures/<source>/<day>.jsonl` | `Figure` records: required likewise, empty if it has none |
 | Writes | Postgres tables `items`, `chunks`, `item_vectors` and `figures` | one row per item / per chunk / per item and model / per figure with a URL; items, chunks and figures carry this run's `run_id` |
+| Writes | `derived/vectors/<source>/<day>.npz` | each source's chunk vectors in half precision, with the model's name and a checksum of the texts embedded |
 | Writes | `manifests/index/<run_id>.json` | run manifest (model, revision, items per source and the sources that failed in `params`; dtype and where it embedded too, unless the day had no chunk to embed) |
 
 A new source needs no change here: it writes its files, and `index` loads them. Each source is read, embedded, then loaded in its own transaction, which replaces that source's rows of the day and leaves other sources alone. A source whose files are missing or broken (a record that doesn't fit, a chunk whose item is missing or whose id doesn't start with its item's) or whose rows Postgres refuses keeps its old rows; the others load, then the run fails so it is noticed. If `embed` fails, the sources already loaded stay, those with chunks left to embed are reported as not loaded, and those with none still load.
@@ -26,6 +27,10 @@ mv data/derived/figures/2026-10-09.jsonl data/derived/figures/arxiv/
 Two more modes change the model of every stored vector (next section): `--reembed` reads `chunks` and writes `chunks.embedding_next`, and `--switch` swaps the two vector columns.
 
 Every mode first brings an older database to the current layout ([below](#the-layout)); `--upgrade` does only that.
+
+**Loading a day again needs no GPU:** each source's vectors are saved in the bucket (`derived/vectors/`, about 92 MB an edition) and read back instead of calling `embed` when the file names the same model and the same embedded texts (a checksum). A source with saved vectors also loads while `embed` is down.
+
+**`--prune`** (the daily run, after `index`) deletes the chunks of the editions older than the newest 4 that have papers, up to `RUMI_DAY`, then runs `VACUUM`; items, item vectors, figures and the bucket stay ([`daily_run`](../daily_run/README.md#four-editions-of-passages-in-the-database)). Before deleting, it computes again the item vectors of the items losing their chunks, so none is lost.
 
 ## Run
 
@@ -121,7 +126,7 @@ Measured inside 600 MB and 1 CPU (pgvector 0.8.5, Postgres 17, a laptop SSD), wi
 - **Unit tests** (`tests/unit/`), with no network, database or model download: a fake connection stands in for Postgres, a fake model for Qwen3-Embedding, `httpx.MockTransport` for the `embed` service, and fakes for Google's login.
 - **Tests on a real Postgres** (`tests/integration/`): the made-up day of `tests/day.py` loaded source by source, changing the model, and upgrading a database in the old layout. CI starts a throwaway database; locally they are skipped unless `TEST_DATABASE_URL` is set (the command is at the top of each file). Each test creates its own schema and drops it.
 
-`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (75% without).
+`uv run pytest --cov` reports **99%** of `main.py` with the database, as in CI (74% without).
 
 - **Tested:**
   - the rows: a paper's categories and details (`{}` when it has none); only figures with a URL, with their number; a chunk's prefix (none when its text alone was embedded), and a chunk whose embedded text is neither refused before it is embedded;
@@ -129,8 +134,11 @@ Measured inside 600 MB and 1 CPU (pgvector 0.8.5, Postgres 17, a laptop SSD), wi
   - embedding on the CPU: the pinned model in float32, 512 tokens at most, unit vectors, documents without an instruction;
   - `run_day` end to end: the schema first, then the live model's check, then the look for an older layout, then each source's lock on `chunks`, second check, `DELETE` and the inserts of its items, chunks (each with its vector), item vectors and figures in its own transaction, every row with the run's id, and the manifest's inputs, outputs and embedder (CPU, or the `embed` service's GPU and code version);
   - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk or figure whose item is missing or whose id names another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code;
-  - the `--reembed`, `--switch` and `--upgrade` flags, which run instead of the day;
+  - the `--reembed`, `--switch`, `--upgrade` and `--prune` flags, which run instead of the day;
+  - the vectors file: written in half precision with the model and the texts' checksum; read back instead of embedding when both match, embedded again when either differs; a source with saved vectors loads while `embed` is down; listed in the manifest;
+  - `--prune` refuses a day after today;
   - refusing a day when the live vectors come from another model;
   - on Postgres: the first day names the live model and writes one item vector per item with chunks, as half precision with no vector index; `--reembed` fills `embedding_next` from the rebuilt embedded text and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, computes the new model's item vectors, keeps the old ones, and makes a day indexed with the old model fail; `--switch` again goes back; an item whose chunks were deleted before the switch keeps only its old vector; `--reembed` deletes item vectors of a third model; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing; a `--switch` while a source is being embedded fails that source, which keeps its old rows, and leaves no vector of the old model under the new one's name; a `--switch` waits while a source is being loaded;
-  - upgrading the old layout: every chunk kept, its vector the same to half precision and its embedded text rebuildable, no HNSW index, the column's model name kept (or the base model's if it had none), item vectors as the mean of each item's chunks, `embedding_next` upgraded too; a second upgrade rewrites nothing; one chunk whose embedded text can't be split stops it and changes nothing; the daily load upgrades first.
+  - upgrading the old layout: every chunk kept, its vector the same to half precision and its embedded text rebuildable, no HNSW index, the column's model name kept (or the base model's if it had none), item vectors as the mean of each item's chunks, `embedding_next` upgraded too; a second upgrade rewrites nothing; one chunk whose embedded text can't be split stops it and changes nothing; the daily load upgrades first;
+  - `--prune`: only the newest 4 editions with papers keep their chunks (an edition without papers neither counts nor loses any); items and item vectors stay; nothing deleted while fewer than 4 editions have papers; an earlier day never touches newer editions; a second prune deletes nothing; an item without its vector gets it before its chunks go.
 - **Also not tested:** the `if __name__ == "__main__":` line, which passes the command line's flags to `main()`.
