@@ -108,11 +108,8 @@ FROM (SELECT user_id, item_id FROM saved WHERE item_id = ANY(%(ids)s)
 GROUP BY item_id
 HAVING count(DISTINCT user_id) >= %(readers_min)s
 """
-# The window's items that anything above counts, with their day: those whose hot can be above 0.
-SIGNALLED_SQL = """
-SELECT item_id, day FROM items
-WHERE day = ANY(%(days)s) AND item_id IN ({sources})
-"""
+# The window's items, with their day (the index on items.day).
+WINDOW_ITEMS_SQL = "SELECT item_id, day FROM items WHERE day = ANY(%(days)s)"
 
 
 @dataclass
@@ -180,11 +177,9 @@ def window_hot(conn) -> tuple[Days, dict[str, tuple[date, float]]]:
     """The front page's days, and each window item that anything counts, with its edition and hot
     score as on the newest edition (id: (edition, hot)). An item without any is at 0."""
     window = days(conn)
-    sources = ["SELECT item_id FROM saved", "SELECT item_id FROM feedback WHERE vote = 'up'"]
-    if _exists(conn, "posts") and _exists(conn, "item_links"):
-        sources.append("SELECT dst_item FROM item_links")
-    rows = conn.execute(SIGNALLED_SQL.format(sources=" UNION ".join(sources)),
-                        {"days": window.window}).fetchall()  # fmt: skip
+    # Every query below reads only the window's items, by id (indexes on item_links.dst_item,
+    # saved.item_id and feedback.item_id), whatever the history.
+    rows = conn.execute(WINDOW_ITEMS_SQL, {"days": window.window}).fetchall()
     counted = signals(conn, [r["item_id"] for r in rows])
     return window, {r["item_id"]: (r["day"], hot(counted[r["item_id"]], (window.newest - r["day"]).days))
                     for r in rows if r["item_id"] in counted}  # fmt: skip

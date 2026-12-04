@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     voted_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, item_id)                  -- a new vote replaces the old one
 );
+CREATE INDEX IF NOT EXISTS feedback_item ON feedback (item_id);  -- the hot score counts an item's
 """
 
 
