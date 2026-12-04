@@ -130,7 +130,7 @@ The frontend sends the user's Firebase ID token as `Authorization: Bearer <token
    - **Not in two steps** (the papers closest by their item vector, then their chunks), measured and dropped:
      - Measured: to keep every paper the front page picks, the first step had to keep 100 of the example day's 112 papers, and 225 and 300 of two days of 450 (60 profiles).
      - It would have saved under half: 15-20 ms against 29 ms warm at 1 CPU, 102 against 194 ms at 0.2 CPU (4 days inside 600 MB).
-     - Dropped: no fixed number is safe, and an exact search of one day is simpler, loses nothing and is fast enough. The measurement is with the project's private notes.
+     - Dropped: no fixed number is safe, and an exact search of one day is simpler, loses nothing and is fast enough.
 
 **Why vector only:** until MS3, a keyword search (any of the query's words, Postgres full-text search) was fused in with reciprocal rank fusion. On 556 held-out Scholar Inbox users, it ranked their papers worse: NDCG@5 0.856 with it, 0.869 without (paired 95% interval of the gain +0.005 to +0.023). A profile is a paragraph, and matching any of its words finds papers that share common ones. Either instruction, Qwen3's default or the training one, scored the same; we use the training one, which fine-tuned models need.
 
