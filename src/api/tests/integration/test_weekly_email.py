@@ -171,6 +171,36 @@ def test_a_time_zone_postgres_does_not_know_counts_as_utc(db):
     assert sorted(resend.recipients()) == ["bad", "ny", "paris", "tokyo"]
 
 
+def test_a_new_time_zone_across_the_date_line_never_sends_twice_on_one_day(db):
+    """Mailed at Monday 0:00 in Kiritimati (UTC+14), the reader moves to Pago Pago (UTC-11): its
+    Monday ends 49 hours later. Nothing more that Monday, whatever the run."""
+    add_reader(db, "kiri", "Pacific/Kiritimati", at="00:00")
+    resend = Resend()
+    sent = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)  # Monday 0:00 in Kiritimati
+    run(sent, resend)
+    db.execute("UPDATE users SET timezone = 'Pacific/Pago_Pago'")
+    for minutes in range(15, 49 * 60 + 15, 15):  # to Tuesday 0:00 in Pago Pago
+        run(sent + timedelta(minutes=minutes), resend)
+    assert len(resend.requests) == 1
+
+
+def test_monday_still_goes_after_friday_across_spring_forward_and_a_new_time(db, monkeypatch):
+    """Friday 12 March 2027 at 23:30 in New York, then the reader moves to 0:00: Monday 0:00 is
+    47.5 hours later (the clocks spring forward on Sunday). Monday's goes once 50 hours have
+    passed, at 2:45, still on Monday."""
+    monkeypatch.setattr(search_client, "day", lambda: "2027-03-12")
+    add_reader(db, "ny", "America/New_York", at="23:30")
+    resend = Resend()
+    run(datetime(2027, 3, 13, 4, 30, tzinfo=UTC), resend)  # Friday 23:30 EST
+    db.execute("UPDATE users SET email_time = '00:00'")
+    monday = datetime(2027, 3, 15, 4, 0, tzinfo=UTC)  # Monday 0:00 EDT
+    for minutes in range(0, 24 * 60, 15):
+        run(monday + timedelta(minutes=minutes), resend)
+    assert len(resend.requests) == 2
+    sent = db.execute("SELECT last_email_at FROM profiles").fetchone()["last_email_at"]
+    assert sent == monday + timedelta(hours=2, minutes=45)
+
+
 def test_never_twice_on_a_send_day(db):
     three_zones(db)
     resend = Resend()
@@ -513,16 +543,35 @@ def test_a_friday_send_failed_before_the_load_and_retried_after_it_loses_nothing
     ]
 
 
-def test_an_email_after_weeks_covers_a_week_at_most(week):
+def test_an_email_after_weeks_covers_8_days_at_most(week):
     add_reader(week, "ny", "America/New_York")
     load(week, "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
-    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10")
+    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
     week.execute("UPDATE profiles SET last_email_edition = '2026-11-13'")
     resend = Resend()
-    run(FRIDAY, resend)  # the week before Thursday 12/10: from Friday 12/04
+    run(FRIDAY, resend)  # the 8 days before Friday 12/11: from Friday 12/04, not 12/01 to 12/03
     assert emails(resend) == [
-        ("ny", ["arxiv:1207", "arxiv:1204", "arxiv:1209", "arxiv:1210", "arxiv:1208"])
+        ("ny", ["arxiv:1207", "arxiv:1204", "arxiv:1211", "arxiv:1209", "arxiv:1210"])
     ]
+
+
+def test_an_edition_loaded_after_the_claim_is_the_next_emails(week, monkeypatch):
+    add_reader(week, "ny", "America/New_York")
+    load(week, "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
+    week.execute("UPDATE profiles SET last_email_edition = '2026-12-03'")
+    claim = weekly_email.claim
+
+    def claim_then_load(reader, now):
+        claimed = claim(reader, now)
+        load(week, "2026-12-07")  # Monday's edition commits between the claim and the search
+        return claimed
+
+    monkeypatch.setattr(weekly_email, "claim", claim_then_load)
+    resend = Resend()
+    run(MONDAY, resend)
+    monkeypatch.setattr(weekly_email, "claim", claim)
+    run(FRIDAY, resend)
+    assert emails(resend) == [("ny", ["arxiv:1204"]), ("ny", ["arxiv:1207"])]
 
 
 def test_attention_counts_as_much_for_an_older_edition(week):
