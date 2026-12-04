@@ -270,22 +270,20 @@ def test_categories_and_labs_are_matched_without_embeddings(db, monkeypatch):
     assert db.embedded == []
 
 
-def test_an_announcements_type_and_takeaways_are_kept_once(db, monkeypatch):
+def test_an_announcements_takeaways_are_kept_once(db, monkeypatch):
     points = ["One.", "Two.", "Three."]
-    home.store_announcement_texts([("lab:1", "H", "S.", "release", points)], "model-a")
-    home.store_announcement_texts([("lab:1", "H2", "S2.", "policy", points)], "model-b")
+    home.store_announcement_texts([("lab:1", "H", "S.", points)], "model-a")
+    home.store_announcement_texts([("lab:1", "H2", "S2.", points)], "model-b")
     home.store_texts([("arxiv:1", "A paper", "Its summary.")], "model-a")
     assert home.texts(["lab:1"]) == {"lab:1": ("H", "S.")}
     # Texts written as a paper's, before announcements had their own, are replaced once.
     home.store_texts([("lab:old", "Paper-style", "Summary.")], "model-a")
-    home.store_announcement_texts([("lab:old", "New", "S.", "research", points)], "model-b")
+    home.store_announcement_texts([("lab:old", "New", "S.", points)], "model-b")
     assert home.texts(["lab:old"]) == {"lab:old": ("New", "S.")}
-    assert home.announcement_texts(["lab:1", "arxiv:1"]) == {"lab:1": ("release", points)}
+    assert home.announcement_texts(["lab:1", "arxiv:1"]) == {"lab:1": points}
     assert home.announcement_texts([]) == {}
-    with pytest.raises(psycopg.errors.CheckViolation):  # 3 or 4 points, a known type
-        home.store_announcement_texts([("lab:2", "H", "S.", "release", ["One."])], "m")
-    with pytest.raises(psycopg.errors.CheckViolation):
-        home.store_announcement_texts([("lab:3", "H", "S.", "hype", points)], "m")
+    with pytest.raises(psycopg.errors.CheckViolation):  # 3 or 4 points
+        home.store_announcement_texts([("lab:2", "H", "S.", ["One."])], "m")
 
 
 def test_an_announcements_text_is_its_chunks_in_order(db, monkeypatch):

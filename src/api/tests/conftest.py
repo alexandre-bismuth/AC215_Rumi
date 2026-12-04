@@ -102,7 +102,7 @@ def fake_home(monkeypatch):
     monkeypatch.setattr(home, "store_texts",
                         lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
     monkeypatch.setattr(home, "announcement_texts", lambda ids: {
-        i: data.texts[i][2:] for i in ids if len(data.texts.get(i, ())) == 4})  # fmt: skip
+        i: data.texts[i][2] for i in ids if len(data.texts.get(i, ())) == 3})  # fmt: skip
     monkeypatch.setattr(home, "store_announcement_texts",
                         lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
     monkeypatch.setattr(home, "claim", claim)

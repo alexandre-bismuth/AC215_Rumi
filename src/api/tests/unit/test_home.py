@@ -191,7 +191,7 @@ WRITTEN = {"type": "release", "headline": " Lab releases a model. ", "summary": 
            "takeaways": ["One.", " Two. ", "Three.", "Four.", "Five."]}  # fmt: skip
 
 
-def test_an_announcement_gets_its_type_headline_summary_and_takeaways(fake_home, monkeypatch):
+def test_an_announcement_gets_its_headline_summary_and_takeaways(fake_home, monkeypatch):
     calls = []
 
     def gemini(use, contents, *, system, schema, max_output_tokens, user_id):
@@ -206,9 +206,9 @@ def test_an_announcement_gets_its_type_headline_summary_and_takeaways(fake_home,
     assert sent == {"source": "openai", "title": "News", "text": item.abstract}  # mock: its lead
     # Kept with the first 4 points; the headline loses its full stop.
     four = ["One.", "Two.", "Three.", "Four."]
-    kept = ("Lab releases a model", "It is open.", "release", four)
+    kept = ("Lab releases a model", "It is open.", four)  # Gemini's type is not kept
     assert fake_home.texts["openai:news"] == kept
-    card = home.cards(ADA, [item])[0]
+    card = home.cards(ADA, [item.model_copy(update={"type": "release"})])[0]
     assert (card.headline, card.type, card.takeaways) == ("Lab releases a model", "release", four)
     assert home.cards(ADA, [paper()])[0].takeaways == []
 
@@ -219,7 +219,7 @@ def test_an_announcement_written_as_a_paper_gets_its_takeaways(ada_with_profile,
     ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
     monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN))
     assert home.write_texts([news]) == 1
-    assert ada_with_profile.texts[news.id][2] == "release"
+    assert ada_with_profile.texts[news.id][2] == ["One.", "Two.", "Three.", "Four."]
     assert home.write_texts([news]) == 0  # done now
 
 
@@ -228,7 +228,7 @@ def test_an_announcement_without_takeaways_is_pending(ada_with_profile, monkeypa
     news = next(i for i in search_client.search("x", 13) if i.kind == "announcement")
     ada_with_profile.texts[news.id] = ("Old headline", "Old summary.")
     assert news.id in home.front_page(ADA).texts_pending
-    ada_with_profile.texts[news.id] += ("release", ["One.", "Two.", "Three."])
+    ada_with_profile.texts[news.id] += (["One.", "Two.", "Three."],)
     assert news.id not in home.front_page(ADA).texts_pending
 
 
@@ -252,12 +252,6 @@ def test_an_answer_out_of_bounds_writes_nothing(fake_home, monkeypatch, change):
     monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN | change))
     assert home.write_announcement(announcement()) == 0
     assert fake_home.texts == {} and fake_home.claims == {}
-
-
-def test_an_unknown_type_is_kept_as_other(fake_home, monkeypatch):
-    monkeypatch.setattr(llm, "generate", lambda *a, **k: json.dumps(WRITTEN | {"type": "hype"}))
-    assert home.write_announcement(announcement()) == 1
-    assert fake_home.texts["openai:news"][2] == "other"
 
 
 def test_papers_and_announcements_are_written_in_their_own_calls(fake_home, monkeypatch):

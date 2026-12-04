@@ -7,7 +7,8 @@ and paper search (/search/papers).
 - **Headlines and summaries** are written by Gemini once per item and shared by every user, so
   the prompt holds only the item's own text, never anything about a user: a paper's title and
   abstract (13 papers a call), or an announcement's title and text, from which Gemini also writes
-  its type and 3 or 4 takeaways (one announcement a call). They are charged to the platform.
+  3 or 4 takeaways (one announcement a call). They are charged to the platform. An announcement's
+  type comes from its source step (items.details), not from here.
   GET /digest never waits for Gemini: it sends what is cached, else the title and the summary's
   first sentence, plus the ids still without texts. The page then asks POST /digest/texts to
   write those, and reloads.
@@ -75,10 +76,7 @@ CREATE TABLE IF NOT EXISTS item_texts (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- An announcement's type and its 3 or 4 takeaways, written with its headline and summary; NULL
--- for a paper.
-ALTER TABLE item_texts ADD COLUMN IF NOT EXISTS type text
-    CHECK (type IN ('research', 'release', 'policy', 'customer', 'other'));
+-- An announcement's 3 or 4 takeaways, written with its headline and summary; NULL for a paper.
 ALTER TABLE item_texts ADD COLUMN IF NOT EXISTS takeaways text[]
     CHECK (cardinality(takeaways) BETWEEN 3 AND 4);
 
@@ -224,7 +222,8 @@ TEXTS_SCHEMA = {
     "required": ["papers"],
 }
 
-# For Gemini: an announcement's type, headline, summary and takeaways, from its own text only.
+# For Gemini: an announcement's headline, summary and takeaways, from its own text only. The
+# prompt also asks for a type, as measured; it isn't kept: the source step stores the type.
 # Tuned on 18 real announcements, then run on 19 it had never seen: the 65 numbers it stated were
 # all in the source text (numbers only were checked); about 25 s and 2.5 cents an announcement.
 ANNOUNCEMENT_PROMPT = """You write the front page of a daily digest of AI research news, for researchers who skim it in the morning. You get one announcement from a lab or a company: its source, its title and its full text. Most readers will never open the post, so what you write must stand in for it. Write:
@@ -259,11 +258,11 @@ TEXT_CALLS = 2
 # An announcement's texts, over a paper's kind of texts (headline and summary only), never over
 # its own.
 ANNOUNCEMENT_TEXTS_SQL = """
-INSERT INTO item_texts (item_id, headline, summary, type, takeaways, model)
-VALUES (%s, %s, %s, %s, %s, %s)
+INSERT INTO item_texts (item_id, headline, summary, takeaways, model)
+VALUES (%s, %s, %s, %s, %s)
 ON CONFLICT (item_id) DO UPDATE
-SET headline = EXCLUDED.headline, summary = EXCLUDED.summary, type = EXCLUDED.type,
-    takeaways = EXCLUDED.takeaways, model = EXCLUDED.model, created_at = now()
+SET headline = EXCLUDED.headline, summary = EXCLUDED.summary, takeaways = EXCLUDED.takeaways,
+    model = EXCLUDED.model, created_at = now()
 WHERE item_texts.takeaways IS NULL
 """
 # An announcement's text: its chunks, in order (its body; `abstract` holds only its lead).
@@ -316,9 +315,8 @@ class Card(Item):
     headline: str  # written for skimming; the title until Gemini has written one
     # The topics the user follows that it is on, closest first.
     topics: list[Topic] = Field(default_factory=list)
-    # An announcement's, once Gemini has written them: research, release, policy, customer or
-    # other; and 3 or 4 points a researcher would repeat. None and [] for a paper.
-    type: str | None = None
+    # An announcement's 3 or 4 points a researcher would repeat, once Gemini has written them; []
+    # for a paper.
     takeaways: list[str] = Field(default_factory=list)
     why: str | None = None  # why it is on the front page, one sentence
     saved: bool = False
@@ -378,14 +376,14 @@ def texts(item_ids: list[str]) -> dict[str, tuple[str, str]]:
     return {row["item_id"]: (row["headline"], row["summary"]) for row in rows}
 
 
-def announcement_texts(item_ids: list[str]) -> dict[str, tuple[str, list[str]]]:
-    """The written type and takeaways of these announcements, by id; others are left out."""
+def announcement_texts(item_ids: list[str]) -> dict[str, list[str]]:
+    """The written takeaways of these announcements, by id; others are left out."""
     if not item_ids:
         return {}
     with retrieval.connect() as conn:
-        rows = conn.execute("SELECT item_id, type, takeaways FROM item_texts WHERE item_id = ANY(%s) "
+        rows = conn.execute("SELECT item_id, takeaways FROM item_texts WHERE item_id = ANY(%s) "
                             "AND takeaways IS NOT NULL", (item_ids,)).fetchall()  # fmt: skip
-    return {row["item_id"]: (row["type"], row["takeaways"]) for row in rows}
+    return {row["item_id"]: row["takeaways"] for row in rows}
 
 
 def body(item: Item) -> str:
@@ -416,8 +414,8 @@ def store_texts(rows: list[tuple[str, str, str]], model: str) -> None:
                          "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*row, model))  # fmt: skip
 
 
-def store_announcement_texts(rows: list[tuple[str, str, str, str, list[str]]], model: str) -> None:
-    """Keep written (id, headline, summary, type, takeaways) rows of announcements. One written
+def store_announcement_texts(rows: list[tuple[str, str, str, list[str]]], model: str) -> None:
+    """Keep written (id, headline, summary, takeaways) rows of announcements. One written
     meanwhile keeps its first texts; one written as a paper's, before announcements had their
     own, is replaced."""
     with retrieval.connect() as conn:
@@ -551,10 +549,9 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
     for item in items:
         headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
         on = topics.get(item.id, [])
-        written_type, takeaways = extra.get(item.id, (None, []))
         result.append(Card(**item.model_dump(exclude={"summary", "vote", "source_name"}),
-                           summary=summary, headline=headline, topics=on, type=written_type,
-                           takeaways=takeaways,
+                           summary=summary, headline=headline, topics=on,
+                           takeaways=extra.get(item.id, []),
                            why=why(item, on) if picks else None, vote=votes.get(item.id),
                            saved=item.id in saved))  # fmt: skip
     return result
@@ -600,7 +597,7 @@ GEMINI_ERRORS = (genai_errors.APIError, httpx.HTTPError, google.auth.exceptions.
 
 def write_texts(items: list[Item]) -> int:
     """Have Gemini write the missing texts of these items, charged to the platform, and keep them:
-    one call for the papers' headlines and summaries, one per announcement for its type, headline,
+    one call for the papers' headlines and summaries, one per announcement for its headline,
     summary and takeaways, TEXT_CALLS at a time. Returns how many items were written; 0 without
     Gemini, once the platform's limit for the day is spent, or when the calls fail, so the page
     keeps its fallbacks."""
@@ -647,7 +644,7 @@ def write_papers(papers: list[Item]) -> int:
 
 
 def write_announcement(item: Item) -> int:
-    """Write an announcement's type, headline, summary and takeaways from its text, in one call:
+    """Write an announcement's headline, summary and takeaways from its text, in one call:
     1 if they were kept. Nothing is asked for a text under ANNOUNCEMENT_MIN_CHARS."""
     text = body(item)
     if len(text) < ANNOUNCEMENT_MIN_CHARS:
@@ -660,13 +657,12 @@ def write_announcement(item: Item) -> int:
                               user_id=invites.PLATFORM)  # fmt: skip
         out = json.loads(answer)
         headline, summary = out["headline"].strip().rstrip("."), out["summary"].strip()
-        kind = out["type"] if out["type"] in ANNOUNCEMENT_TYPES else "other"
         points = [p.strip() for p in out["takeaways"] if p.strip()][:4]
         if not (0 < len(headline) <= 200 and 0 < len(summary) <= 400 and len(points) >= 3
                 and all(len(p) <= TAKEAWAY_CHARS for p in points)):  # fmt: skip
             log.warning("texts not kept for an announcement: out of bounds")
             return 0
-        store_announcement_texts([(item.id, headline, summary, kind, points)],
+        store_announcement_texts([(item.id, headline, summary, points)],
                                  os.environ.get("SUGGEST_MODEL", ""))  # fmt: skip
         return 1
     except llm.Unavailable:
