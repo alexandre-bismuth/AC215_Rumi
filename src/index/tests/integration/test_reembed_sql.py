@@ -168,21 +168,34 @@ def test_a_stopped_reembed_resumes_where_it_was(database, monkeypatch):
     assert vectors("next") == [1] * 5
 
 
-def test_switch_puts_the_new_vectors_live_and_again_goes_back(database, monkeypatch):
+class BaseModel(NewModel):
+    """Stands in for the base model again: vectors along axis 0."""
+
+    def encode(self, texts, **options):
+        self.texts += texts
+        return np.stack([unit(0) for _ in texts])
+
+
+def test_switch_puts_the_new_vectors_live_and_empties_the_side_table(database, monkeypatch):
     monkeypatch.setattr(main, "LABEL", NEW)
     monkeypatch.setattr(main, "cpu_model", lambda: NewModel())
     main.reembed()
     main.switch()
-    assert vectors("live") == [1] * 5 and vectors("next") == [0] * 5
-    assert labels() == (NEW, BASE)  # the names moved with their columns
-    # The paper's item vector from the new vectors, and the base one kept for going back.
+    assert vectors("live") == [1] * 5 and vectors("next") == [None] * 5
+    assert labels() == (NEW, None)
+    # The paper's item vector from the new vectors; the base one stays too.
     assert item_vectors() == {BASE: 0, NEW: 1} and no_vector_index()
     # A day indexed now must use the new model.
     monkeypatch.setattr(main, "LABEL", BASE)
     with pytest.raises(RuntimeError, match=f"come from {NEW}"):
         main.run_day(DAY)
-    main.switch()  # rollback
-    assert vectors("live") == [0] * 5 and labels() == (BASE, NEW)
+    with pytest.raises(RuntimeError, match="run --reembed first"):
+        main.switch()  # nothing to go back to
+    # Going back: re-embed with the base model, then switch.
+    monkeypatch.setattr(main, "cpu_model", lambda: BaseModel())
+    main.reembed()
+    main.switch()
+    assert vectors("live") == [0] * 5 and labels() == (BASE, None)
     assert item_vectors() == {BASE: 0, NEW: 1} and no_vector_index()
 
 
@@ -295,7 +308,7 @@ def test_a_switch_while_a_source_is_embedded_fails_that_source_and_mixes_nothing
     assert f"labnews not loaded: the database's vectors come from {NEW}" in caplog.text
     assert rows_of("arxiv") != arxiv  # loaded again, before the switch
     assert rows_of("labnews") == news  # its old rows, untouched
-    assert labels() == (NEW, BASE)
+    assert labels() == (NEW, None)
     assert set(vectors("live")) == {1}  # no base vector under the new model's name
 
 
@@ -328,7 +341,7 @@ def test_a_switch_waits_while_a_source_is_being_loaded(database, monkeypatch):
         patch.setattr(main, "cpu_model", lambda: NewModel())
         main.reembed()
     main.switch()
-    assert labels() == (NEW, BASE) and set(vectors("live")) == {1}
+    assert labels() == (NEW, None) and set(vectors("live")) == {1}
 
 
 def test_a_chunk_deleted_while_its_batch_is_embedded_is_skipped(database, monkeypatch):

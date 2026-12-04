@@ -842,22 +842,19 @@ def reembed() -> None:
     log.info("wrote %s", run.save())
 
 
-# The two models' vectors exchanged in one statement: every chunk gets its re-embedded vector and
-# chunk_vectors_next the live one, for going back. The CTEs see the rows as they were before it.
+# Every chunk gets its re-embedded vector.
 SWAP = """
-WITH old AS (SELECT chunk_id, embedding FROM chunks),
-     live AS (UPDATE chunks c SET embedding = n.embedding
-              FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id)
-UPDATE chunk_vectors_next n SET embedding = o.embedding FROM old o WHERE o.chunk_id = n.chunk_id
+UPDATE chunks c SET embedding = n.embedding FROM chunk_vectors_next n WHERE n.chunk_id = c.chunk_id
 """
 
 
 def switch() -> None:
-    """Exchange the live vectors and chunk_vectors_next's: the re-embedded vectors go live, the old
-    ones are kept for going back. One transaction: searches read the old vectors until it ends,
-    then the new ones, never a mix. Its lock stops loads, not searches. In the same transaction,
-    every item with chunks gets its item vector for the new model. Then VACUUM: every chunk's row
-    was written again, and the old copies' space goes to the next loads."""
+    """Put the re-embedded vectors live, and empty chunk_vectors_next: the old vectors would only
+    serve going back until the next load (about 1 GB at 4 editions), so going back is re-embedding
+    with the old model. One transaction: searches read the old vectors until it ends, then the new
+    ones, never a mix. Its lock stops loads, not searches. In the same transaction, every item of
+    the window gets its item vector for the new model. Then VACUUM: every chunk's row was written
+    again, and the old copies' space goes to the next loads."""
     with connect() as conn:
         prepare(conn)
         live, new = column_model(conn, "embedding"), column_model(conn, "embedding", NEXT)
@@ -877,13 +874,14 @@ def switch() -> None:
                     f"{missing} chunks have no {new} vector yet: run --reembed again"
                 )
             conn.execute(SWAP)
+            conn.execute(f"TRUNCATE {NEXT}")
             name_column_model(conn, "embedding", new)
-            name_column_model(conn, "embedding", live, NEXT)
+            conn.execute(f"COMMENT ON COLUMN {NEXT}.embedding IS NULL")  # empty: no model
             # Items whose chunks were pruned keep only the old model's vector: their mean can't be
             # computed again from the vote passage alone (README).
             save_item_vectors(conn, new, [i for (i,) in conn.execute(WINDOW_ITEMS)])
-        log.info("live: %s (was %s, kept in %s: --switch again goes back), in %.1f s",
-                 new, live, NEXT, time.perf_counter() - start)  # fmt: skip
+        log.info("live: %s (was %s: going back is --reembed with it, then --switch), in %.1f s",
+                 new, live, time.perf_counter() - start)  # fmt: skip
         conn.autocommit = True
         conn.execute("VACUUM (ANALYZE) chunks")
 
