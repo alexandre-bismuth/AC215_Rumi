@@ -71,6 +71,11 @@ def name(step: Step) -> str:
     return " ".join([step.job, *step.args]) + before
 
 
+def container_args(step: Step) -> tuple[str, ...]:
+    """The execution's arguments: they replace the image's command, so they name the program."""
+    return ("python", "main.py", *step.args) if step.args else ()
+
+
 def argument(day: date | None, steps: list[Step], max_papers: int | None = None) -> dict:
     """What the workflow is given: the day (none: today, Eastern) and each step's settings."""
     limits = {job.name: job for job in jobs("", "", "")}
@@ -82,8 +87,7 @@ def argument(day: date | None, steps: list[Step], max_papers: int | None = None)
         entries.append({
             "name": name(step), "group": step.group, "chained": step.group in CHAINED,
             "job": step.job, "days_before": step.days_before,
-            # Replaces the image's command, so it names the program too.
-            "args": ["python", "main.py", *step.args] if step.args else [],
+            "args": list(container_args(step)),
             # Every step of a test carries the cap, so its execution never counts as done.
             "env": test, "timeout": f"{seconds}s",
             "wait": seconds * (1 + job.retries) + START_MINUTES * 60,
@@ -129,9 +133,9 @@ def unfinished(day: date, steps: list[Step], executions: list[Execution]) -> lis
     the comments are done only when every source and `load-posts` succeeded, in that order."""
     after = None
     for i, step in enumerate(steps):
-        args = ("python", "main.py", *step.args) if step.args else ()
         day_of = (day - timedelta(days=step.days_before)).isoformat()
-        mine = [e for e in executions if (e.job, e.day, e.args) == (step.job, day_of, args)]
+        key = (step.job, day_of, container_args(step))
+        mine = [e for e in executions if (e.job, e.day, e.args) == key]
         latest = max(mine, key=lambda e: e.created, default=None)
         if not latest or not latest.succeeded or (after and latest.created < after):
             return steps[i:]
