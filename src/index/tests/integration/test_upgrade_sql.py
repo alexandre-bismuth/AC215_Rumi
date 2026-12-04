@@ -1,0 +1,162 @@
+"""Upgrading a database made before item vectors, on a real Postgres with pgvector: the layout of
+the example day and of the days loaded before (full-precision vectors with an HNSW index, the
+embedded text stored whole).
+
+They need a database: CI starts one (.github/workflows/ci.yml). Locally, they are skipped unless
+TEST_DATABASE_URL is set (the command is at the top of test_run_day_sql.py). Everything is
+created in its own schema, dropped at the end.
+"""
+
+import os
+from datetime import date
+
+import main
+import numpy as np
+import psycopg
+import pytest
+from day import DAY, chunk, paper, write_arxiv
+from pgvector.psycopg import register_vector
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set")
+OPTIONS = "-c search_path=upgrade_test,public"
+BASE = main.LABEL
+OLD_DAY = date(2026, 10, 8)  # the old layout's days: before the one run_day loads
+
+# The tables as index made them before item vectors (the columns that matter here).
+OLD_LAYOUT = """
+CREATE TABLE items (item_id text PRIMARY KEY, day date NOT NULL, source text NOT NULL,
+    kind text NOT NULL, title text NOT NULL, abstract text NOT NULL, url text NOT NULL,
+    published_at timestamptz NOT NULL, categories text[] NOT NULL, details jsonb NOT NULL,
+    run_id text NOT NULL);
+CREATE TABLE chunks (chunk_id text PRIMARY KEY,
+    item_id text NOT NULL REFERENCES items ON DELETE CASCADE, ord int NOT NULL,
+    section_path text[] NOT NULL, text text NOT NULL, text_for_embedding text NOT NULL,
+    embedding vector(1024) NOT NULL,
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
+    run_id text NOT NULL);
+CREATE INDEX chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
+INSERT INTO items VALUES
+    ('arxiv:1', '2026-10-08', 'arxiv', 'paper', 'One', 'An abstract', 'u', now(), '{}', '{}', 'r'),
+    ('arxiv:2', '2026-10-08', 'arxiv', 'paper', 'Two', 'An abstract', 'u', now(), '{}', '{}', 'r');
+"""
+
+
+def unit(*axes: int) -> np.ndarray:
+    vector = np.zeros(main.DIMENSIONS, dtype=np.float32)
+    vector[list(axes)] = 1
+    return vector / np.linalg.norm(vector)
+
+
+# (chunk, item, text, text_for_embedding, vector): a passage embedded with its prefix, and one
+# whose text alone was embedded (the example day's placeholder text).
+CHUNKS = [
+    ("arxiv:1#c0000", "arxiv:1", "first", "One > Intro\nfirst", unit(0)),
+    ("arxiv:1#c0001", "arxiv:1", "second", "One > Intro > 1.1 A\nsecond", unit(2)),
+    ("arxiv:2#c0000", "arxiv:2", "Not included.", "Not included.", unit(1)),
+]
+
+
+@pytest.fixture
+def db(monkeypatch):
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        conn.execute("DROP SCHEMA IF EXISTS upgrade_test CASCADE; CREATE SCHEMA upgrade_test")
+    monkeypatch.setattr(
+        main, "connect", lambda: psycopg.connect(TEST_DATABASE_URL, options=OPTIONS)
+    )
+    with psycopg.connect(TEST_DATABASE_URL, options=OPTIONS, autocommit=True) as conn:
+        register_vector(conn)
+        conn.execute(OLD_LAYOUT)
+        conn.cursor().executemany(
+            "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text, text_for_embedding,"
+            " embedding, run_id) VALUES (%s, %s, 0, '{Intro}', %s, %s, %s, 'r')",
+            CHUNKS,
+        )
+        main.name_column_model(conn, "embedding", BASE)
+        yield conn
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA upgrade_test CASCADE")
+
+
+def upgrade() -> None:
+    with main.connect() as conn:
+        main.prepare(conn)
+
+
+def layout(db) -> dict:
+    """What a reader sees: column types, vector indexes, every chunk, the models' names."""
+    return {
+        "types": dict(db.execute(main.COLUMN_TYPES).fetchall()),
+        "hnsw": db.execute(
+            "SELECT count(*) FROM pg_indexes WHERE indexname = 'chunks_embedding'"
+        ).fetchone()[0],
+        "chunks": db.execute(
+            "SELECT chunk_id, text, embedding::vector::text FROM chunks ORDER BY 1"
+        ).fetchall(),
+        "model": main.column_model(db, "embedding"),
+    }
+
+
+def test_upgrade_keeps_every_chunk_in_half_precision_without_the_index(db):
+    before = layout(db)
+    upgrade()
+    after = layout(db)
+    assert after["types"]["embedding"] == "halfvec" and "text_for_embedding" not in after["types"]
+    assert after["hnsw"] == 0 and after["model"] == BASE  # the model's name stays with its column
+    # Every chunk kept, its vector the same to half precision (unit vectors along axes here).
+    assert after["chunks"] == before["chunks"]
+    # The embedded text can be rebuilt as the re-embed does: prefix, a line break, the text.
+    rebuilt = db.execute("SELECT concat_ws(E'\\n', prefix, text) FROM chunks ORDER BY chunk_id")
+    assert [t for (t,) in rebuilt] == [c[3] for c in CHUNKS]
+    # Each item's vector: the mean of its chunks'.
+    rows = db.execute("SELECT item_id, model, day, embedding FROM item_vectors ORDER BY 1")
+    vectors = {(i, m, d): v.to_numpy() for i, m, d, v in rows}
+    assert list(vectors) == [("arxiv:1", BASE, OLD_DAY), ("arxiv:2", BASE, OLD_DAY)]
+    assert np.allclose(vectors["arxiv:1", BASE, OLD_DAY], (unit(0) + unit(2)) / 2, atol=1e-3)
+
+
+def test_a_second_upgrade_only_reads(db):
+    upgrade()
+    query = "SELECT relfilenode FROM pg_class WHERE relname = 'chunks'"
+    (file,) = db.execute(query).fetchone()
+    upgrade()
+    assert db.execute(query).fetchone()[0] == file  # not rewritten again
+
+
+def test_the_second_vector_column_is_upgraded_too_with_its_model(db):
+    db.execute("ALTER TABLE chunks ADD COLUMN embedding_next vector(1024)")
+    db.execute("UPDATE chunks SET embedding_next = embedding")
+    main.name_column_model(db, "embedding_next", "next@1")
+    upgrade()
+    assert layout(db)["types"]["embedding_next"] == "halfvec"
+    assert main.column_model(db, "embedding_next") == "next@1"
+
+
+def test_an_embedded_text_that_cannot_be_rebuilt_stops_the_upgrade_and_changes_nothing(db):
+    db.execute(
+        "UPDATE chunks SET text_for_embedding = 'rewritten' WHERE chunk_id = 'arxiv:1#c0000'"
+    )
+    before = layout(db)
+    with pytest.raises(RuntimeError, match="1 chunks' text_for_embedding is not"):
+        upgrade()
+    assert layout(db) == before
+
+
+def test_a_database_without_the_models_name_holds_the_base_models_vectors(db):
+    db.execute("COMMENT ON COLUMN chunks.embedding IS NULL")
+    upgrade()
+    assert main.column_model(db, "embedding") == f"{main.BASE_MODEL}@{main.BASE_REVISION}"
+    assert {m for (m,) in db.execute("SELECT model FROM item_vectors")} == {
+        f"{main.BASE_MODEL}@{main.BASE_REVISION}"
+    }
+
+
+def test_the_daily_load_upgrades_an_old_database_first(db, data_dir, monkeypatch):
+    write_arxiv([paper("arxiv:2610.13672")], [chunk(0)])
+    monkeypatch.setattr(main, "EMBED_URL", "")
+    monkeypatch.setattr(main, "embed", lambda chunks: [unit(3) for _ in chunks])
+    assert main.run_day(DAY) == []
+    assert layout(db)["types"]["embedding"] == "halfvec"
+    items = [i for (i,) in db.execute("SELECT item_id FROM item_vectors ORDER BY 1")]
+    assert items == ["arxiv:1", "arxiv:2", "arxiv:2610.13672"]  # the old days' and the new one

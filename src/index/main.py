@@ -3,7 +3,7 @@
 Reads:  normalized/items/<source>/<day>.jsonl, derived/chunks/<source>/<day>.jsonl and
         derived/figures/<source>/<day>.jsonl, for every source that wrote items that day and
         every paper source (links.PAPER_SOURCES)
-Writes: the items, chunks and figures tables in Postgres, plus a run manifest
+Writes: the items, chunks, item_vectors and figures tables in Postgres, plus a run manifest
 
 The items here are the ones with their own page (STANDALONE_KINDS): papers, announcements. A new
 source needs no change here: it writes the three files (chunks and figures empty if it has
@@ -16,7 +16,8 @@ the others out: the run loads the rest, then fails.
     python main.py               # the day in RUMI_DAY
     python main.py --reembed     # every stored chunk again, with the model in EMBED_MODEL, into
                                  # a second column (embedding_next); the live one is untouched
-    python main.py --switch      # swap the two columns: the new vectors go live in one step
+    python main.py --switch      # swap the two columns: the new vectors go live in one step,
+                                 # with the item vectors recomputed from them
 
 Changing the model: --reembed through an embed serving the new model, then --switch, at the same
 time as embed's traffic and the API's model move (embed's README). --switch again goes back.
@@ -93,25 +94,41 @@ ALTER TABLE items ALTER COLUMN details SET NOT NULL;
 -- The API searches one day, the latest by default: max(day).
 CREATE INDEX IF NOT EXISTS items_day ON items (day);
 
--- One row per chunk: the unit we search.
+-- One row per chunk (a passage): what an item's page, its chat and search quote.
 CREATE TABLE IF NOT EXISTS chunks (
-    chunk_id           text PRIMARY KEY,   -- "arxiv:2610.13672#c0007"
-    item_id            text NOT NULL REFERENCES items ON DELETE CASCADE,
-    ord                int NOT NULL,
-    section_path       text[] NOT NULL,
-    text               text NOT NULL,
-    text_for_embedding text NOT NULL,
-    embedding          vector({DIMENSIONS}) NOT NULL,
+    chunk_id     text PRIMARY KEY,         -- "arxiv:2610.13672#c0007"
+    item_id      text NOT NULL REFERENCES items ON DELETE CASCADE,
+    ord          int NOT NULL,
+    section_path text[] NOT NULL,
+    text         text NOT NULL,
+    -- What was embedded before the text, "<title> > <section path>": the embedded text is
+    -- prefix, a line break, then text. NULL: the text alone was embedded.
+    prefix       text,
+    -- Half precision: half the size, the same ranking (README). PLAIN keeps the 2 kB vector in
+    -- the row itself, not in a separate TOAST table that every comparison would also read.
+    embedding    halfvec({DIMENSIONS}) STORAGE PLAIN NOT NULL,
     -- Keyword search: the stemmed words of the chunk's own text, without the title > section
     -- prefix, which only the vector side sees. Kept up to date by Postgres.
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
-    run_id             text NOT NULL
+    run_id       text NOT NULL
 );
 
--- HNSW: approximate nearest neighbours by cosine distance. GIN: which chunks contain a word.
-CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops);
+-- No vector index: searches compare an item's few hundred chunks exactly, after choosing the
+-- items by their item vectors (README). GIN: which chunks contain a word.
 CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
 CREATE INDEX IF NOT EXISTS chunks_item ON chunks (item_id);
+
+-- One vector per item and model: the mean of its chunks' vectors. Kept when the chunks are
+-- deleted, so an older item can still be found and related; the model's name on each row, so a
+-- row of another model is never compared with this one's.
+CREATE TABLE IF NOT EXISTS item_vectors (
+    item_id   text NOT NULL REFERENCES items ON DELETE CASCADE,
+    model     text NOT NULL,               -- "model@revision", as chunks.embedding's comment
+    day       date NOT NULL,               -- the item's, so a query over days needs no join
+    embedding halfvec({DIMENSIONS}) NOT NULL,
+    PRIMARY KEY (item_id, model)
+);
+CREATE INDEX IF NOT EXISTS item_vectors_day ON item_vectors (day);
 
 -- One row per figure the paper page can show: every row has an image URL.
 CREATE TABLE IF NOT EXISTS figures (
@@ -280,6 +297,95 @@ def check_live_model(conn) -> None:
         )
 
 
+COLUMN_TYPES = """
+SELECT a.attname, t.typname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+WHERE a.attrelid = 'chunks'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+"""
+
+# A database made before half precision and item vectors: chunks.text_for_embedding held the
+# whole embedded text, and the vectors were full precision with an HNSW index. The prefix is
+# what text_for_embedding held before "\n" + text; a chunk whose text alone was embedded (the
+# example day's placeholder text) gets none.
+SPLIT = """
+CASE WHEN right(text_for_embedding, length(text) + 1) = E'\\n' || text
+     THEN left(text_for_embedding, length(text_for_embedding) - length(text) - 1) END
+"""
+UNSPLIT = """
+SELECT count(*) FROM chunks
+WHERE right(text_for_embedding, length(text) + 1) <> E'\\n' || text AND text_for_embedding <> text
+"""
+
+
+def upgrade(conn) -> None:
+    """Bring a database made before item vectors to the layout of SCHEMA, keeping every row. One
+    transaction: it is done whole or not at all, and a second run finds nothing to do and only
+    reads the catalog. Searches wait for its lock on chunks while the table is rewritten (README)."""
+    types = dict(conn.execute(COLUMN_TYPES).fetchall())
+    if "text_for_embedding" not in types and "vector" not in types.values():
+        return
+    with conn.transaction():
+        conn.execute("LOCK TABLE chunks IN ACCESS EXCLUSIVE MODE")
+        changes = []
+        if "text_for_embedding" in types:
+            # Dropped only if every chunk's embedded text can be rebuilt from prefix and text.
+            if unsplit := conn.execute(UNSPLIT).fetchone()[0]:
+                raise RuntimeError(f"{unsplit} chunks' text_for_embedding is not <prefix>\\n<text>")
+            conn.execute("ALTER TABLE chunks ADD COLUMN prefix text")
+            changes += [f"ALTER COLUMN prefix TYPE text USING {SPLIT}",
+                        "DROP COLUMN text_for_embedding"]  # fmt: skip
+        conn.execute("DROP INDEX IF EXISTS chunks_embedding")  # HNSW on the full-precision vectors
+        for column in ("embedding", "embedding_next"):
+            if types.get(column) == "vector":
+                half = f"halfvec({DIMENSIONS})"
+                changes += [f"ALTER COLUMN {column} TYPE {half} USING {column}::{half}",
+                            f"ALTER COLUMN {column} SET STORAGE PLAIN"]  # fmt: skip
+        # One statement, so the table is rewritten once, without the dropped column's bytes;
+        # the column comments (the models' names) stay.
+        conn.execute(f"ALTER TABLE chunks {', '.join(changes)}")
+        live = column_model(conn, "embedding")
+        if live is None:  # vectors from before the models' names: the base model's
+            live = f"{BASE_MODEL}@{BASE_REVISION}"
+            name_column_model(conn, "embedding", live)
+        save_item_vectors(conn, live)
+    log.info("database upgraded: half-precision chunk vectors, no HNSW index, item vectors")
+
+
+# Each item's vector for a model: the mean of its chunks' live vectors (cosine ignores the
+# length, so the mean needs no normalizing). The same statement after a load, an upgrade and a
+# switch, so every item vector is computed one way. Items with no chunks get none.
+ITEM_VECTORS = """
+INSERT INTO item_vectors (item_id, model, day, embedding)
+SELECT c.item_id, %(model)s, i.day, avg(c.embedding)
+FROM chunks c JOIN items i USING (item_id)
+WHERE %(items)s::text[] IS NULL OR c.item_id = ANY(%(items)s)
+GROUP BY c.item_id, i.day
+ON CONFLICT (item_id, model) DO UPDATE SET day = excluded.day, embedding = excluded.embedding
+"""
+
+
+def save_item_vectors(conn, model: str, item_ids: list[str] | None = None) -> None:
+    """The item vectors of these items (None: every item with chunks) for the live vectors,
+    which come from `model`."""
+    conn.execute(ITEM_VECTORS, {"model": model, "items": item_ids})
+
+
+def prefix(chunk: Chunk) -> str | None:
+    """What the chunk's embedded text holds before its text (Chunk: "<title> > <section path>"
+    and a line break), stored instead of a second copy of the text; None if it is the text
+    alone. A chunk whose embedded text has another form is refused (ValueError)."""
+    if chunk.text_for_embedding == chunk.text:
+        return None
+    if not chunk.text_for_embedding.endswith("\n" + chunk.text):
+        raise ValueError(f"{chunk.chunk_id}: text_for_embedding is not <prefix>\\n<text>")
+    return chunk.text_for_embedding.removesuffix("\n" + chunk.text)
+
+
+def prepare(conn) -> None:
+    """The tables, brought up to date, before any mode reads or writes them."""
+    conn.execute(SCHEMA)
+    upgrade(conn)
+
+
 def connect() -> psycopg.Connection:
     return psycopg.connect(DATABASE_URL, password=Path(PASSWORD_FILE).read_text().strip())
 
@@ -319,6 +425,8 @@ def read_source(source: str, day: date, run: Run) -> tuple[list[Item], list[Chun
     # A chunk's id names its item, so a source can't replace another source's chunks.
     if any(not c.chunk_id.startswith(f"{c.item_id}#") for c in records["chunks"]):
         raise ValueError(f"{paths.chunks_file(source, day)} has chunk ids not <item_id>#…")
+    for c in records["chunks"]:
+        prefix(c)  # its embedded text can be rebuilt from its text (the re-embed does)
     return items, records["chunks"], records["figures"]
 
 
@@ -342,8 +450,8 @@ def embed_source(chunks: list[Chunk], run: Run) -> list:
 
 def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
          chunks: list[Chunk], vectors: list, figures: list[tuple], run_id: str) -> None:  # fmt: skip
-    """Replace the source's items of the day, with their chunks and figures. One transaction:
-    readers see the old ones or the new ones, never half."""
+    """Replace the source's items of the day, with their chunks, item vectors and figures. One
+    transaction: readers see the old ones or the new ones, never half."""
     with conn.transaction(), conn.cursor() as cur:
         # The live model again, under a lock on chunks that --switch waits for (it renames the
         # columns under ACCESS EXCLUSIVE): a switch since the run's first check is seen here, and
@@ -352,7 +460,7 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
         cur.execute("LOCK TABLE chunks IN ROW EXCLUSIVE MODE")
         check_live_model(conn)
         # The source's day (re-runs), and any of these items loaded under another day. Their
-        # chunks and figures go with them (ON DELETE CASCADE).
+        # chunks, item vectors and figures go with them (ON DELETE CASCADE).
         cur.execute("DELETE FROM items WHERE (day = %s AND source = %s) OR item_id = ANY(%s)",
                     (day, source, [i.item_id for i in items]))  # fmt: skip
         cur.executemany(
@@ -361,11 +469,12 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
             [item_row(i, day, run_id) for i in items],
         )
         cur.executemany(
-            "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text,"
-            " text_for_embedding, embedding, run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, c.text_for_embedding, v,
-              run_id) for c, v in zip(chunks, vectors, strict=True)],
+            "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text, prefix, embedding,"
+            " run_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, prefix(c), v, run_id)
+             for c, v in zip(chunks, vectors, strict=True)],
         )  # fmt: skip
+        save_item_vectors(cur, LABEL, [i.item_id for i in items])
         cur.executemany(
             "INSERT INTO figures (figure_id, item_id, number, caption, url, run_id)"
             " VALUES (%s, %s, %s, %s, %s, %s)",
@@ -392,6 +501,7 @@ def run_day(day: date) -> list[str]:
     with connect() as conn:
         conn.execute(SCHEMA)
         check_live_model(conn)  # before any source, outside their try: another model stops all
+        upgrade(conn)  # after the check: item vectors are saved under the live model's name
         register_vector(conn)  # lets psycopg send numpy arrays as pgvector values
         # Ends the transaction those opened, keeping the live model's name on a first run: each
         # source's below is then its own, committed when it ends, not a savepoint of one
@@ -443,8 +553,9 @@ def run_day(day: date) -> list[str]:
     return failed
 
 
+# The embedded text, rebuilt: prefix, a line break, the text; the text alone if no prefix.
 NEXT_BATCH = """
-SELECT chunk_id, text_for_embedding FROM chunks WHERE embedding_next IS NULL
+SELECT chunk_id, concat_ws(E'\\n', prefix, text) FROM chunks WHERE embedding_next IS NULL
 ORDER BY chunk_id LIMIT %s
 """
 
@@ -473,13 +584,16 @@ def reembed() -> None:
             return list(model.encode(texts, batch_size=BATCH_SIZE, normalize_embeddings=True))
 
     with connect() as conn:
-        conn.execute(SCHEMA)
-        conn.execute(
-            f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next vector({DIMENSIONS})"
-        )
+        prepare(conn)
+        conn.execute(f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_next"
+                     f" halfvec({DIMENSIONS}) STORAGE PLAIN")  # fmt: skip
         if column_model(conn, "embedding_next") != LABEL:  # empty, or another model's: start over
             conn.execute("UPDATE chunks SET embedding_next = NULL")
             name_column_model(conn, "embedding_next", LABEL)
+        # Item vectors of a third model (one before the live one): no column holds its chunk
+        # vectors any more, so --switch can't go back to it.
+        live = column_model(conn, "embedding")
+        conn.execute("DELETE FROM item_vectors WHERE model <> ALL(%s)", ([live, LABEL],))
         conn.commit()
         register_vector(conn)
         query = "SELECT count(*) FROM chunks WHERE embedding_next IS NULL"
@@ -500,24 +614,21 @@ def reembed() -> None:
 
 
 SWAP = """
-DROP INDEX IF EXISTS chunks_embedding;
 ALTER TABLE chunks ALTER COLUMN embedding DROP NOT NULL;
 ALTER TABLE chunks RENAME COLUMN embedding TO embedding_swap;
 ALTER TABLE chunks RENAME COLUMN embedding_next TO embedding;
 ALTER TABLE chunks RENAME COLUMN embedding_swap TO embedding_next;
 ALTER TABLE chunks ALTER COLUMN embedding SET NOT NULL;
 """
-HNSW = (
-    "CREATE INDEX IF NOT EXISTS chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops)"
-)
 
 
 def switch() -> None:
     """Swap chunks.embedding and chunks.embedding_next: the re-embedded vectors go live, the old
-    ones are kept for going back. One transaction, then the HNSW index is rebuilt on the new
-    live column only: two would not fit in the database's memory. Meanwhile searches compare
-    every chunk of the day exactly, which is what Postgres does at one day's size anyway."""
+    ones are kept for going back. In the same transaction, every item with chunks gets its item
+    vector for the new model, so searches never compare one model's item vectors with the
+    other's chunk vectors. Items whose chunks are gone keep only their old model's vector."""
     with connect() as conn:
+        prepare(conn)
         live, new = column_model(conn, "embedding"), column_model(conn, "embedding_next")
         if new is None:
             raise RuntimeError("no re-embedded vectors to switch to: run --reembed first")
@@ -535,11 +646,10 @@ def switch() -> None:
                     f"{missing} chunks have no {new} vector yet: run --reembed again"
                 )
             conn.execute(SWAP)
+            start = time.perf_counter()
+            save_item_vectors(conn, new)
+            log.info("item vectors computed in %.1f s", time.perf_counter() - start)
         log.info("live: %s (was %s, kept in embedding_next: --switch again goes back)", new, live)
-        start = time.perf_counter()
-        conn.execute(HNSW)
-        conn.commit()
-        log.info("HNSW index rebuilt in %.0f s", time.perf_counter() - start)
 
 
 def main(argv: list[str] | None = None) -> None:

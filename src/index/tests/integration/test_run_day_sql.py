@@ -63,6 +63,13 @@ def test_both_sources_load_into_postgres(three_sources, db):
         f"{NEWS}#c0001",
     ]
     assert rows_in(db, "figures", "figure_id") == ["arxiv:2610.13672#fig1"]
+    # Each chunk keeps what was embedded before its text, and each item one vector per model.
+    assert {r["prefix"] for r in db.execute("SELECT prefix FROM chunks")} == {"A title > Intro"}
+    rows = db.execute("SELECT item_id, model, day, embedding::text FROM item_vectors ORDER BY 1")
+    assert [(r["item_id"], r["model"], r["day"]) for r in rows] == [
+        ("arxiv:2610.13672", main.LABEL, DAY),  # the other paper has no chunks: no vector
+        (NEWS, main.LABEL, DAY),
+    ]
 
 
 @needs_db

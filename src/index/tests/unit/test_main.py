@@ -243,6 +243,9 @@ class FakeConnection:
         sql, params, _ = self.statements[-1]
         return (self.labels.get(params[0]),) if sql == main.COLUMN_LABEL else None
 
+    def fetchall(self):
+        return []  # the chunks table's old columns (main.COLUMN_TYPES): a new database has none
+
     def executemany(self, sql, rows):
         if self.refused and any(self.refused in row[:2] for row in rows):  # an item_id
             raise psycopg.errors.UniqueViolation("duplicate key")  # as for the same chunk twice
@@ -314,23 +317,30 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
 
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
-    schema, label, name_label, lock, live, delete, items, chunks, figures = conn.statements
+    (schema, label, name_label, old_columns, lock, live, delete, items, chunks, item_vectors,
+     figures) = conn.statements  # fmt: skip
     assert schema == (main.SCHEMA, None, 0)
     # A new database: the first day names the live vectors' model.
     assert label == (main.COLUMN_LABEL, ("embedding",), 0)
     assert isinstance(name_label[0], main.sql.Composed)
+    # Then looks for a layout to upgrade: none here.
+    assert old_columns == (main.COLUMN_TYPES, None, 0)
     # The rest in one transaction: readers see the old day or the new one, never half of it.
     # It locks chunks, then checks the live model again (a --switch meanwhile: test_reembed_sql).
     assert lock[0] == "LOCK TABLE chunks IN ROW EXCLUSIVE MODE" and live[:2] == label[:2]
-    assert {number for _, _, number in (lock, live, delete, items, chunks, figures)} == {1}
+    assert {number for _, _, number in (lock, live, delete, items, chunks, item_vectors,
+                                        figures)} == {1}  # fmt: skip
     # A re-run replaces arXiv's day, and any of its papers loaded under another day.
     assert delete[1] == (DAY, "arxiv", ["arxiv:2610.13672", "arxiv:2610.13673"])
     assert [row[0] for row in items[1]] == ["arxiv:2610.13672", "arxiv:2610.13673"]
     assert [row[8] for row in items[1]] == [["cs.CL"], ["cs.CL"]]  # categories, for filters
-    # Each chunk with its own vector.
-    assert [(row[0], float(row[6][0])) for row in chunks[1]] == [
-        (chunk(n).chunk_id, n) for n in range(3)
+    # Each chunk with what was embedded before its text, and its own vector.
+    assert [(row[0], row[5], float(row[6][0])) for row in chunks[1]] == [
+        (chunk(n).chunk_id, "A title > Intro", n) for n in range(3)
     ]
+    # Then the papers' item vectors, from those chunks, under the live model's name.
+    assert item_vectors[:2] == (main.ITEM_VECTORS, {"model": main.LABEL, "items": [
+        "arxiv:2610.13672", "arxiv:2610.13673"]})  # fmt: skip
     # Only the figure with a URL: the page can't show the other one yet.
     assert [row[0] for row in figures[1]] == ["arxiv:2610.13672#fig1"]
 
@@ -562,3 +572,20 @@ def test_a_day_is_not_indexed_into_another_models_vectors():
     conn = FakeConnection("secret", labels={"embedding": main.LABEL})
     main.check_live_model(conn)
     assert len(conn.statements) == 1  # read, nothing written
+
+
+def test_a_chunk_stores_what_was_embedded_before_its_text_not_a_second_copy():
+    assert main.prefix(chunk(0)) == "A title > Intro"  # "A title > Intro\ntext 0"
+    assert main.prefix(chunk(0).model_copy(update={"text_for_embedding": "text 0"})) is None
+    with pytest.raises(ValueError, match="not <prefix>"):
+        main.prefix(chunk(0).model_copy(update={"text_for_embedding": "A title\nother text"}))
+
+
+def test_a_chunk_whose_embedded_text_is_not_prefix_and_text_fails_before_embedding(
+    three_sources, fake_db, data_dir
+):
+    other = chunk(0, NEWS).model_copy(update={"text_for_embedding": "the text, rewritten"})
+    write_news([item(NEWS, "announcement")], [other])
+    assert main.run_day(DAY) == ["labnews"]
+    assert replaced(fake_db) == ["arxiv", "hn"]  # labnews keeps its old rows
+    assert fake_embed.calls == [[chunk(n).chunk_id for n in range(3)]]  # labnews not embedded
