@@ -30,7 +30,7 @@ export default async function UnsubscribePage({ searchParams }) {
     return (
       <Page narrow>
         <div className="flex flex-col items-start gap-6 py-16">
-          <PageTitle lead="You won’t get the weekly email any more. You can turn it back on in your account.">
+          <PageTitle lead="You won’t get the twice-weekly email any more. You can turn it back on in your account.">
             You’re unsubscribed
           </PageTitle>
           {account}
@@ -41,8 +41,8 @@ export default async function UnsubscribePage({ searchParams }) {
   return (
     <Page narrow>
       <div className="flex flex-col items-start gap-6 py-16">
-        <PageTitle lead="You’ll stop getting Rumi’s weekly email. Nothing else changes.">
-          Unsubscribe from the weekly email
+        <PageTitle lead="You’ll stop getting Rumi’s twice-weekly email. Nothing else changes.">
+          Unsubscribe from the twice-weekly email
         </PageTitle>
         {failed && (
           <Notice
