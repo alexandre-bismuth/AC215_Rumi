@@ -12,7 +12,8 @@
 # Run from the repo root while db holds the day (make run, then docker compose up -d db):
 #   bash src/index/example_day.sh
 # then put the printed SHA-256 in the Makefile. A file is never replaced: bump the version to change
-# it. v3: the layout with item vectors and half-precision chunk vectors (v2's, upgraded by index).
+# it. v3: the layout with item vectors, vote passages and half-precision chunk vectors (v2's,
+# upgraded by index).
 set -euo pipefail
 
 DAY=2026-10-09
@@ -21,13 +22,14 @@ OPEN_LICENCES="'CC BY 4.0', 'CC BY-SA 4.0', 'CC Zero'"
 PLACEHOLDER="The text of this paper is not included in the example data, because its licence does \
 not allow redistribution."
 
-# 1. Copy the four tables into a throwaway Postgres, so our own database is only read.
+# 1. Copy the four tables and the view the API reads into a throwaway Postgres, so our own database is only read.
 docker run -d --rm --name example-day -e POSTGRES_USER=rumi -e POSTGRES_HOST_AUTH_METHOD=trust \
   pgvector/pgvector:0.8.5-pg17
 trap 'docker stop example-day' EXIT
 until docker exec example-day pg_isready -U rumi -h localhost >/dev/null; do sleep 1; done
 docker exec example-day psql -U rumi -c "CREATE EXTENSION vector"
-docker compose exec -T db pg_dump -U rumi -t items -t chunks -t item_vectors -t figures |
+docker compose exec -T db pg_dump -U rumi -t items -t chunks -t item_vectors -t figures \
+  -t passages_since |
   docker exec -i example-day psql -q -U rumi -v ON_ERROR_STOP=1 >/dev/null
 
 # 2. Keep only the day, and the text of papers under an open licence only. NOT IN the open ones,
@@ -49,7 +51,7 @@ mkdir -p data/example-day
 {
   echo "CREATE EXTENSION IF NOT EXISTS vector;"
   docker exec example-day pg_dump -U rumi --no-owner --no-privileges -t items -t chunks \
-    -t item_vectors -t figures
+    -t item_vectors -t figures -t passages_since
 } | gzip -9 > data/example-day/$FILE
 ls -l data/example-day/$FILE
 shasum -a 256 data/example-day/$FILE

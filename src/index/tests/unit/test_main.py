@@ -244,7 +244,10 @@ class FakeConnection:
         return (self.labels.get(params[0]),) if sql == main.COLUMN_LABEL else None
 
     def fetchall(self):
-        return []  # the chunks table's old columns (main.COLUMN_TYPES): a new database has none
+        sql, _, _ = self.statements[-1]
+        if sql == main.COLUMN_TYPES:  # a database made by SCHEMA: nothing to upgrade
+            return [("embedding", "halfvec"), ("vote_passage", "bool")]
+        return []
 
     def executemany(self, sql, rows):
         if self.refused and any(self.refused in row[:2] for row in rows):  # an item_id
@@ -318,7 +321,7 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
     (conn,) = fake_db
     assert conn.password == "secret"  # read from the file, without its newline
     (schema, label, name_label, not_plain, old_columns, lock, live, delete, items, chunks,
-     item_vectors, figures) = conn.statements  # fmt: skip
+     vote_passages, item_vectors, figures) = conn.statements  # fmt: skip
     assert schema == (main.SCHEMA, None, 0)
     # A new database: the first day names the live vectors' model.
     assert label == (main.COLUMN_LABEL, ("embedding",), 0)
@@ -328,8 +331,8 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
     # The rest in one transaction: readers see the old day or the new one, never half of it.
     # It locks chunks, then checks the live model again (a --switch meanwhile: test_reembed_sql).
     assert lock[0] == "LOCK TABLE chunks IN ROW EXCLUSIVE MODE" and live[:2] == label[:2]
-    assert {number for _, _, number in (lock, live, delete, items, chunks, item_vectors,
-                                        figures)} == {1}  # fmt: skip
+    assert {number for _, _, number in (lock, live, delete, items, chunks, vote_passages,
+                                        item_vectors, figures)} == {1}  # fmt: skip
     # A re-run replaces arXiv's day, and any of its papers loaded under another day.
     assert delete[1] == (DAY, "arxiv", ["arxiv:2610.13672", "arxiv:2610.13673"])
     assert [row[0] for row in items[1]] == ["arxiv:2610.13672", "arxiv:2610.13673"]
@@ -338,7 +341,9 @@ def test_a_day_is_replaced_in_one_transaction_with_its_figures_and_a_manifest(
     assert [(row[0], row[5], float(row[6][0])) for row in chunks[1]] == [
         (chunk(n).chunk_id, "A title > Intro", n) for n in range(3)
     ]
-    # Then the papers' item vectors, from those chunks, under the live model's name.
+    # Then each paper's vote passage is marked, and its item vector computed, under the live model.
+    assert vote_passages[:2] == (main.VOTE_PASSAGES, {"items": [
+        "arxiv:2610.13672", "arxiv:2610.13673"]})  # fmt: skip
     assert item_vectors[:2] == (main.ITEM_VECTORS, {"model": main.LABEL, "items": [
         "arxiv:2610.13672", "arxiv:2610.13673"]})  # fmt: skip
     # Only the figure with a URL: the page can't show the other one yet.

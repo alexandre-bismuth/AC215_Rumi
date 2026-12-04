@@ -71,6 +71,7 @@ MODEL_REVISION = os.environ.get("EMBED_MODEL_REVISION") or BASE_REVISION
 LABEL = f"{MODEL}@{MODEL_REVISION}"
 DIMENSIONS = 1024
 MAX_TOKENS = 512  # chunks are cut at 512 tokens of this model's tokenizer (Papers)
+KEEP_EDITIONS = 4  # editions with papers whose items keep all their chunks (the bucket keeps all)
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "16"))
 # The embed service (src/embed) on a Cloud Run GPU. Unset or empty: embed on this machine's CPU.
 EMBED_URL = os.environ.get("EMBED_URL", "").rstrip("/")
@@ -118,6 +119,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     -- Keyword search: the stemmed words of the chunk's own text, without the title > section
     -- prefix, which only the vector side sees. Kept up to date by Postgres.
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
+    -- The item's chunk that stands for it in a reader's votes (the API's VOTE_MEANS): its Abstract
+    -- chunk, else its first (VOTE_PASSAGES). Kept for good: --prune deletes the others.
+    vote_passage boolean NOT NULL DEFAULT false,
     run_id       text NOT NULL
 );
 
@@ -137,6 +141,14 @@ CREATE TABLE IF NOT EXISTS item_vectors (
     PRIMARY KEY (item_id, model)
 );
 CREATE INDEX IF NOT EXISTS item_vectors_day ON item_vectors (day);
+
+-- The oldest edition whose items keep all their chunks: the newest KEEP_EDITIONS with papers.
+-- NULL while fewer have papers, when every item keeps them. Older items keep their vote passage
+-- only (index --prune). The API reads it to tell an item whose passages are gone.
+CREATE OR REPLACE VIEW passages_since AS
+SELECT CASE WHEN count(*) = {KEEP_EDITIONS} THEN min(day) END AS day
+FROM (SELECT DISTINCT day FROM items WHERE kind = 'paper' ORDER BY day DESC
+      LIMIT {KEEP_EDITIONS}) AS newest;
 
 -- One row per figure the paper page can show: every row has an image URL.
 CREATE TABLE IF NOT EXISTS figures (
@@ -345,11 +357,14 @@ def upgrade(conn) -> None:
     reads the catalog. Searches wait for its lock on chunks while the table is rewritten (README)."""
     plain_storage(conn)
     types = dict(conn.execute(COLUMN_TYPES).fetchall())
-    if "text_for_embedding" not in types and "vector" not in types.values():
+    old = "text_for_embedding" in types or "vector" in types.values()
+    if not old and "vote_passage" in types:
         return
     with conn.transaction():
         conn.execute("LOCK TABLE chunks IN ACCESS EXCLUSIVE MODE")
         changes = []
+        if "vote_passage" not in types:
+            changes.append("ADD COLUMN vote_passage boolean NOT NULL DEFAULT false")
         if "text_for_embedding" in types:
             # Dropped only if every chunk's embedded text can be rebuilt from prefix and text.
             if unsplit := conn.execute(UNSPLIT).fetchone()[0]:
@@ -366,12 +381,25 @@ def upgrade(conn) -> None:
         # One statement, so the table is rewritten once, without the dropped column's bytes;
         # the column comments (the models' names) stay.
         conn.execute(f"ALTER TABLE chunks {', '.join(changes)}")
-        live = column_model(conn, "embedding")
-        if live is None:  # vectors from before the models' names: the base model's
-            live = f"{BASE_MODEL}@{BASE_REVISION}"
-            name_column_model(conn, "embedding", live)
-        save_item_vectors(conn, live)
+        if "vote_passage" not in types:
+            conn.execute(VOTE_PASSAGES, {"items": None})
+        if old:  # every item still has all its chunks: their mean is its vector
+            live = column_model(conn, "embedding")
+            if live is None:  # vectors from before the models' names: the base model's
+                live = f"{BASE_MODEL}@{BASE_REVISION}"
+                name_column_model(conn, "embedding", live)
+            save_item_vectors(conn, live)
     log.info("database upgraded: half-precision chunk vectors, no HNSW index, item vectors")
+
+
+# Each item's vote passage: its Abstract chunk, else its first, as the votes were tested with. The
+# only place the rule is written: the API's VOTE_MEANS reads the flag, and --prune keeps it.
+VOTE_PASSAGES = """
+UPDATE chunks SET vote_passage = true
+WHERE chunk_id IN (SELECT DISTINCT ON (item_id) chunk_id FROM chunks
+                   WHERE %(items)s::text[] IS NULL OR item_id = ANY(%(items)s)
+                   ORDER BY item_id, (section_path[1] ILIKE 'abstract') IS TRUE DESC, ord)
+"""
 
 
 # Each item's vector for a model: the mean of its chunks' live vectors (cosine ignores the
@@ -592,7 +620,9 @@ def load(conn: psycopg.Connection, source: str, day: date, items: list[Item],
             [(c.chunk_id, c.item_id, c.ord, c.section_path, c.text, prefix(c), v, run_id)
              for c, v in zip(chunks, vectors, strict=True)],
         )  # fmt: skip
-        save_item_vectors(cur, LABEL, [i.item_id for i in items])
+        ids = [i.item_id for i in items]
+        cur.execute(VOTE_PASSAGES, {"items": ids})
+        save_item_vectors(cur, LABEL, ids)
         cur.executemany(
             "INSERT INTO figures (figure_id, item_id, number, caption, url, run_id)"
             " VALUES (%s, %s, %s, %s, %s, %s)",

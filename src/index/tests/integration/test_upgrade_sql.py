@@ -70,8 +70,8 @@ def db(monkeypatch):
         conn.execute(OLD_LAYOUT)
         conn.cursor().executemany(
             "INSERT INTO chunks (chunk_id, item_id, ord, section_path, text, text_for_embedding,"
-            " embedding, run_id) VALUES (%s, %s, 0, '{Intro}', %s, %s, %s, 'r')",
-            CHUNKS,
+            " embedding, run_id) VALUES (%s, %s, right(%s, 1)::int, '{Intro}', %s, %s, %s, 'r')",
+            [(c[0], c[1], c[0], *c[2:]) for c in CHUNKS],
         )
         main.name_column_model(conn, "embedding", BASE)
         yield conn
@@ -108,6 +108,9 @@ def test_upgrade_keeps_every_chunk_in_half_precision_without_the_index(db):
     # The embedded text can be rebuilt as the re-embed does: prefix, a line break, the text.
     rebuilt = db.execute("SELECT concat_ws(E'\\n', prefix, text) FROM chunks ORDER BY chunk_id")
     assert [t for (t,) in rebuilt] == [c[3] for c in CHUNKS]
+    # Each item's vote passage marked: its first chunk here (no Abstract section).
+    marked = db.execute("SELECT chunk_id FROM chunks WHERE vote_passage ORDER BY 1").fetchall()
+    assert [c for (c,) in marked] == ["arxiv:1#c0000", "arxiv:2#c0000"]
     # Each item's vector: the mean of its chunks'.
     rows = db.execute("SELECT item_id, model, day, embedding FROM item_vectors ORDER BY 1")
     vectors = {(i, m, d): v.to_numpy() for i, m, d, v in rows}
