@@ -1,0 +1,176 @@
+"""How the front page ranks items over several days: which day is today, which days it covers, and
+each item's "hot" score. Every weight and threshold is a setting here, in one place.
+
+- **Today** is the newest edition that has papers. arXiv announces nothing on Friday and Saturday
+  evenings, so Saturday's and Sunday's editions have none, and once labs' announcements load, a
+  day can hold only those: today must not become such a day. One definition, TODAY, which
+  /search and /context-search use too.
+- **The window:** the front page covers the newest edition and the WINDOW_DAYS - 1 before it, and
+  nothing older: the front page reads no older item's passages, so the database may keep passages
+  and vectors for those editions only (its memory is small; today it still keeps every edition's).
+  On Monday that is Friday's, the weekend's and Monday's; on Saturday, Friday's papers and
+  Saturday's announcements.
+- **Hot** is how much an item matters now, the same for every reader, from public attention only:
+  the likes and replies of the posts about it (Hacker News, Bluesky) and the number of sources
+  they come from, on a log scale, divided by a power of its age, counted from its edition (a
+  cross-listed paper's publication date can be months old). Likes, not posts: summary feeds post
+  a lot and are liked little. Without the posts tables (mock mode, CI, the example day) every
+  item's posts count zero.
+- **The order:** today's items, and older ones only while their hot reaches HOT_MIN, each scored by
+  its relevance to the reader times (1 + HOT_BOOST * hot).
+
+No reader data exists yet to fit these weights on: each is a choice, said so where it is set.
+"""
+
+import math
+from dataclasses import dataclass
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
+
+# The editions the front page covers: the newest and the 3 before. Alexandre, 12/03: "a bit more
+# than 24 hours of saved news", "4 days is a good limit". A hard limit too: the front page reads no
+# older item's chunks, so the database can keep passages for these editions only (not yet done).
+WINDOW_DAYS = 4
+# An edition ends at 8:00 am Eastern on its day, when the daily run starts (rumi_common.days):
+# what a reader saved or voted on before the newest edition ended was on an earlier front page.
+EDITION_END = time(8)
+EASTERN = ZoneInfo("America/New_York")
+
+# The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
+# Hacker News ranks by points and its comments follow them; one more site counts as much as e
+# (2.7) times the likes.
+LIKES = 1.0  # a post's likes: Hacker News points, Bluesky likes
+REPLIES = 1.0  # its comments or replies
+SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and replies
+# Measured on a week of 2,487 papers (11/17 to 11/23): of 177 (paper, site) pairs with posts, 96
+# had no like or reply and 9 reached 5. At 2, a single like and reply made a "site", and such
+# papers outranked a 494-point Hacker News thread.
+ENGAGED = 5
+# Rumi's own readers' saves and 👍 are not counted: with few readers, a page that moves when they
+# act tells one reader what another did, whatever the threshold. They could count once there are
+# many readers, and never the viewing reader's own actions.
+# Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
+# of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
+GRAVITY = 1.0
+
+# Once on the page, an item's relevance is multiplied by 1 + HOT_BOOST * hot. A choice: a hot of 2
+# is worth a 10% closer passage. Barely tested: few older items reach a page on that week.
+HOT_BOOST = 0.05
+
+
+# Today in SQL, what /search, /context-search and the front page call today: the newest edition
+# that has papers, else the newest edition. The newest first, by the index on items.day.
+TODAY = ("coalesce((SELECT day FROM items WHERE kind = 'paper' ORDER BY day DESC LIMIT 1), "
+         "(SELECT max(day) FROM items))")  # fmt: skip
+
+# Today, the newest edition with items, and the window's days, newest first. Posts never move the
+# newest edition: comments loaded on a day with no item (a failed paper step) must not empty it.
+DAYS_SQL = f"""
+WITH newest AS (SELECT max(day) AS day FROM items)
+SELECT {TODAY} AS today, newest.day AS newest,
+       ARRAY(SELECT DISTINCT day FROM items
+             WHERE day BETWEEN newest.day - %(back)s AND newest.day
+             ORDER BY day DESC) AS days
+FROM newest
+"""
+
+# Each item's likes and replies over the posts about it, and how many sources reached ENGAGED.
+ATTENTION_SQL = """
+SELECT item_id, sum(likes)::int AS likes, sum(replies)::int AS replies,
+       count(*) FILTER (WHERE likes + replies >= %(engaged)s)::int AS sources
+FROM (SELECT l.dst_item AS item_id, p.source,
+             sum(coalesce((p.details ->> 'points')::int, 0)) AS likes,
+             sum(coalesce((p.details ->> 'comments')::int, 0)) AS replies
+      FROM (SELECT DISTINCT src_item, dst_item FROM item_links WHERE dst_item = ANY(%(ids)s)) l
+      JOIN posts p ON p.post_id = l.src_item  -- once per post, whatever its relations
+      GROUP BY 1, 2) AS per_source
+GROUP BY item_id
+"""
+# The window's items, with their day (the index on items.day).
+WINDOW_ITEMS_SQL = "SELECT item_id, day FROM items WHERE day = ANY(%(days)s)"
+
+
+@dataclass
+class Signals:
+    """What an item's hot score counts."""
+
+    likes: int = 0
+    replies: int = 0
+    sources: int = 0
+
+    def raw(self) -> float:
+        """The score before decay."""
+        return (LIKES * math.log1p(self.likes) + REPLIES * math.log1p(self.replies)
+                + SOURCES * self.sources)  # fmt: skip
+
+
+def hot(signals: Signals, age_days: int) -> float:
+    """The hot score of an item this many days after its edition."""
+    return signals.raw() / (1 + max(age_days, 0)) ** GRAVITY
+
+
+# The front page: an item older than today stays only with this much hot (or more): the least
+# that counts as a discussion (ENGAGED likes on one site) at the window's oldest age, Friday's
+# paper on Monday: (ln 6 + 1) / 4 = 0.698. On the week above, 1 (about 20 likes on one site,
+# chosen for a 7-day window) kept none of Friday's papers on Monday; the best had 6 likes and a
+# reply.
+HOT_MIN = hot(Signals(likes=ENGAGED, sources=1), WINDOW_DAYS - 1)
+
+
+@dataclass
+class Days:
+    """Today, the newest edition, and the days the front page covers, newest first."""
+
+    today: date | None
+    newest: date | None
+    window: list[date]
+
+
+def days(conn) -> Days:
+    """The front page's days."""
+    row = conn.execute(DAYS_SQL, {"back": WINDOW_DAYS - 1}).fetchone()
+    return Days(row["today"], row["newest"], row["days"])
+
+
+def exists(conn, table: str) -> bool:
+    """Whether a table exists: load_posts' and lane A's tables may not, yet."""
+    return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
+
+
+def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
+    """What each item's hot score counts, by id; items with nothing to count are left out."""
+    found: dict[str, Signals] = {}
+    params = {"ids": item_ids, "engaged": ENGAGED}
+    if exists(conn, "posts") and exists(conn, "item_links"):  # made by load_posts
+        for row in conn.execute(ATTENTION_SQL, params):
+            found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
+    return found
+
+
+def edition_end(day: date) -> datetime:
+    """When an edition ended: 8:00 am Eastern on its day."""
+    return datetime.combine(day, EDITION_END, EASTERN)
+
+
+def window_hot(conn) -> tuple[Days, dict[str, tuple[date, float]]]:
+    """The front page's days, and each window item that anything counts, with its edition and hot
+    score as on the newest edition (id: (edition, hot)). An item without any is at 0."""
+    window = days(conn)
+    # Every query below reads only the window's items, by id (the index on item_links.dst_item),
+    # whatever the history.
+    rows = conn.execute(WINDOW_ITEMS_SQL, {"days": window.window}).fetchall()
+    counted = signals(conn, [r["item_id"] for r in rows])
+    return window, {r["item_id"]: (r["day"], hot(counted[r["item_id"]], (window.newest - r["day"]).days))
+                    for r in rows if r["item_id"] in counted}  # fmt: skip
+
+
+def order(candidates: list[tuple[str, date, float]], hot_of: dict[str, float], today: date,
+          left_out: set[str] = frozenset()) -> list[str]:  # fmt: skip
+    """The front page's order: candidates are (id, edition, relevance), best relevance first.
+    Left out: left_out (what the reader dealt with), and items older than today whose hot is under
+    HOT_MIN."""
+    kept = [(i, day, rel) for i, day, rel in candidates
+            if i not in left_out and (day >= today or hot_of.get(i, 0) >= HOT_MIN)]  # fmt: skip
+    # Stable: equal scores keep the relevance order.
+    kept.sort(key=lambda c: -c[2] * (1 + HOT_BOOST * hot_of.get(c[0], 0.0)))
+    return [i for i, _, _ in kept]

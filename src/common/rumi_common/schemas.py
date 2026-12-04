@@ -11,9 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1"
 
-# The kinds of item with a page of their own, which index loads to be ranked and searched (no
-# source writes announcements yet). Every other kind is a post: a pointer to such an item (a
-# Hacker News story about a paper), which load_posts loads.
+# The kinds of item with a page of their own, which index loads to be ranked and searched:
+# papers (ingest_papers) and announcements (ingest_announcements). Every other kind is a post: a
+# pointer to such an item (a Hacker News story about a paper), which load_posts loads.
 STANDALONE_KINDS = {"paper", "announcement"}
 
 
@@ -48,6 +48,12 @@ class PostDetails(Record):
     fetched_at: datetime  # when points and comments were read
 
 
+class AnnouncementDetails(Record):
+    """What a lab's announcement is, as ingest_announcements typed it: a prior for ranking."""
+
+    type: Literal["release", "research", "policy"]
+
+
 class Item(PipelineRecord):
     """Anything we can show: papers and announcements, which have their own page, and the posts
     about them from any site."""
@@ -61,8 +67,8 @@ class Item(PipelineRecord):
     url: str
     published_at: datetime
     ingested_at: datetime
-    # PaperDetails for papers, PostDetails for posts.
-    details: PaperDetails | PostDetails | None = None
+    # PaperDetails for papers, AnnouncementDetails for announcements, PostDetails for posts.
+    details: PaperDetails | AnnouncementDetails | PostDetails | None = None
 
 
 class Chunk(PipelineRecord):

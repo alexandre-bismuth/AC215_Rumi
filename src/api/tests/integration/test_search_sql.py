@@ -32,7 +32,8 @@ CREATE TABLE items (
     title        text NOT NULL,
     url          text NOT NULL,
     published_at timestamptz NOT NULL,
-    details      jsonb
+    details      jsonb,
+    kind         text NOT NULL DEFAULT 'paper'
 );
 CREATE TABLE chunks (
     chunk_id     text PRIMARY KEY,

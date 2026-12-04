@@ -2,7 +2,7 @@
 on, and is named by its own source and kind, while arXiv papers keep their links and labels. No
 database: the accounts and the home's tables are faked (conftest.py)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import app_routes
 import pytest
@@ -72,7 +72,7 @@ def test_a_live_announcement_has_no_category_or_authors():
     row = {"item_id": NEWS, "kind": "announcement", "source": "openai",
            "url": "https://openai.com/index/x/", "title": "News", "abstract": "A lead.",
            "published_at": datetime(2026, 12, 1, tzinfo=UTC), "details": {},
-           "figures": []}  # fmt: skip
+           "day": date(2026, 12, 1), "figures": []}  # fmt: skip
     item = search_client._to_item(row)
     assert (item.kind, item.category, item.authors, item.source_name) == (
         "announcement", "", [], "OpenAI")  # fmt: skip
@@ -80,8 +80,8 @@ def test_a_live_announcement_has_no_category_or_authors():
 
 
 def test_an_unknown_source_shows_as_its_own_name():
-    item = search_client.get_items([NEWS])[0].model_copy(update={"source": "deepmind"})
-    assert item.source_name == "deepmind"
+    item = search_client.get_items([NEWS])[0].model_copy(update={"source": "somelab"})
+    assert item.source_name == "somelab"
 
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "data:text/html,x", "//evil.example", ""])
