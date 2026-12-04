@@ -18,7 +18,7 @@ from pathlib import Path
 
 log = logging.getLogger("ingest_announcements")
 
-MODEL = os.environ.get("CLASSIFY_MODEL", "gemini-3.5-flash-lite")
+MODEL = "gemini-3.5-flash-lite"
 LOCATION = os.environ.get("LLM_LOCATION", "us")
 KEY_FILE = os.environ.get("LLM_KEY_FILE", "/secrets/llm-service-account.json")
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
@@ -48,8 +48,12 @@ When a partner is named but the post mainly makes something new available, it is
 when it mainly announces the relationship or a customer's results, it is not."""
 
 
-# What the saved answers are tied to: a new model or prompt asks again.
-PROMPT_ID = hashlib.sha256(f"{MODEL}\n{PROMPT}\n{json.dumps(SCHEMA)}".encode()).hexdigest()[:12]
+def prompt_id(prompt: str = PROMPT) -> str:
+    """What the saved answers are tied to: a new model, prompt or schema asks again."""
+    return hashlib.sha256(f"{MODEL}\n{prompt}\n{json.dumps(SCHEMA)}".encode()).hexdigest()[:12]
+
+
+PROMPT_ID = prompt_id()
 
 
 class Unavailable(RuntimeError):

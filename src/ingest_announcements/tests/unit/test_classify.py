@@ -59,3 +59,7 @@ def test_no_credentials_is_unavailable(monkeypatch):
     monkeypatch.setattr(google.auth, "default", no_account)
     with pytest.raises(classify.Unavailable, match="no Gemini credentials"):
         classify.Classifier().type_of("A title", "")
+
+
+def test_a_new_prompt_text_asks_again():
+    assert classify.prompt_id(classify.PROMPT + " ") != classify.PROMPT_ID == classify.prompt_id()

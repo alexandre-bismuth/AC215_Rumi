@@ -6,7 +6,7 @@ worse than a missed minor post, so every rule leaves out rather than keeps.
 
 First the lab's own rules (labs.py): the address and the categories the lab gave the post. Then
 the same title rules for every lab, for what a lab doesn't file apart. Measured on 744 posts
-labelled by hand, then on a held-out set (README, "Which posts are kept").
+labelled by hand, then on a held-out set.
 """
 
 import re

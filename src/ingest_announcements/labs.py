@@ -4,7 +4,7 @@ never reads it (README, "The labs": what each site's robots file and terms say).
 A lab is read from its RSS feed or, with no feed, from its sitemap. Its rules say which posts are
 never announcements, by what the lab itself says about each one: where the post lives (its
 address) and the categories the lab files it under. They were measured on every post of
-September to December 2026, labelled by hand (README, "Which posts are kept").
+September to December 2026, labelled by hand.
 """
 
 from dataclasses import dataclass
@@ -33,12 +33,11 @@ class Lab:
     ask_model: bool = True
     type_by_category: tuple[tuple[str, str], ...] = ()  # (category, type) for such a lab
     on: bool = True  # False: not read (the reason is in a comment and the README)
-    # The hosts its posts may live on (https only); by default its feed's or sitemap's host.
-    hosts: tuple[str, ...] = ()
 
     @property
     def sites(self) -> tuple[str, ...]:
-        return self.hosts or (urlparse(self.url).hostname,)
+        """The hosts its posts may live on (https only): its feed's or sitemap's."""
+        return (urlparse(self.url).hostname,)
 
     # The address prefix most of its posts share, left out of their ids: "/index/" makes
     # openai.com/index/gpt-6 "openai:gpt-6". The rest of the path is kept, so two addresses

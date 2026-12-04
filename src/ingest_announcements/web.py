@@ -45,7 +45,7 @@ class Unreachable(RuntimeError):
 class Skipped(RuntimeError):
     """This address is not read, and its post is skipped and counted: `reason` says why."""
 
-    reason = "skipped"
+    reason: str
 
 
 class Gone(Skipped):

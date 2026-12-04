@@ -20,8 +20,8 @@ A lab that had nothing writes three empty files. A lab that failed writes nothin
 its files of an earlier run stay: its site failed or refused us, its feed isn't one, Gemini is
 down (a customer story shown as news is worse than an announcement that arrives with a later
 run), or its new day would lose items the day holds (unless --allow-shrink). The other labs are
-written, and the step exits 1 at the end. The step refuses a day whose day before never ran
-(unless --first-day).
+written, and the step exits 1 at the end. A day whose day before left no manifest is run, with a
+warning: LOOKBACK catches up one missed day.
 
 Saved answers are never replaced: a re-run of a day reads them, and asks only for what is missing.
 """
@@ -131,7 +131,7 @@ def fetch(lab: Lab, web: Web, url: str, raw, counts: Counter) -> bytes | None:
 class SavedTypes:
     """Gemini's answers, saved under raw/<lab>/<day>/gemini.jsonl like the sites' answers, so a
     re-run of the day gets the same types without asking again. An answer is tied to the model and
-    the prompt (classify.PROMPT_ID): after a change, the post is asked again."""
+    the prompt by classify.PROMPT_ID: after a change, the post is asked again."""
 
     def __init__(self, raw):
         self.file = raw / "gemini.jsonl"
@@ -151,7 +151,7 @@ class SavedTypes:
     def add(self, entry: feeds.Entry, kind: str, note: str = "") -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         line = {"url": entry.url, "title": entry.title, "summary": entry.description,
-                "type": kind, "model": classify.MODEL, "prompt": classify.PROMPT_ID}  # fmt: skip
+                "type": kind, "prompt": classify.PROMPT_ID}  # fmt: skip
         with self.file.open("a") as f:
             f.write(json.dumps(line | ({"note": note} if note else {})) + "\n")
         self.types[self.key(entry.url, entry.title, entry.description, classify.PROMPT_ID)] = kind
@@ -297,27 +297,27 @@ def run_day(day: date, web: Web | None = None, count=None, labs: list[Lab] = LAB
 
 
 def previous_day_ran(day: date) -> bool:
-    """True if a run of the day before wrote its manifest (even with labs that failed: this day's
-    window before catches them up)."""
+    """True if a run of the day before left a manifest that can be read (even with labs that
+    failed: this day's window before catches them up)."""
     folder, previous = paths.data_dir() / "manifests" / "ingest_announcements", str(day - LOOKBACK)
-    return any(json.loads(m.read_text())["params"]["day"] == previous
-               for m in folder.glob("*.json"))  # fmt: skip
+    for manifest in folder.glob("*.json"):
+        try:
+            if json.loads(manifest.read_text())["params"]["day"] == previous:
+                return True
+        except (OSError, ValueError, KeyError, TypeError):  # cut short or not ours: as if missing
+            continue
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Fetch one day of the labs' announcements (RUMI_DAY).")
-    p.add_argument(
-        "--first-day",
-        action="store_true",
-        help="run although the day before never ran (the first day, or a gap meant)",
-    )
     p.add_argument("--allow-shrink", action="store_true",
                    help="let a lab's day lose items it already holds")  # fmt: skip
     args = p.parse_args(argv)
     day = date.fromisoformat(os.environ["RUMI_DAY"])
-    if not args.first_day and not previous_day_ran(day):
-        log.error("%s never ran: run the days in order, or pass --first-day", day - LOOKBACK)
-        return 2
+    if not previous_day_ran(day):
+        log.warning("%s has no manifest: one missed day is caught up, the posts of more are missed "
+                    "unless those days are run", day - LOOKBACK)  # fmt: skip
     return 1 if run_day(day, allow_shrink=args.allow_shrink) else 0
 
 

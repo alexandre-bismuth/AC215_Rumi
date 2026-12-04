@@ -401,13 +401,17 @@ def test_a_rerun_never_shrinks_a_loaded_day_unless_asked(data):
     assert items("alpha") == []
 
 
-def test_the_step_refuses_a_day_whose_day_before_never_ran(data, monkeypatch):
+def test_a_day_after_a_gap_runs_with_a_warning_and_passes_its_flag(data, monkeypatch, caplog):
     monkeypatch.setenv("RUMI_DAY", "2026-12-03")
-    assert main.main([]) == 2  # 12/02 never ran
     ran = []
-    monkeypatch.setattr(main, "run_day", lambda day, allow_shrink: ran.append(day) or [])
-    assert main.main(["--first-day"]) == 0 and ran == [date(2026, 12, 3)]
+    monkeypatch.setattr(main, "run_day", lambda day, allow_shrink: ran.append(allow_shrink) or [])
     folder = data / "manifests" / "ingest_announcements"
     folder.mkdir(parents=True)
+    (folder / "cut.json").write_text('{"params": {"day": "2026-12-02"')  # cut short: as if missing
+    assert main.main([]) == 0 and "2026-12-02 has no manifest" in caplog.text
+    caplog.clear()
     (folder / "x.json").write_text(json.dumps({"params": {"day": "2026-12-02"}}))
-    assert main.main([]) == 0
+    assert main.main(["--allow-shrink"]) == 0 and "no manifest" not in caplog.text
+    assert ran == [False, True]
+    monkeypatch.setattr(main, "run_day", lambda day, allow_shrink: ["alpha"])
+    assert main.main([]) == 1  # a lab failed

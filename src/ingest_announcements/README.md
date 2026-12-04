@@ -75,7 +75,7 @@ The other labs are written, and the step exits 1 at the end. A post is skipped a
 The posts published in the day's window (`rumi_common/days.py`: a UTC day, or the daily run's edition), **and in the window before**, unless the day before already wrote them.
 - **Late posts:** feeds date some posts before they appear. Anthropic gives only a date (read as midnight UTC), and OpenAI rounds to the hour. Without the window before, a post dated 00:00 on the day of the run but put online after it would fall between two editions.
 - **Catching up:** it also picks up a lab that failed the day before.
-- **Run the days in order, once per edition.** The step refuses a day whose day before never ran, unless `--first-day` is given (the first day, or a gap meant): skipping a day would lose its posts for good. An item is in one day's file only. A day skips what the day before already wrote, and a re-run of an older day skips what the day after already holds. Don't use the comment sources' pattern of running the day before again with `--refresh`: there is no `--refresh` here.
+- **Run the days in order, once per edition.** A day whose day before left no manifest still runs, with a warning: the window before catches up one missed day. After a longer gap, the posts of the days missed are not picked up until those days are run, if their feeds still list them. An item is in one day's file only. A day skips what the day before already wrote, and a re-run of an older day skips what the day after already holds. Don't use the comment sources' pattern of running the day before again with `--refresh`: there is no `--refresh` here.
 
 ## Which posts are kept
 
@@ -86,50 +86,9 @@ Customer stories, partnerships and deals, interviews and podcasts, event recaps,
 3. **Gemini Flash-Lite** (`classify.py`) reads each remaining post's title and the feed's summary, and nothing else. **The job's account needs the Vertex AI User role before the job is switched on:** without credentials, every lab Gemini is asked about fails each day and writes nothing, and the step exits 1 every day. It answers one type: release, research, policy, customer story, partnership, interview, event, people, guide or other. Only the first three go on, and the type is kept with the item.
    - **Hugging Face's feed has no summaries:** its posts are typed from the title alone.
    - **A post Gemini answers without a type** (a refusal, an empty or malformed answer) is left out as "other" and logged with its address, if Gemini typed other posts in the run; otherwise Gemini is taken to be down and the lab fails. The answer is saved, so the post never fails its lab again.
-   - **Saved answers are tied to the model and the prompt:** after a change, a re-run asks again.
+   - **Saved answers are tied to the model and the prompt** (`PROMPT_ID`): after a change, a re-run asks again.
    - **The rules read titles with format characters and combining marks removed** (zero-width, direction marks, tags), so none can hide a word. Look-alike letters from other scripts (a Cyrillic "а") are not folded: the Gemini check behind the rules catches what they let through, for every lab but Anthropic.
-   - **Not asked for Anthropic:** its own categories already leave out its partnerships and company news (1.0% leaked, below). They also give the type: Models and Product, release; Policy, Security and Safeguards, policy; `/research/`, research. The only Gemini test on Anthropic used titles rebuilt from the addresses, and it lost announcements for no gain.
-
-**Measured on posts labelled by hand.** "C/I/E" means customer stories, partnerships, interviews and events. "Other" means people news, guides, and essays without a statement.
-- **The bar,** written before the held-out labels: C/I/E at most 3% of the posts kept, and at least 75% of announcements kept.
-- **The prompt** was written once, never tuned, and run on March–May once. But I wrote it after seeing March–May's leaks: its customer-story line names their kind. So March–May is development data for the prompt. The held-out check is **December–February**, labelled before anything ran on it, then run once with the rules and the prompt frozen.
-
-| Set | Posts | Step | Announcements kept | C/I/E kept | Other kept | C/I/E among the kept |
-|---|---|---|---|---|---|---|
-| Sep–Dec 2026, nine feeds (rules made here) | 462 | rules | 260/283 (92%) | 3/133 | 13/46 | 1.1% |
-| | | + Gemini | 239/283 (84%) | 0/133 | 9/46 | 0.0% |
-| Jun–Aug 2026, five feeds (rules fixed here) | 282 | rules | 153/190 (81%) | 3/48 | 22/44 | 1.7% |
-| | | + Gemini | 145/190 (76%) | 2/48 | 11/44 | 1.3% |
-| Mar–May 2026, five feeds (held out for the rules; seen before the prompt was written) | 272 | rules | 149/163 (91%) | 13/54 | 11/55 | **7.5%** |
-| | | + Gemini | 143/163 (88%) | 2/54 | 5/55 | 1.3% |
-| **Held out: Dec 2025–Feb 2026, five feeds** | 189 | rules | 105/123 (85%) | 3/36 | 9/30 | **2.6%** |
-| | | **+ Gemini** | **97/123 (79%)** | **0/36** | 3/30 | **0.0%** |
-| Anthropic: 143 posts of its category pages (titles from the addresses, no summary) | 143 | rules | 94/101 (93%) | 1/24 | 4/18 | 1.0% |
-| | | + Gemini on the title alone (not used) | 73/101 (72%) | 1/24 | 1/18 | 1.3% |
-
-- **Rules alone pass in one season and fail in another.** December–February: 2.6%. March–May: 7.5%, from a kind the feeds don't mark: DeepMind's posts on scientists using Co-Scientist (6), a WeatherNext user story, and "Google Research at I/O" and "at The Check Up". Gemini keeps every set under the bar.
-- **Recall is the price, close to the bar:** 79% on December–February and 76% on June–August, against at least 75%.
-- **What Gemini costs:**
-  - **Announcements:** it types some research done with partners as a customer story (Google Research's GenFocal, health screening, the bird-sound model), and some of OpenAI's engineering posts about its own teams ("Scaling PostgreSQL", "How we used Codex to ship Sora"). It also drops some reports ("State of Open Source").
-  - **One line of the prompt decides most of this:** "including scientists using a lab's tool in their own work" makes such posts customer stories. Whether they are is Alexandre's call. Without that line, more announcements would be kept and the Co-Scientist kind would come back; that is not measured.
-  - **Calls:** about 440 input tokens and 12 output tokens each (no thinking), 0.7 s per call. About 5 calls a day, about $0.001 a day at list price.
-- **Not measured on held-out data:** NVIDIA (18 posts, one GTC week), Microsoft Research (10), Anthropic.
-
-## Measured: the editions of 27 November to 3 December 2026
-
-Run on 12/03 with rules only, editions in order, before Amazon was turned off. The run with Gemini reused the saved pages.
-
-| | |
-|---|---|
-| Posts | 59 distinct posts; 105 sightings, since a post can be read in its own window and again in the next edition's window before |
-| Kept, rules only | 40 announcements: 0 to 13 a day |
-| Kept, with Gemini | 36. It dropped NVIDIA's partner roundup and a Hugging Face tutorial (right), and Google Research's GenFocal and Hugging Face's open-source report (wrong). 38 calls in 7 days |
-| Left out (sightings, rules) | 30 already shown the day before, 19 by category, 10 by address, 4 interviews, 2 under 500 characters (Anthropic's one-paragraph joint statement, read twice; OpenAI's copy of it is kept) |
-| Chunks | 411: about 10 per announcement, median 263 tokens, at most 498 |
-| Time | 62 to 79 s per edition, 50 s of it Anthropic's changed pages |
-| Failures | none |
-
-`index` loaded 12/02 (12 announcements from six labs, 136 chunks) with no change, and their pages open in the app, with related items from the same day.
+   - **Not asked for Anthropic:** its own categories already leave out its partnerships and company news (1.0% leaked on 143 posts labelled by hand). They also give the type: Models and Product, release; Policy, Security and Safeguards, policy; `/research/`, research. The only Gemini test on Anthropic used titles rebuilt from the addresses, and it lost announcements for no gain.
 
 ## Design choices
 
@@ -146,23 +105,8 @@ Run on 12/03 with rules only, editions in order, before Amazon was turned off. T
 
 ## Troubleshooting
 
-- **A post Gemini can never type keeps failing its lab** (only when no other post of the run was typed): add its line to `raw/<lab>/<day>/gemini.jsonl` by hand, with the fields of the other lines and `"type": "other"` (or its real type), then run the day again.
+- **A post Gemini can never type keeps failing its lab** (only when no other post of the run was typed): add a line to `raw/<lab>/<day>/gemini.jsonl` by hand, then run the day again. It needs `url`, `title` and `summary` as `feeds.py` reads them from the saved feed, `"type": "other"` (or its real type), and `"prompt"`: the value `uv run python -c "import classify; print(classify.PROMPT_ID)"` prints here.
 - **To withdraw a post** (a lab took it down, or it should never have shown):
   - **Read from its page:** delete its saved page under `raw/<lab>/<day>/pages/` and run the day again with `--allow-shrink`. The page is asked again, answers 404, and the post is skipped.
   - **Full-post feeds** (Microsoft Research, NVIDIA): the text comes from the saved `feed.xml`. Either delete it, so the feed is asked again: that also drops every other post that has left the live feed since, which is why `--allow-shrink` is needed. Or remove the post's `<item>` from the saved feed by hand, which keeps the others but makes the raw file no longer the site's answer.
   - **Then run `index`** for that day.
-- **The day before never ran:** run it first, or pass `--first-day` if the gap is meant.
-
-## Code
-
-| File | What it does |
-|---|---|
-| `main.py` | `run_day()`: each lab in turn: posts of the window → rules → Gemini → text → Items and chunks → files and manifest |
-| `labs.py` | the labs and their own rules |
-| `rules.py` | which posts are not announcements, by address, category, title and summary |
-| `classify.py` | the type Gemini gives a post, from its title and summary |
-| `web.py` | the only code that reads the sites: robots, delays, retries, saved answers |
-| `feeds.py` | RSS feeds, the sitemap, a page's own date and category |
-| `extract.py` | a post's sections and its lead |
-| `chunking.py` | sections → chunks within the token budget |
-| `tests/unit/` | a made-up web of labs and a stand-in for Gemini: a whole day; re-runs that must leave a day's files as they were (a lab that fails, Gemini down, an error page for a feed, posts gone from the feed); the days before and after; repeated and foreign addresses; Gemini's answers and failures; the rules, the extractor, the chunker, the reader (redirects, robots, size) |
