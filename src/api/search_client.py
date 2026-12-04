@@ -69,11 +69,11 @@ GROUP BY item_id
 """
 
 # The paper's passage closest to the user's stored profile vector, for the detail page's reasons:
-# the passage the front page quoted, without searching again.
-CLOSEST_SQL = """
+# the passage the front page quoted, without searching again. None once its passages are gone.
+CLOSEST_SQL = f"""
 SELECT c.section_path, c.text, (1 - (c.embedding <=> p.embedding))::float AS score
 FROM chunks c JOIN profiles p ON p.user_id = %s AND p.embedding_model = %s
-WHERE c.item_id = %s
+WHERE c.item_id = %s AND c.item_id NOT IN ({retrieval.PRUNED})
 ORDER BY c.embedding <=> p.embedding
 LIMIT 1
 """

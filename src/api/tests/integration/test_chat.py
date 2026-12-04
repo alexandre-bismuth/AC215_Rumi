@@ -96,9 +96,14 @@ def ask(text="What is new here?", mode="paper", **body):
     return response, events
 
 
-def add_chunks(db, rows):
-    """A minimal chunks table in the test schema, holding the given (section_path, text) rows."""
+def add_chunks(db, rows, since=None):
+    """A minimal chunks table in the test schema, holding the given (section_path, text) rows of
+    a paper of 2026-10-09, and index's view of the oldest edition that keeps its chunks."""
     db.execute("CREATE TABLE chunks (item_id text, ord int, section_path text[], text text)")
+    db.execute("CREATE TABLE items (item_id text, day date, title text)")
+    db.execute("INSERT INTO items VALUES (%s, '2026-10-09', 'Qwen3 Embedding')", (PAPER,))
+    day = f"'{since}'" if since else "NULL"  # a view takes no query parameters
+    db.execute(f"CREATE VIEW passages_since AS SELECT {day}::date AS day")
     for ord, (path, text) in enumerate(rows):
         db.execute("INSERT INTO chunks VALUES (%s, %s, %s, %s)", (PAPER, ord, path, text))
 
@@ -361,3 +366,10 @@ def test_an_announcements_fallback_questions_name_it(db, gemini, monkeypatch):
     monkeypatch.setattr(llm, "generate", down)
     questions = client.get(f"/chat/{NEWS}/suggestions", params={"mode": "paper"}).json()
     assert questions[0] == "What problem does this announcement solve?"
+
+
+def test_a_paper_whose_passages_are_gone_is_read_from_its_abstract(db, gemini):
+    # Older than the editions that keep their chunks: only its vote passage is left, for votes.
+    add_chunks(db, [(["1 Introduction"], "We train embeddings.")], since="2026-11-30")
+    state = client.get(f"/chat/{PAPER}").json()
+    assert state["sections"] == [] and state["paper"]["using"][0] == "This paper, abstract only"

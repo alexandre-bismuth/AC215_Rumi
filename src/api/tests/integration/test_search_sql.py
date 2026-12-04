@@ -44,6 +44,8 @@ CREATE TABLE chunks (
     embedding    halfvec(3) NOT NULL,
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
 );
+-- index's view: the oldest edition whose items keep all their chunks (NULL: every edition).
+CREATE VIEW passages_since AS SELECT NULL::date AS day;
 """
 
 # The profile's vector is [1, 0, 0]. c0001 points the same way, c0002 almost, c0003 and c0004 are
@@ -153,11 +155,17 @@ def test_the_detail_page_quotes_the_passage_closest_to_the_stored_profile(databa
         )
         assert closest("uid-old") is None  # its vector is from another model
         assert closest("uid-grace") is None  # no profile
+        passages_since("2026-10-10")  # arxiv:1's passages are gone: no reasons, though one is left
+        assert closest("uid-ada") is None
+
+
+def passages_since(day: str) -> None:
+    with connect() as conn:
+        conn.execute(f"CREATE OR REPLACE VIEW passages_since AS SELECT '{day}'::date AS day")
 
 
 def test_a_day_whose_passages_are_gone_says_so(database):
-    with connect() as conn:
-        conn.execute("DELETE FROM chunks WHERE item_id = 'arxiv:0'")  # the item stays
+    passages_since("2026-10-09")  # 2026-10-08's items keep only their vote passages
     client = TestClient(app)
     response = client.post("/search", json={"q": "accents", "day": "2026-10-08"})
     assert response.status_code == 404

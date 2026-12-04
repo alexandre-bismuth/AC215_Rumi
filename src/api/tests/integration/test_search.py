@@ -26,6 +26,7 @@ RESULT = search.Result(
 def test_search_route_returns_the_results(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "search", lambda *args: calls.append(args) or [RESULT])
+    monkeypatch.setattr(search, "passages_gone", lambda day: False)
     response = client.post("/search", json={"q": "accent classification", "limit": 3})
     assert response.status_code == 200
     assert response.json()[0]["chunk_id"] == "arxiv:2610.13440#c0005"
