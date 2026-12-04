@@ -113,7 +113,8 @@ class Execution:
     job: str
     day: str | None  # its RUMI_DAY
     args: tuple[str, ...]
-    succeeded: bool  # a capped test run's never counts
+    succeeded: bool
+    test: bool  # a capped run (--max-papers): never counts, either way
     created: datetime
     ended: datetime | None
 
@@ -129,7 +130,8 @@ def execution(record: dict) -> Execution:
         job=record["metadata"]["labels"]["run.googleapis.com/job"],
         day=env.get("RUMI_DAY"),
         args=tuple(container.get("args") or ()),
-        succeeded=bool(status.get("succeededCount")) and "RUMI_MAX_PAPERS" not in env,
+        succeeded=bool(status.get("succeededCount")),
+        test="RUMI_MAX_PAPERS" in env,
         created=datetime.fromisoformat(record["metadata"]["creationTimestamp"]),
         ended=datetime.fromisoformat(ended) if ended else None,
     )
@@ -140,7 +142,9 @@ def unfinished(day: date, steps: list[Step], executions: list[Execution]) -> lis
     latest execution for its day and arguments succeeded, and started after the step before it
     ended: a step that ran before what it reads was rewritten runs again. So a failed `index`
     resumes at `index`, and comments loaded before it (linked to no paper) are loaded again; and
-    the comments are done only when every source and `load-posts` succeeded, in that order."""
+    the comments are done only when every source and `load-posts` succeeded, in that order.
+    Tests are left out: they write in their own folder, so the edition's files are as it left them."""
+    executions = [e for e in executions if not e.test]
     after = None
     for i, step in enumerate(steps):
         day_of = (day - timedelta(days=step.days_before)).isoformat()
@@ -191,7 +195,10 @@ def deploy_commands(schedule: bool, exists: bool) -> list[list[str]]:
 def schedule_exists() -> bool:
     command = ["gcloud", "scheduler", "jobs", "describe", WORKFLOW, "--project", PROJECT,
                "--location", REGION]  # fmt: skip
-    return subprocess.run(command, capture_output=True, check=False).returncode == 0
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode and "NOT_FOUND" not in result.stderr:  # not an absent schedule
+        raise SystemExit(result.stderr)
+    return result.returncode == 0
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -203,6 +210,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--deploy", action="store_true", help="update the workflow")
     p.add_argument("--schedule", action="store_true", help="with --deploy: create the schedule")
     args = p.parse_args(argv)
+    if args.max_papers is not None and args.max_papers < 1:
+        p.error("--max-papers must be at least 1")
 
     if args.deploy:
         exists = schedule_exists()

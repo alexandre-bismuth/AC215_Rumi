@@ -49,7 +49,7 @@ class Job:
 def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]:
     """Every job. Sizes for a weekday edition of ~470 papers: process_papers converts PDFs one
     at a time with 4 threads. Time limits are about 2 to 2.5 times what was measured or
-    expected, and all of a run's fit the workflow's limit (tests/test_jobs.py):
+    expected; the workflow waits for each up to its limit for every attempt (run.py):
     - ingest-papers: 17 min 48 s for the 473 papers of 12/03, on a laptop;
     - process-papers: 25 min for 442 papers with 23 PDF-only on a 10-CPU laptop; 12/03 has 31,
       so 35 to 50 min expected on 4 vCPUs;

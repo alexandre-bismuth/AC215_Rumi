@@ -16,6 +16,7 @@ The rules:
 - **Papers never wait on the rest.** A failed paper step skips the paper steps after it; a failed source skips nothing.
 - **The run fails at the end,** naming each step that failed or was skipped. That raises the alert "Rumi: daily run failed" ([`src/monitoring`](../monitoring/alerts.json)), emailed to the team.
 - **One run at a time:** if another run is active, the later start stops before running anything.
+- **A morning with no run** (the schedule missing, paused or refused) raises the alert "Rumi: daily run did not start" at 8:33, once 24 h 30 min have passed with no start.
 - **A weekday with no arXiv batch fails** `ingest-papers` (an arXiv holiday). Saturday's and Sunday's editions are empty and succeed.
 
 ## When it runs
@@ -25,10 +26,10 @@ The rules:
 **A failed morning is recovered by hand,** after the alert: most failures need a fix first, and the steps that call other sites already retry once. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
 - **the edition** (empty: today, Eastern);
 - **every step**, even those done (by default it resumes where the edition stopped);
-- **a number of papers, for a test:** only `ingest-papers` and `process-papers` run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database or counts as done;
+- **a number of papers, for a test:** only `ingest-papers` and `process-papers` run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
 - **whether to build and deploy first.**
 
-**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded and started after the step before it ended. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to.
+**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded and started after the step before it ended. Tests are left out. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to.
 
 **arXiv's feed** holds one batch, replaced each weekday soon after midnight Eastern: an edition's papers can be fetched until then (Friday's until Monday). A day already fetched can be run again at any time from its saved files.
 
@@ -36,7 +37,7 @@ The rules:
 
 **Off until the repository variable `DAILY_RUN` is `on`** (Settings → Secrets and variables → Actions → Variables). Until then a push builds nothing, and a Run button's deploy creates no schedule (it keeps one that exists up to date). The Run button always works, so the first runs can be made by hand.
 
-**Once on,** a push to `main` that changes a step's code builds the images, waits for a running edition to end, and updates the jobs, the workflow and the schedule. A push that changes only docs or tests does nothing.
+**Once on,** a push to `main` that changes a step's code builds the images, waits for a running edition to end, and updates the jobs, the workflow and the schedule; a Run button's deploy does too, and creates the schedule if it is missing. A push that changes only docs or tests does nothing.
 
 **To stop the mornings,** setting `DAILY_RUN` back is not enough: the schedule stays. Pause it:
 

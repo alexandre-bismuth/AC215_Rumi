@@ -14,10 +14,10 @@ from rumi_common.days import EASTERN, RUN_TIME
 
 DAY = date(2026, 12, 3)
 HERE = Path(__file__).parent
-# 12/03's executions, as `gcloud run jobs executions list --format json` gave them, cut to the
-# fields read: a 5-paper test, then the whole edition, whose index ran out of time (the morning);
+# 12/03's executions, as `gcloud run jobs executions list --format json` gave them, one a line, cut
+# to the fields read: a 5-paper test, then the whole edition, whose index ran out of time (the morning);
 # then two 1-paper tests and the recovery, every step again from ingest-papers.
-RECORDS = json.loads((HERE / "data" / "executions-2026-12-03.json").read_text())
+RECORDS = [json.loads(line) for line in (HERE / "data" / "executions-2026-12-03.jsonl").open()]
 
 
 def until(end: str) -> list[dict]:
@@ -116,7 +116,7 @@ def test_the_records_show_each_execution_s_day_and_arguments():
     refresh = by_name["ingest-hn-tw4rp"]
     assert (refresh.day, refresh.args) == ("2026-12-02", ("python", "main.py", "--refresh"))
     assert not by_name["index-nwwf5"].succeeded  # ran out of time
-    assert not by_name["ingest-papers-wx2mf"].succeeded  # the 5-paper test: never counts
+    assert by_name["ingest-papers-wx2mf"].test  # the 5-paper test
     assert by_name["index-cvkwz"].args == ("python", "main.py", "--prune")
 
 
@@ -138,10 +138,13 @@ def test_after_the_recovery_12_03_is_done():
     assert run.unfinished(DAY, run.STEPS, executions(RECORDS)) == []
 
 
-def test_a_test_s_steps_never_count_so_the_edition_is_fetched_again():
-    """After the 1-paper tests of 12/04, ingest-papers' latest execution was a test's."""
-    tests_done = executions(until("2026-12-04T05:13"))
-    assert names(run.unfinished(DAY, run.STEPS, tests_done)) == names(run.STEPS)
+def test_a_test_since_changes_nothing():
+    """12/04's two 1-paper tests of 12/03, marked as a test's steps now are: they wrote in their
+    own folder, so the edition still resumes at index, as it did before them."""
+    tests = [replace(e, test=True) for e in executions(until("2026-12-04T05:13"))
+             if e.created > datetime.fromisoformat("2026-12-04T02:00Z") and e.job != "index"]  # fmt: skip
+    assert len(tests) == 4
+    assert names(run.unfinished(DAY, run.STEPS, [*executions(), *tests])) == names(run.STEPS[2:])
 
 
 @pytest.mark.parametrize(("missing", "resume"), [("index-cvkwz", "index --prune"),
@@ -182,7 +185,8 @@ class FakeGcloud:
         if command[1:4] == ["run", "jobs", "executions"]:
             return type("R", (), {"returncode": 0, "stdout": json.dumps(MORNING)})()
         if command[1:4] == ["scheduler", "jobs", "describe"]:
-            return type("R", (), {"returncode": 0 if self.scheduled else 1})()
+            stderr = "" if self.scheduled else "ERROR: (gcloud.scheduler.jobs.describe) NOT_FOUND"
+            return type("R", (), {"returncode": 0 if self.scheduled else 1, "stderr": stderr})()
         self.ran.append(command)
         return type("R", (), {"returncode": 0})()
 
@@ -245,3 +249,18 @@ def test_a_deploy_creates_no_schedule_but_keeps_one_up_to_date(monkeypatch, sche
     monkeypatch.setattr(run.subprocess, "run", gcloud)
     run.main(["--deploy"])
     assert len(gcloud.ran) == commands
+
+
+def test_a_failed_look_for_the_schedule_stops_the_deploy(monkeypatch):
+    """Only "not found" means no schedule: any other error must not turn into a create."""
+    denied = type("R", (), {"returncode": 1, "stderr": "ERROR: PERMISSION_DENIED"})()
+    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: denied)
+    with pytest.raises(SystemExit, match="PERMISSION_DENIED"):
+        run.main(["--deploy"])
+
+
+def test_a_test_needs_at_least_one_paper(monkeypatch):
+    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    with pytest.raises(SystemExit) as end:
+        run.main(["--max-papers", "0"])
+    assert end.value.code == 2  # argparse's usage error

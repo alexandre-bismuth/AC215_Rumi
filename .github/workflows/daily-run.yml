@@ -50,8 +50,8 @@ jobs:
 
   # Builds each job's image from its Dockerfile, as Compose does, tagged with the commit, then
   # updates the jobs to use them (src/daily_run/jobs.py), and the workflow and the schedule
-  # (src/daily_run/run.py --deploy). The schedule is created only by a push: a Run button's
-  # deploy, for a test before DAILY_RUN is on, creates none (it updates one that exists).
+  # (src/daily_run/run.py --deploy). The schedule is created only while DAILY_RUN is on: a Run
+  # button's deploy before that, for a test, creates none (it updates one that exists).
   deploy:
     needs: ci
     if: (github.event_name == 'push' && vars.DAILY_RUN == 'on') || inputs.deploy
@@ -113,7 +113,7 @@ jobs:
       - name: Update the workflow and the schedule
         working-directory: src/daily_run
         env:
-          SCHEDULE: ${{ github.event_name == 'push' && 'yes' || '' }}
+          SCHEDULE: ${{ vars.DAILY_RUN == 'on' && 'yes' || '' }}
         run: uv run --no-dev python run.py --deploy ${SCHEDULE:+--schedule}
 
   # The Run button: starts one edition in GCP and returns; by default only the steps the edition
