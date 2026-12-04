@@ -15,6 +15,12 @@ const POSTS = [
   post("bluesky:a", { text: "<b>Excellent</b> paper, $x$ and all.", author: "ada.bsky.social", points: 1, url: "javascript:alert(1)" }),
 ];
 
+// The chat beside it is answered as unavailable: this spec is about the discussion alone, and the
+// real chat's database calls made it flaky under load.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/items/*/chat", (route) => route.fulfill({ status: 503, json: { detail: "Not in this test" } }));
+});
+
 // Answers the section's calls: GET with `first`, POST with `written`; returns the methods asked.
 // GET may come twice (React runs effects twice in development); a POST must come at most once.
 async function mockDiscussion(page, first, written) {
