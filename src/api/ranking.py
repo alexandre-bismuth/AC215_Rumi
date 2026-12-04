@@ -11,7 +11,7 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
   Saturday's announcements.
 - **Hot** is how much an item matters now, the same for every reader: the likes and replies of the
   posts about it (Hacker News, Bluesky) and the number of sources they come from, Rumi's own saves
-  and 👍, all on a log scale, divided by a power of its age, counted from its edition (a
+  and 👍 (from 3 readers), all on a log scale, divided by a power of its age, counted from its edition (a
   cross-listed paper's publication date can be months old). Likes, not posts: summary feeds post
   a lot and are liked little. Without the posts tables (mock mode, CI, the example day) every
   item's posts count zero.
@@ -41,8 +41,7 @@ EASTERN = ZoneInfo("America/New_York")
 
 # The hot score's weights, on log(1 + count). All choices: likes and replies weigh the same, as
 # Hacker News ranks by points and its comments follow them; one more site counts as much as e
-# (2.7) times the likes; Rumi's own saves and 👍 count twice as much, since its readers are the
-# audience.
+# (2.7) times the likes; Rumi's own readers count twice as much, since they are the audience.
 LIKES = 1.0  # a post's likes: Hacker News points, Bluesky likes
 REPLIES = 1.0  # its comments or replies
 SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and replies
@@ -50,8 +49,10 @@ SOURCES = 1.0  # per site whose posts about the item reached ENGAGED likes and r
 # had no like or reply and 9 reached 5. At 2, a single like and reply made a "site", and such
 # papers outranked a 494-point Hacker News thread.
 ENGAGED = 5
-SAVES = 2.0  # Rumi's readers who saved it
-UPVOTES = 2.0  # Rumi's readers who gave it 👍 ("More like this")
+READERS = 2.0  # Rumi's readers who saved it or gave it 👍 ("More like this"), each once
+# Readers count only from this many: with 1 or 2, a reader could tell from the page (an item
+# moving up, or reaching it from an earlier day) what one other person saved or liked.
+READERS_MIN = 3
 # An announcement's type, once announcements have one ("release": 1.0): added to its score.
 TYPE_PRIOR: dict[str, float] = {}
 # Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
@@ -97,15 +98,15 @@ FROM (SELECT l.dst_item AS item_id, p.source,
       GROUP BY 1, 2) AS per_source
 GROUP BY item_id
 """
-# How many readers saved each item, and gave it 👍 (counts, never who).
+# How many readers saved each item or gave it 👍, each once, where at least READERS_MIN did (a
+# count, never who).
 READERS_SQL = """
-SELECT item_id, count(*)::int AS saves, 0 AS upvotes FROM saved
-WHERE item_id = ANY(%(ids)s)
+SELECT item_id, count(DISTINCT user_id)::int AS readers
+FROM (SELECT user_id, item_id FROM saved WHERE item_id = ANY(%(ids)s)
+      UNION ALL
+      SELECT user_id, item_id FROM feedback WHERE vote = 'up' AND item_id = ANY(%(ids)s)) AS acted
 GROUP BY item_id
-UNION ALL
-SELECT item_id, 0, count(*)::int FROM feedback
-WHERE vote = 'up' AND item_id = ANY(%(ids)s)
-GROUP BY item_id
+HAVING count(DISTINCT user_id) >= %(readers_min)s
 """
 # The window's items that anything above counts, with their day: those whose hot can be above 0.
 SIGNALLED_SQL = """
@@ -121,15 +122,14 @@ class Signals:
     likes: int = 0
     replies: int = 0
     sources: int = 0
-    saves: int = 0
-    upvotes: int = 0
+    readers: int = 0
     type: str | None = None  # an announcement's, once it has one
 
     def raw(self) -> float:
         """The score before decay."""
         return (LIKES * math.log1p(self.likes) + REPLIES * math.log1p(self.replies)
-                + SOURCES * self.sources + SAVES * math.log1p(self.saves)
-                + UPVOTES * math.log1p(self.upvotes) + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
+                + SOURCES * self.sources + READERS * math.log1p(self.readers)
+                + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
 
 
 def hot(signals: Signals, age_days: int) -> float:
@@ -162,14 +162,12 @@ def _exists(conn, table: str) -> bool:
 def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
     """What each item's hot score counts, by id; items with nothing to count are left out."""
     found: dict[str, Signals] = {}
-    params = {"ids": item_ids, "engaged": ENGAGED}
+    params = {"ids": item_ids, "engaged": ENGAGED, "readers_min": READERS_MIN}
     if _exists(conn, "posts") and _exists(conn, "item_links"):  # made by load_posts
         for row in conn.execute(ATTENTION_SQL, params):
             found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
     for row in conn.execute(READERS_SQL, params):
-        s = found.setdefault(row["item_id"], Signals())
-        s.saves += row["saves"]
-        s.upvotes += row["upvotes"]
+        found.setdefault(row["item_id"], Signals()).readers = row["readers"]
     return found
 
 

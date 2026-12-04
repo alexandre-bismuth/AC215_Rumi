@@ -190,14 +190,29 @@ def test_likes_count_not_posts_and_sources_need_engagement(db):
     assert counted["arxiv:mon"].likes == 90
 
 
-def test_readers_saves_and_upvotes_are_counted_never_downvotes(db):
+def test_readers_count_once_each_and_only_from_three(db):
+    """Ada saved and liked Monday's paper, Bo saved it: two readers, so it counts nothing, and
+    neither can see from the page what the other did. Cy's 👍 makes three. 👎 never counts."""
+    db.execute("INSERT INTO users (user_id, email) VALUES ('cy', 'c@x'), ('di', 'd@x')")
     db.execute("INSERT INTO saved (user_id, item_id) VALUES ('ada', 'arxiv:mon'), "
                "('bo', 'arxiv:mon')")  # fmt: skip
     db.execute("INSERT INTO feedback (user_id, item_id, vote) VALUES ('ada', 'arxiv:mon', 'up'), "
-               "('bo', 'arxiv:tue', 'down')")  # fmt: skip
-    counted = ranking.signals(db, ["arxiv:mon", "arxiv:tue"])  # no posts tables: no error
-    assert (counted["arxiv:mon"].saves, counted["arxiv:mon"].upvotes) == (2, 1)
-    assert "arxiv:tue" not in counted
+               "('bo', 'arxiv:tue', 'down'), ('cy', 'arxiv:tue', 'down'), "
+               "('di', 'arxiv:tue', 'down')")  # fmt: skip
+    assert ranking.signals(db, ["arxiv:mon", "arxiv:tue"]) == {}  # no posts tables: no error
+    db.execute("INSERT INTO feedback (user_id, item_id, vote) VALUES ('cy', 'arxiv:mon', 'up')")
+    counted = ranking.signals(db, ["arxiv:mon", "arxiv:tue"])
+    assert counted == {"arxiv:mon": ranking.Signals(readers=3)}
+
+
+def test_one_readers_save_moves_nothing_on_anothers_page(db, monkeypatch):
+    """Ada saving Saturday's announcement neither brings it to Bo's Monday page nor gives it hot."""
+    monkeypatch.setattr(search_client, "_profile_vector", lambda user_id, text: [1.0, 0.0, 0.0])
+    monkeypatch.setattr(search_client.accounts, "with_votes", lambda user_id, vector: None)
+    db.execute("INSERT INTO saved (user_id, item_id) VALUES ('ada', 'lab:sat')")
+    _, found = search_client.front("speech", user_id="bo")
+    assert "lab:sat" not in {item.id for item, _, _ in found}
+    assert ranking.window_hot(db)[1] == {}
 
 
 def test_without_the_posts_tables_hot_is_zero(db):

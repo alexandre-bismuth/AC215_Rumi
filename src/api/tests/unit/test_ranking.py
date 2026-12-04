@@ -48,7 +48,7 @@ def test_a_big_hacker_news_discussion_stays_on_mondays_page():
 
 def test_readers_saves_count_more_than_a_strangers_like():
     """A person would agree: a Rumi reader saving it says more than a like on another site."""
-    assert hot(Signals(saves=3), 0) > hot(Signals(likes=3), 0)
+    assert hot(Signals(readers=3), 0) > hot(Signals(likes=3), 0)
 
 
 def test_an_announcements_type_adds_its_prior(monkeypatch):

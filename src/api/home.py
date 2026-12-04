@@ -260,8 +260,6 @@ class Card(Item):
     topics: list[Topic] = Field(default_factory=list)
     why: str | None = None  # why it is on the front page, one sentence
     saved: bool = False
-    # How much it matters now, the same for every reader (ranking.py); 0 off the front page.
-    hot: float = 0.0
 
 
 class FrontPage(BaseModel):
@@ -447,14 +445,14 @@ def why(item: Item, topics: list[Topic]) -> str:
 
 
 def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None = None,
-          picks: bool = False, hot: dict[str, float] | None = None) -> list[Card]:  # fmt: skip
+          picks: bool = False) -> list[Card]:  # fmt: skip
     """The papers as cards, with their texts, the user's vote and whether they saved them.
-    picks: they are the user's picks of the front page, so each says why. hot: their hot scores."""
+    picks: they are the user's picks of the front page, so each says why."""
     ids = [item.id for item in items]
     written = texts(ids)
     votes = accounts.get_votes(user.id, ids)
     saved = set(saved_ids(user.id, ids))
-    topics, hot = topics or {}, hot or {}
+    topics = topics or {}
     result = []
     for item in items:
         headline, summary = written.get(item.id, (item.title, first_sentence(item.summary)))
@@ -462,7 +460,7 @@ def cards(user: User, items: list[Item], topics: dict[str, list[Topic]] | None =
         result.append(Card(**item.model_dump(exclude={"summary", "vote", "source_name"}),
                            summary=summary, headline=headline, topics=on,
                            why=why(item, on) if picks else None, vote=votes.get(item.id),
-                           saved=item.id in saved, hot=hot.get(item.id, 0.0)))  # fmt: skip
+                           saved=item.id in saved))  # fmt: skip
     return result
 
 
@@ -478,7 +476,7 @@ def front_page(user: User, source: str | None = None, topic: str | None = None) 
     picks = [item for item, _, _ in found]
     followed = followed_topics(user.id)
     on = topics_on([p.id for p in picks], followed) if picks and followed else {}
-    shown = cards(user, picks, on, picks=True, hot={item.id: h for item, _, h in found})
+    shown = cards(user, picks, on, picks=True)
 
     sources = [Source(id=s, name=name_of(s), count=sum(c.source == s for c in shown))
                for s in dict.fromkeys(c.source for c in shown)]  # fmt: skip
