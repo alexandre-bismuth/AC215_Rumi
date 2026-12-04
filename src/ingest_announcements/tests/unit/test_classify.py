@@ -39,7 +39,7 @@ def test_a_failed_or_odd_answer_is_unavailable(answer):
     c, _ = classifier(answer)
     with pytest.raises(classify.Unavailable):
         c.type_of("A title", "A summary.")
-    assert c.calls == 0
+    assert (c.calls, c.failures) == (0, 1)
 
 
 def test_no_credentials_is_unavailable(monkeypatch):

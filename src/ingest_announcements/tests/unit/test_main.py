@@ -78,6 +78,21 @@ def items(source, day=DAY):
     return read_jsonl(paths.items_file(source, day), Item)
 
 
+def files(source, day=DAY):
+    """The source's three files of the day, without what names the run that wrote them."""
+    return [[{k: v for k, v in json.loads(line).items() if k not in ("run_id", "ingested_at")}
+             for line in p(source, day).read_text().splitlines()]
+            for p in (paths.items_file, paths.chunks_file, paths.figures_file)]  # fmt: skip
+
+
+def manifest_labs(data, last=False):
+    manifests = sorted(
+        (data / "manifests/ingest_announcements").glob("*.json"), key=lambda m: m.stat().st_mtime_ns
+    )  # run ids of one second don't sort
+    assert last or len(manifests) == 1
+    return json.loads(manifests[-1].read_text())["params"]["labs"]
+
+
 def test_a_day_of_labs(data):
     site, typist = web_of_labs(), Typist()
     failed = main.run_day(DAY, site.web(), count, [FEED, OWNERS, SITEMAP, QUIET], classifier=typist)
@@ -86,7 +101,7 @@ def test_a_day_of_labs(data):
     [model] = items("alpha")
     assert model.item_id == "alpha:new-model" and model.kind == "announcement"
     assert model.text.startswith("A new open model. It matches")  # the feed's summary
-    assert model.details is None and model.published_at == NOON
+    assert model.details.type == "research" and model.published_at == NOON
     chunks = read_jsonl(paths.chunks_file("alpha", DAY), Chunk)
     assert chunks and all(c.item_id == model.item_id and c.section_path for c in chunks)
     assert {tuple(c.section_path) for c in chunks} == {("A new model",), ("Results",)}
@@ -111,11 +126,10 @@ def test_a_day_of_labs(data):
     labs = json.loads(manifest.read_text())["params"]["labs"]
     assert labs["alpha"] | {"seconds": 0} == {"seen": 4, "kept": 1, "path": 1, "gone": 1,
                                               "under 500 characters": 1, "chunks": len(chunks),
-                                              "seconds": 0,
-                                              "types": {"alpha:new-model": "research"}}  # fmt: skip
+                                              "seconds": 0}  # fmt: skip
     assert labs["beta"]["guide"] == 1
     assert labs["gamma"]["category"] == 1 and labs["gamma"]["not a post"] == 1
-    assert labs["gamma"]["types"] == {"gamma:model-x": "release"}  # its category, not Gemini
+    assert model_x.details.type == "release"  # its category, not Gemini
     asked = [title for title, _ in typist.asked]
     assert "Model X" not in asked and "Acme uses it" not in asked  # Gemini only after the rules
     assert ("A new model", model.text) in typist.asked  # the title and the feed's summary only
@@ -164,16 +178,20 @@ def test_what_the_day_before_showed_is_not_shown_again(data):
 
 
 def test_item_ids_are_unique_safe_and_short():
-    assert main.item_id(FEED, "https://alpha.example.test/blog/a b(c)/") == "alpha:a-b-c-"
-    assert main.item_id(OWNERS, "https://beta.example.test/blog/own-post") == "beta:own-post"
-    assert main.item_id(OWNERS, "https://beta.example.test/blog/org/post") == "beta:org.post"
-    assert main.item_id(FEED, "https://alpha.example.test/blog/one/post") != main.item_id(
-        FEED, "https://alpha.example.test/blog/two/post")  # fmt: skip
-    assert main.item_id(FEED, "https://alpha.example.test/customers/x") == "alpha:customers.x"
-    assert main.item_id(FEED, "https://alpha.example.test/blog/.hidden") == "alpha:hidden"
-    long = main.item_id(FEED, "https://alpha.example.test/blog/" + "x" * 300)
-    assert len(long) == main.MAX_ID
-    assert long != main.item_id(FEED, "https://alpha.example.test/blog/" + "x" * 301)
+    def iid(lab, path):
+        return main.item_id(lab, f"https://{lab.sites[0]}{path}")
+
+    assert iid(OWNERS, "/blog/own-post") == "beta:own-post"
+    assert iid(OWNERS, "/blog/org/post") == "beta:org.post"
+    assert iid(FEED, "/customers/x") == "alpha:customers.x"
+    assert iid(FEED, "/blog/one/post") != iid(FEED, "/blog/two/post")
+    assert iid(FEED, "/blog/a.b") != iid(FEED, "/blog/a/b")  # a dot gets a hash
+    assert iid(FEED, "/blog/a b") != iid(FEED, "/blog/a-b")
+    assert iid(FEED, "/blog/a b").startswith("alpha:a-b-")
+    assert iid(FEED, "/blog/./") is None
+    assert iid(FEED, "/blog/x?page=2") == iid(FEED, "/blog/x")  # the query is not part of it
+    long = iid(FEED, "/blog/" + "x" * 300)
+    assert len(long) == main.MAX_ID and long != iid(FEED, "/blog/" + "x" * 301)
 
 
 def test_a_site_that_refuses_us_fails_the_lab(data):
@@ -182,22 +200,146 @@ def test_a_site_that_refuses_us_fails_the_lab(data):
     assert main.run_day(DAY, site.web(), count, [FEED, QUIET], classifier=Typist()) == ["alpha"]
 
 
-def test_gemini_leaves_out_stories_and_a_failure_fails_the_step(data):
+def test_gemini_leaves_out_stories(data):
     site = web_of_labs()
     site.pages[FEED.url] = rss([
         {"url": "https://alpha.example.test/blog/a-story", "title": "A customer story",
          "date": NOON},
-        {"url": "https://alpha.example.test/blog/down", "title": "Gemini is down", "date": NOON},
         {"url": "https://alpha.example.test/blog/new-model", "title": "A new model", "date": NOON},
     ])  # fmt: skip
-    for slug in ("a-story", "down"):
-        site.pages[f"https://alpha.example.test/blog/{slug}"] = page("X")
-    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == ["alpha: Gemini"]
-    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]  # the others are written
+    site.pages["https://alpha.example.test/blog/a-story"] = page("X")
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == []
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]
     assert "https://alpha.example.test/blog/a-story" not in site.asked  # no page fetched
-    [manifest] = (data / "manifests/ingest_announcements").glob("*.json")
-    counts = json.loads(manifest.read_text())["params"]["labs"]["alpha"]
-    assert counts["Gemini: customer_story"] == 1 and counts["Gemini unavailable"] == 1
+    assert manifest_labs(data)["alpha"]["Gemini: customer_story"] == 1
+
+
+def test_a_post_gemini_cannot_type_fails_its_lab_which_keeps_its_files(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED, QUIET], classifier=Typist())
+    before = files("alpha")
+    (paths.raw_dir("alpha", DAY) / "gemini.jsonl").unlink()  # nothing saved to fall back on
+    failed = main.run_day(DAY, web_of_labs().web(), count, [FEED, QUIET],
+                          classifier=Typist(down=True))  # fmt: skip
+    assert failed == ["alpha"]
+    assert files("alpha") == before  # not replaced with an empty day
+    assert manifest_labs(data, last=True)["alpha"]["Gemini unavailable"] == 1
+
+
+def test_a_rerun_reuses_gemini_s_answers_and_writes_the_same_day(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
+    before, gemini_down = files("alpha"), Typist(down=True)
+    assert main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=gemini_down) == []
+    assert files("alpha") == before and gemini_down.asked == []
+
+
+def test_an_error_page_for_a_feed_fails_the_lab_and_is_not_saved(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED, SITEMAP], classifier=Typist())
+    before = files("alpha"), files("gamma")
+    for lab in ("alpha", "gamma"):  # a new run in a fresh place: nothing saved
+        for saved in paths.raw_dir(lab, DAY).glob("*.xml"):
+            saved.unlink()
+    site = web_of_labs()
+    site.pages[FEED.url] = site.pages[SITEMAP.url] = "<html><p>Service unavailable</p></html>"
+    failed = main.run_day(DAY, site.web(), count, [FEED, SITEMAP], classifier=Typist())
+    assert failed == ["alpha", "gamma"]
+    assert (files("alpha"), files("gamma")) == before
+    assert not (paths.raw_dir("alpha", DAY) / "feed.xml").exists()
+
+
+def test_a_rerun_after_posts_left_the_feed_reads_the_saved_feed(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
+    before, feed = files("alpha"), (paths.raw_dir("alpha", DAY) / "feed.xml").read_bytes()
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([])  # the posts rolled off the live feed
+    assert main.run_day(DAY, site.web(), count, [FEED], classifier=Typist()) == []
+    assert files("alpha") == before
+    assert (paths.raw_dir("alpha", DAY) / "feed.xml").read_bytes() == feed
+    assert FEED.url not in site.asked
+
+
+def test_the_same_address_twice_in_a_feed_is_one_item(data):
+    site = web_of_labs()
+    post = {"url": "https://alpha.example.test/blog/new-model", "title": "A new model",
+            "date": NOON}  # fmt: skip
+    site.pages[FEED.url] = rss([post, post])
+    main.run_day(DAY, site.web(), count, [FEED], classifier=Typist())
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]
+    assert manifest_labs(data)["alpha"]["repeated"] == 1
+
+
+def test_a_post_from_the_window_before_is_kept(data):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([{"url": "https://alpha.example.test/blog/new-model",
+                                 "title": "A new model",
+                                 "date": datetime(2026, 12, 1, 12, tzinfo=UTC)}])  # fmt: skip
+    main.run_day(DAY, site.web(), count, [FEED], classifier=Typist())
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]  # the day before: no file
+
+
+def test_a_rerun_of_an_older_day_leaves_a_later_day_s_items(data):
+    main.run_day(DAY, web_of_labs().web(), count, [FEED], classifier=Typist())
+    main.run_day(date(2026, 12, 1), web_of_labs().web(), count, [FEED], classifier=Typist())
+    site = web_of_labs()  # 12/01 again, with the post dated in its window this time
+    site.pages[FEED.url] = rss([{"url": "https://alpha.example.test/blog/new-model",
+                                 "title": "A new model",
+                                 "date": datetime(2026, 12, 1, 6, tzinfo=UTC)}])  # fmt: skip
+    for saved in paths.raw_dir("alpha", date(2026, 12, 1)).glob("*.xml"):
+        saved.unlink()
+    main.run_day(date(2026, 12, 1), site.web(), count, [FEED], classifier=Typist())
+    assert items("alpha", date(2026, 12, 1)) == []
+    assert manifest_labs(data, last=True)["alpha"]["shown the day after"] == 1
+
+
+@pytest.mark.parametrize("paragraphs, kept", [(3, False), (4, True)])  # 450 and 600 characters
+def test_a_post_needs_500_characters(data, paragraphs, kept):
+    site = web_of_labs()
+    site.pages["https://alpha.example.test/blog/new-model"] = page("A new model", paragraphs,
+                                                                   headings=())  # fmt: skip
+    main.run_day(DAY, site.web(), count, [FEED], classifier=Typist())
+    assert bool(items("alpha")) is kept
+
+
+def test_gemini_reads_the_feed_s_summary_never_the_post(data):
+    site, typist = web_of_labs(), Typist()
+    site.pages[OWNERS.url] = rss([{"url": "https://beta.example.test/blog/a-release",
+                                   "title": "A release", "date": NOON,
+                                   "description": "Its own summary.", "body": page("A release")}])  # fmt: skip
+    main.run_day(DAY, site.web(), count, [OWNERS], classifier=typist)
+    assert typist.asked == [("A release", "Its own summary.")]
+    assert items("beta")
+
+
+def test_only_the_lab_s_own_https_addresses_are_read(data):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([
+        {"url": "https://elsewhere.example.test/blog/x", "title": "Elsewhere", "date": NOON},
+        {"url": "http://alpha.example.test/blog/plain-http", "title": "Plain", "date": NOON},
+        {"url": "https://alpha.example.test/blog/moved", "title": "Moved", "date": NOON},
+        {"url": "https://alpha.example.test/blog/new-model", "title": "A new model", "date": NOON},
+    ])  # fmt: skip
+    site.pages["https://alpha.example.test/blog/moved"] = (
+        301,
+        "",
+        {"location": "http://10.0.0.1/"},
+    )
+    site.pages[OWNERS.url] = rss([{"url": "javascript:alert(1)", "title": "A release",
+                                   "date": NOON, "body": page("A release")}])  # fmt: skip
+    main.run_day(DAY, site.web(), count, [FEED, OWNERS], classifier=Typist())
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"] and items("beta") == []
+    labs = manifest_labs(data)
+    assert labs["alpha"]["other site"] == 3 and labs["beta"]["other site"] == 1
+    assert not any("elsewhere" in url or "10.0.0.1" in url for url in site.asked)
+
+
+def test_an_address_without_a_path_is_skipped(data):
+    site = web_of_labs()
+    site.pages[FEED.url] = rss([
+        {"url": "https://alpha.example.test/blog/./", "title": "Dot", "date": NOON},
+        {"url": "https://alpha.example.test/blog/new-model", "title": "A new model", "date": NOON},
+    ])  # fmt: skip
+    main.run_day(DAY, site.web(), count, [FEED], classifier=Typist())
+    assert [i.item_id for i in items("alpha")] == ["alpha:new-model"]
+    assert manifest_labs(data)["alpha"]["no id"] == 1
 
 
 def test_a_lab_that_is_off_is_not_read(data):

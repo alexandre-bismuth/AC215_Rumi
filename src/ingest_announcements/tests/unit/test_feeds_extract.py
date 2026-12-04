@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import extract
 import feeds
+import pytest
 from fake import PARAGRAPH, page, rss, sitemap
 
 DAY = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
@@ -105,3 +106,13 @@ def test_lead_is_the_feed_summary_else_the_first_sentences_of_the_post():
         == "Our new model matches much larger ones at a tenth of their cost."
     )
     assert len(extract.first_sentences("A sentence. " * 100)) <= extract.LEAD_CHARS
+
+
+def test_an_error_page_is_not_a_feed_nor_a_sitemap():
+    html = b"<html><body><p>Service unavailable</p></body></html>"
+    assert not feeds.is_feed(html) and not feeds.is_sitemap(html)
+    with pytest.raises(feeds.NotAFeed):
+        feeds.rss_entries(html)
+    with pytest.raises(feeds.NotAFeed):
+        feeds.sitemap_urls(html)
+    assert feeds.rss_entries(rss([]).encode()) == []  # an empty feed is a feed

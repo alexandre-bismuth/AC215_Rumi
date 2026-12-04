@@ -55,6 +55,7 @@ class Classifier:
     def __init__(self, client=None):
         self.client = client  # a fake one in tests; made on the first call otherwise
         self.calls = 0
+        self.failures = 0  # calls that failed after the client's retries, or answered oddly
         self.tokens = {"input": 0, "output": 0, "thinking": 0}
         self.seconds = 0.0
 
@@ -101,8 +102,10 @@ class Classifier:
             )
             answer = json.loads(response.text)["type"]
         except Exception as error:
+            self.failures += 1
             raise Unavailable(f"Gemini failed: {type(error).__name__}") from error
         if answer not in TYPES:
+            self.failures += 1
             raise Unavailable(f"Gemini answered an unknown type: {answer!r}")
         self.calls += 1
         self.seconds += time.monotonic() - started

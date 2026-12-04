@@ -31,9 +31,25 @@ def to_utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
+class NotAFeed(ValueError):
+    """The answer is not a feed or a sitemap (an error page served with 200, say): the lab fails,
+    rather than read as a day with no posts."""
+
+
+def is_feed(xml: bytes) -> bool:
+    soup = BeautifulSoup(xml, "xml")
+    return bool(soup.find("rss") and soup.find("channel"))
+
+
+def is_sitemap(xml: bytes) -> bool:
+    return bool(BeautifulSoup(xml, "xml").find("urlset"))
+
+
 def rss_entries(xml: bytes) -> list[Entry]:
     """The posts of an RSS 2.0 feed. A post without an address, a title or a date (or with one
-    that doesn't parse) is skipped: it can't be dated or linked to."""
+    that doesn't parse) is skipped: it can't be dated or linked to. Raises NotAFeed."""
+    if not is_feed(xml):
+        raise NotAFeed("no <rss><channel>: not an RSS feed")
     entries = []
     for item in BeautifulSoup(xml, "xml").find_all("item"):
         link, title, date = item.find("link"), item.find("title"), item.find("pubDate")
@@ -59,7 +75,9 @@ def rss_entries(xml: bytes) -> list[Entry]:
 
 
 def sitemap_urls(xml: bytes) -> list[tuple[str, datetime | None]]:
-    """A sitemap's addresses with their last change, when it gives one."""
+    """A sitemap's addresses with their last change, when it gives one. Raises NotAFeed."""
+    if not is_sitemap(xml):
+        raise NotAFeed("no <urlset>: not a sitemap")
     urls = []
     for url in BeautifulSoup(xml, "xml").find_all("url"):
         loc, lastmod = url.find("loc"), url.find("lastmod")
