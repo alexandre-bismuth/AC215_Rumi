@@ -19,11 +19,7 @@ each item's "hot" score. Every weight and threshold is a setting here, in one pl
 - **The order:** today's items, and older ones only while their hot reaches HOT_MIN, each scored by
   its relevance to the reader times (1 + HOT_BOOST * hot).
 
-No reader data exists yet to fit these weights on: each is a choice, said so where it is set, and
-`python ranking.py` prints what they do to the page.
-
-Run as a script: the window's top by hot, and the front page for a profile.
-    uv run python ranking.py --profile "I study retrieval for long contexts."
+No reader data exists yet to fit these weights on: each is a choice, said so where it is set.
 """
 
 import math
@@ -53,10 +49,6 @@ ENGAGED = 5
 # Rumi's own readers' saves and 👍 are not counted: with few readers, a page that moves when they
 # act tells one reader what another did, whatever the threshold. They could count once there are
 # many readers, and never the viewing reader's own actions.
-# An announcement's type, as its source step stores it in items.details ("release", "research",
-# "policy"), added to its score: for example {"release": 1.0}. Empty: no data says how much a type
-# matters.
-TYPE_PRIOR: dict[str, float] = {}
 # Decay: the score is divided by (1 + age in days) ** GRAVITY, as Hacker News divides by a power
 # of hours. 1 halves it after a day and quarters it after three (Friday's item on Monday).
 GRAVITY = 1.0
@@ -71,11 +63,10 @@ HOT_BOOST = 0.05
 TODAY = ("coalesce((SELECT day FROM items WHERE kind = 'paper' ORDER BY day DESC LIMIT 1), "
          "(SELECT max(day) FROM items))")  # fmt: skip
 
-# Today, the newest edition and the window's days with items, newest first. The newest edition is
-# the newest day anything was loaded for: a Saturday may have posts only.
-NEWEST_SQL = "(SELECT max(day) FROM {table})"
+# Today, the newest edition with items, and the window's days, newest first. Posts never move the
+# newest edition: comments loaded on a day with no item (a failed paper step) must not empty it.
 DAYS_SQL = f"""
-WITH newest AS (SELECT greatest({{newest}}) AS day)
+WITH newest AS (SELECT max(day) AS day FROM items)
 SELECT {TODAY} AS today, newest.day AS newest,
        ARRAY(SELECT DISTINCT day FROM items
              WHERE day BETWEEN newest.day - %(back)s AND newest.day
@@ -95,11 +86,6 @@ FROM (SELECT l.dst_item AS item_id, p.source,
       GROUP BY 1, 2) AS per_source
 GROUP BY item_id
 """
-# Announcements' types (items.details), read only while TYPE_PRIOR gives one a weight.
-TYPES_SQL = """
-SELECT item_id, details ->> 'type' AS type FROM items
-WHERE item_id = ANY(%(ids)s) AND details ? 'type'
-"""
 # The window's items, with their day (the index on items.day).
 WINDOW_ITEMS_SQL = "SELECT item_id, day FROM items WHERE day = ANY(%(days)s)"
 
@@ -111,12 +97,11 @@ class Signals:
     likes: int = 0
     replies: int = 0
     sources: int = 0
-    type: str | None = None  # an announcement's, once it has one
 
     def raw(self) -> float:
         """The score before decay."""
         return (LIKES * math.log1p(self.likes) + REPLIES * math.log1p(self.replies)
-                + SOURCES * self.sources + TYPE_PRIOR.get(self.type or "", 0.0))  # fmt: skip
+                + SOURCES * self.sources)  # fmt: skip
 
 
 def hot(signals: Signals, age_days: int) -> float:
@@ -143,14 +128,12 @@ class Days:
 
 def days(conn) -> Days:
     """The front page's days."""
-    tables = ["items", "posts"] if _exists(conn, "posts") else ["items"]
-    newest = ", ".join(NEWEST_SQL.format(table=t) for t in tables)
-    sql = DAYS_SQL.replace("{newest}", newest)
-    row = conn.execute(sql, {"back": WINDOW_DAYS - 1}).fetchone()
+    row = conn.execute(DAYS_SQL, {"back": WINDOW_DAYS - 1}).fetchone()
     return Days(row["today"], row["newest"], row["days"])
 
 
-def _exists(conn, table: str) -> bool:
+def exists(conn, table: str) -> bool:
+    """Whether a table exists: load_posts' and lane A's tables may not, yet."""
     return conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is not None
 
 
@@ -158,12 +141,9 @@ def signals(conn, item_ids: list[str]) -> dict[str, Signals]:
     """What each item's hot score counts, by id; items with nothing to count are left out."""
     found: dict[str, Signals] = {}
     params = {"ids": item_ids, "engaged": ENGAGED}
-    if _exists(conn, "posts") and _exists(conn, "item_links"):  # made by load_posts
+    if exists(conn, "posts") and exists(conn, "item_links"):  # made by load_posts
         for row in conn.execute(ATTENTION_SQL, params):
             found[row["item_id"]] = Signals(row["likes"], row["replies"], row["sources"])
-    if TYPE_PRIOR:
-        for row in conn.execute(TYPES_SQL, params):
-            found.setdefault(row["item_id"], Signals()).type = row["type"]
     return found
 
 
@@ -194,29 +174,3 @@ def order(candidates: list[tuple[str, date, float]], hot_of: dict[str, float], t
     # Stable: equal scores keep the relevance order.
     kept.sort(key=lambda c: -c[2] * (1 + HOT_BOOST * hot_of.get(c[0], 0.0)))
     return [i for i, _, _ in kept]
-
-
-def main() -> None:  # pragma: no cover - the harness, run by hand
-    """Print the window's top items by hot, and the front page for a profile."""
-    import argparse
-
-    import search_client
-
-    p = argparse.ArgumentParser(description=main.__doc__)
-    p.add_argument("--profile", help="a research description; without it only the top by hot")
-    p.add_argument("--top", type=int, default=10)
-    args = p.parse_args()
-    print("Top by hot:")
-    for rank, (item, h) in enumerate(search_client.hot_top(args.top), 1):
-        print(f"{rank:2}. {h:5.2f} {item.day} {item.id} {item.title[:90]}")
-    if args.profile:
-        print("\nFront page:")
-        window, found = search_client.front(args.profile)
-        print(f"today {window.today}, newest {window.newest}, window:",
-              ", ".join(map(str, window.window)))  # fmt: skip
-        for rank, (item, rel, h) in enumerate(found, 1):
-            print(f"{rank:2}. rel {rel:.3f} hot {h:4.2f} {item.day} {item.id} {item.title[:80]}")
-
-
-if __name__ == "__main__":
-    main()
