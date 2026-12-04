@@ -22,6 +22,8 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
 | `DELETE /feedback/{id}` | Takes back the user's 👍/👎 on that paper (204) | Done |
 | `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
+| `GET /items/{id}/discussion` | The posts about the item from every source (Hacker News, Bluesky), most liked first, and Gemini's summary of how people reacted once written; `pending` when it can be written now. No posts: an empty list, never an error (`paper.py`) | Done |
+| `POST /items/{id}/discussion` | Writes that summary, once per set of posts, charged to the platform, then answers as GET | Done |
 | `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
 | `GET /gemini`, `POST /gemini/request` | The user's access to the Gemini features, which are invite-only: `state` (`none`, `requested`, `on`, `used_up`, `declined`), the `credit` granted and the dollars `left`; for an admin, also `admin: true` and the requests `pending`. A request is made once ([Gemini invites](#gemini-invites-invitespy)) | Done |
 | `GET /admin/gemini`, `POST /admin/gemini/{uid}` with `{"decision": "approve"}` | Admins only (403 otherwise): every request, waiting ones first, with what each user has spent; approve (with `GEMINI_CREDIT` dollars) a waiting or declined one, or decline a waiting one (409 otherwise) | Done |
@@ -268,7 +270,7 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `chat.py`: the paper chat: its routes, tables, prompts and daily limit (above).
 - `llm.py`: every Gemini call of the app's features: the model of each use, the gate and the charge ([Gemini invites](#gemini-invites-invitespy)).
 - `invites.py`: who may use Gemini, the requests and their approval, and each user's credit (above).
-- `paper.py`: related papers, from the average of each paper's chunk vectors.
+- `paper.py`: related papers, from the average of each paper's chunk vectors; the discussion and its summary, kept in `item_discussions` with the ids of the posts it was written from.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
 - `ranking.py`: what today is, the days the front page covers, and the hot score: every weight and threshold in one place ([below](#the-front-page-over-several-days-rankingpy)).
