@@ -15,7 +15,7 @@ TIMEZONES = available_timezones()
 
 # How each source is named on screen. The source is the folder's name and the start of its items'
 # ids ("openai:..."); a source not listed here shows as that name.
-SOURCE_NAMES = {"arxiv": "arXiv", "openai": "OpenAI"}
+SOURCE_NAMES = {"arxiv": "arXiv", "openai": "OpenAI", "hn": "Hacker News", "bluesky": "Bluesky"}
 
 
 def name_of(source: str) -> str:
