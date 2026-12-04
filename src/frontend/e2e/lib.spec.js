@@ -41,6 +41,8 @@ test("prices aren't math, math is", () => {
   expect(math("between $5 and $10 million")).toBe(0);
   expect(math("costs $20,000 or $30,000")).toBe(0);
   expect(math("Evo$^2$ at $\\sim$10 ms, $x$ and $y$")).toBe(4);
+  expect(math("Priced at $3/$15 per million tokens, or $0.0025-$0.298 per clip")).toBe(0);
+  expect(math("$\\pm$3%, $>$90%, $2^{10}$ and $32$--$52%$")).toBe(5); // a digit after math
 });
 
 test.describe("the API client on Cloud Run", () => {

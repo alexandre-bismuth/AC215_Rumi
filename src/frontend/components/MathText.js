@@ -3,9 +3,12 @@
 import katex from "katex";
 
 // $$...$$, \(...\) or $...$ (not \$, a literal dollar sign). A $...$ has no space just inside
-// either dollar (Pandoc's rule), so prices aren't math: "$5 to $10" stays text. The capture
+// either dollar (Pandoc's rule), so prices aren't math: "$5 to $10" stays text. Nor is a $...$
+// that starts with a digit and whose closing dollar is followed by one: "$3/$15", "$0.0025-$0.298"
+// are prices. (Pandoc's own rule, no digit after any closing dollar, would break "$\pm$3%": on
+// 2,601 arXiv abstracts this one changes only the 4 prices among their 1,936 spans.) The capture
 // group makes split() return the math at odd positions and the text around it at even ones.
-const MATH = /(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?=\S)(?:\\.|[^$\\])+?(?<=\S)\$)/;
+const MATH = /(\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|(?<!\\)\$(?:(?=\d)(?:\\.|[^$\\])+?(?<=\S)\$(?!\d)|(?=[^\s\d])(?:\\.|[^$\\])+?(?<=\S)\$))/;
 
 export default function MathText({ text }) {
   if (!text) return null;
