@@ -256,7 +256,8 @@ def test_a_failing_page_skips_its_reader_only(db, monkeypatch):
     assert resend.recipients() == ["ny", "tokyo"]
 
 
-def test_the_unsubscribe_link_turns_off_its_readers_email_only(db):
+def test_the_unsubscribe_link_turns_off_its_readers_email_only(db, monkeypatch):
+    monkeypatch.delenv("SIGN_IN")  # as on Cloud Run: sign-in required, yet none needed here
     add_reader(db, "ny", "America/New_York")
     add_reader(db, "paris", "Europe/Paris")
     run(MONDAY, Resend())
