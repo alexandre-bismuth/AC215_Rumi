@@ -63,6 +63,13 @@ def test_both_sources_load_into_postgres(three_sources, db):
         f"{NEWS}#c0001",
     ]
     assert rows_in(db, "figures", "figure_id") == ["arxiv:2610.13672#fig1"]
+    # Each chunk keeps what was embedded before its text, and each item one vector per model.
+    assert {r["prefix"] for r in db.execute("SELECT prefix FROM chunks")} == {"A title > Intro"}
+    rows = db.execute("SELECT item_id, model, day, embedding::text FROM item_vectors ORDER BY 1")
+    assert [(r["item_id"], r["model"], r["day"]) for r in rows] == [
+        ("arxiv:2610.13672", main.LABEL, DAY),  # the other paper has no chunks: no vector
+        (NEWS, main.LABEL, DAY),
+    ]
 
 
 @needs_db
@@ -111,3 +118,37 @@ def test_a_source_loaded_before_embed_fails_stays_loaded(three_sources, db, monk
     assert main.run_day(DAY) == ["labnews"]
     assert seen == ["arxiv:2610.13672", "arxiv:2610.13673"]
     assert rows_in(db, "items", "item_id") == ["arxiv:2610.13672", "arxiv:2610.13673"]
+
+
+@needs_db
+def test_each_item_marks_one_vote_passage_its_abstract_else_its_first(three_sources, db):
+    # The lab's announcement has no Abstract section: its first chunk. One paper's second chunk is
+    # its Abstract: that one, though it comes later.
+    abstract = chunk(1).model_copy(
+        update={"section_path": ["Abstract"], "text_for_embedding": "A title > Abstract\ntext 1"}
+    )
+    write_arxiv([paper("arxiv:2610.13672"), paper("arxiv:2610.13673")],
+                [chunk(0), abstract, chunk(2)])  # fmt: skip
+    assert main.run_day(DAY) == []
+    marked = db.execute("SELECT item_id, chunk_id FROM chunks WHERE vote_passage ORDER BY 1")
+    assert [(r["item_id"], r["chunk_id"]) for r in marked] == [
+        ("arxiv:2610.13672", chunk(1).chunk_id),
+        (NEWS, f"{NEWS}#c0000"),
+    ]
+
+
+@needs_db
+def test_passages_since_is_the_oldest_of_the_newest_four_editions_with_papers(db):
+    with main.connect() as conn:
+        main.prepare(conn)
+        conn.commit()
+    insert = ("INSERT INTO items VALUES (%s, %s, 'arxiv', %s, 'T', 'A', 'u', now(), '{}', '{}',"
+              " 'r')")  # fmt: skip
+    for n, kind in enumerate(["paper", "paper", "paper", "announcement"]):
+        db.execute(insert, (f"x:{n}", f"2026-11-0{n + 1}", kind))
+    # 3 editions with papers (an announcement's doesn't count): every item keeps its chunks.
+    assert db.execute("SELECT day FROM passages_since").fetchone()["day"] is None
+    db.execute(insert, ("x:5", "2026-11-05", "paper"))
+    assert str(db.execute("SELECT day FROM passages_since").fetchone()["day"]) == "2026-11-01"
+    db.execute(insert, ("x:9", "2026-11-09", "paper"))
+    assert str(db.execute("SELECT day FROM passages_since").fetchone()["day"]) == "2026-11-02"

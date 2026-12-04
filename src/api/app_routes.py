@@ -148,9 +148,9 @@ def item(item_id: str, user: CurrentUser) -> home.Card:
     found = search_client.get_item(item_id, user.id)
     if found is None:
         raise HTTPException(status_code=404, detail="No such item")
-    on = home.topics_on([found.id], home.followed_topics(user.id), search_client.day())
+    on = home.topics_on([found.id], home.followed_topics(user.id))
     picked = bool(found.reason_short or on.get(found.id))
-    return home.cards(user, [found], on, picks=picked)[0]
+    return home.cards(user, [found], on, picks=picked, takeaways=True)[0]
 
 
 @router.post("/feedback")

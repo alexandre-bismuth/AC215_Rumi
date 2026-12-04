@@ -1,6 +1,432 @@
 [
  {
   "metadata": {
+   "name": "load-posts-fqns8",
+   "creationTimestamp": "2026-12-04T06:36:43.379393Z",
+   "labels": {
+    "run.googleapis.com/job": "load-posts"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:36:46.585189Z",
+   "completionTime": "2026-12-04T06:37:00.321316Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "load-posts-b5z47",
+   "creationTimestamp": "2026-12-04T06:36:18.440849Z",
+   "labels": {
+    "run.googleapis.com/job": "load-posts"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-02"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:36:24.729186Z",
+   "completionTime": "2026-12-04T06:36:40.304692Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "ingest-hn-c9k54",
+   "creationTimestamp": "2026-12-04T06:35:59.860982Z",
+   "labels": {
+    "run.googleapis.com/job": "ingest-hn"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-02"
+        }
+       ],
+       "args": [
+        "python",
+        "main.py",
+        "--refresh"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:36:02.661146Z",
+   "completionTime": "2026-12-04T06:36:16.389515Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "ingest-hn-jppkt",
+   "creationTimestamp": "2026-12-04T06:35:30.699991Z",
+   "labels": {
+    "run.googleapis.com/job": "ingest-hn"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:35:36.706774Z",
+   "completionTime": "2026-12-04T06:35:58.095104Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "index-cvkwz",
+   "creationTimestamp": "2026-12-04T06:32:00.331187Z",
+   "labels": {
+    "run.googleapis.com/job": "index"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ],
+       "args": [
+        "python",
+        "main.py",
+        "--prune"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:32:02.711909Z",
+   "completionTime": "2026-12-04T06:35:22.192172Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "index-bjntd",
+   "creationTimestamp": "2026-12-04T06:09:51.866041Z",
+   "labels": {
+    "run.googleapis.com/job": "index"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T06:10:23.427426Z",
+   "completionTime": "2026-12-04T06:31:58.290208Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "process-papers-2wxrw",
+   "creationTimestamp": "2026-12-04T05:17:07.356971Z",
+   "labels": {
+    "run.googleapis.com/job": "process-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T05:17:10.391089Z",
+   "completionTime": "2026-12-04T06:09:49.962535Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "ingest-papers-lfsvk",
+   "creationTimestamp": "2026-12-04T05:13:51.800166Z",
+   "labels": {
+    "run.googleapis.com/job": "ingest-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T05:13:54.519875Z",
+   "completionTime": "2026-12-04T05:17:04.774194Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "process-papers-l2m97",
+   "creationTimestamp": "2026-12-04T05:10:57.788865Z",
+   "labels": {
+    "run.googleapis.com/job": "process-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T05:11:28.668274Z",
+   "completionTime": "2026-12-04T05:12:48.024490Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "ingest-papers-76bxf",
+   "creationTimestamp": "2026-12-04T05:10:09.944090Z",
+   "labels": {
+    "run.googleapis.com/job": "ingest-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        },
+        {
+         "name": "RUMI_MAX_PAPERS",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T05:10:16.628177Z",
+   "completionTime": "2026-12-04T05:10:54.463699Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "process-papers-cqmht",
+   "creationTimestamp": "2026-12-04T04:42:49.774489Z",
+   "labels": {
+    "run.googleapis.com/job": "process-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T04:43:19.406741Z",
+   "completionTime": "2026-12-04T04:44:53.716405Z"
+  }
+ },
+ {
+  "metadata": {
+   "name": "ingest-papers-2ljg8",
+   "creationTimestamp": "2026-12-04T04:41:56.795050Z",
+   "labels": {
+    "run.googleapis.com/job": "ingest-papers"
+   }
+  },
+  "spec": {
+   "template": {
+    "spec": {
+     "containers": [
+      {
+       "env": [
+        {
+         "name": "RUMI_DAY_KIND",
+         "value": "edition"
+        },
+        {
+         "name": "RUMI_DAY",
+         "value": "2026-12-03"
+        },
+        {
+         "name": "RUMI_MAX_PAPERS",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "status": {
+   "succeededCount": 1,
+   "startTime": "2026-12-04T04:42:03.200809Z",
+   "completionTime": "2026-12-04T04:42:45.875904Z"
+  }
+ },
+ {
+  "metadata": {
    "name": "load-posts-46mwh",
    "creationTimestamp": "2026-12-04T01:06:49.051579Z",
    "labels": {

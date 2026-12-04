@@ -112,17 +112,17 @@ DISLIKED_WEIGHT = 0.5
 
 # The mean vector of the papers the user liked, and of those they disliked. Only votes since the
 # interests last changed count: older ones describe work the user has moved on from. A paper's
-# vector is its Abstract chunk (its title and abstract, as the test embedded them), else its
-# first chunk. IS TRUE: the title block has no section, which gives NULL, and DESC puts NULL
-# first. Papers no longer in chunks are left out.
+# vector is its vote passage: its Abstract chunk (its title and abstract, as the test embedded
+# them), else its first, marked by index (chunks.vote_passage, VOTE_PASSAGES) and kept for good
+# when older chunks are deleted, so a vote on a paper of any age counts. Papers that never had
+# chunks are left out.
 VOTE_MEANS = """
 WITH papers AS (
-    SELECT DISTINCT ON (c.item_id) f.vote, c.embedding
+    SELECT f.vote, c.embedding
     FROM feedback f
     JOIN profiles p ON p.user_id = f.user_id
-    JOIN chunks c ON c.item_id = f.item_id
+    JOIN chunks c ON c.item_id = f.item_id AND c.vote_passage
     WHERE f.user_id = %s AND f.voted_at >= coalesce(p.interests_at, p.updated_at)
-    ORDER BY c.item_id, (c.section_path[1] ILIKE 'abstract') IS TRUE DESC, c.ord
 )
 SELECT vote, avg(embedding)::text AS mean FROM papers GROUP BY vote
 """

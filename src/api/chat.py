@@ -254,8 +254,11 @@ def paper_text(conn: psycopg.Connection, item: Item) -> tuple[str, list[Section]
         + f"{where} {item.submitted_date}\n\n{w['short'].capitalize()}: {item.abstract}"
     )
     try:
+        # None once its passages are gone: the one kept for votes is not the paper.
         rows = conn.execute(
-            "SELECT section_path, text FROM chunks WHERE item_id = %s ORDER BY ord", (item.id,)
+            f"SELECT section_path, text FROM chunks WHERE item_id = %s"
+            f" AND item_id NOT IN ({search.PRUNED}) ORDER BY ord",
+            (item.id,),
         ).fetchall()
     except psycopg.errors.UndefinedTable:  # a database without the index (mock mode)
         rows = []

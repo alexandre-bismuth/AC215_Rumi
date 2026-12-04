@@ -76,9 +76,9 @@ def fake_home(monkeypatch):
     """home.py's database functions on dicts instead of Postgres, and no Gemini, so route tests
     need neither (test_home_sql.py tests the real ones). Returns the dicts: written texts by paper,
     saved papers by user (newest first), topics followed by user, each paper's topic ids, the ids a
-    paper search finds, papers not of the latest day, and the call writing each paper's texts."""
+    paper search finds, papers outside the front page's window, and the call writing each paper's texts."""
     data = SimpleNamespace(texts={}, saved={}, follows={}, on={}, matches=[], older=set(),
-                           claims={})  # fmt: skip
+                           claims={}, failures={})  # fmt: skip
 
     def save_paper(user, item_id):
         if item_id not in data.saved.setdefault(user.id, []):
@@ -92,15 +92,23 @@ def fake_home(monkeypatch):
     def release(owner):
         data.claims = {i: o for i, o in data.claims.items() if o != owner}
 
-    def topics_on(item_ids, topics, day):
+    def topics_on(item_ids, topics):
         return {i: [t for t in topics if t.id in data.on.get(i, [])] for i in item_ids}
 
     monkeypatch.delenv("SUGGEST_MODEL", raising=False)
     monkeypatch.setattr(
-        home, "texts", lambda ids: {i: data.texts[i] for i in ids if i in data.texts}
+        home, "texts", lambda ids: {i: data.texts[i][:2] for i in ids if i in data.texts}
     )
     monkeypatch.setattr(home, "store_texts",
                         lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
+    monkeypatch.setattr(home, "announcement_texts", lambda ids: {
+        i: data.texts[i][2] for i in ids if len(data.texts.get(i, ())) == 3})  # fmt: skip
+    monkeypatch.setattr(home, "store_announcement_texts",
+                        lambda rows, model: data.texts.update({r[0]: r[1:] for r in rows}))  # fmt: skip
+    monkeypatch.setattr(home, "failed", lambda ids: {
+        i for i in ids if data.failures.get(i, 0) >= home.TEXT_TRIES})  # fmt: skip
+    monkeypatch.setattr(home, "record_failure", lambda ids: data.failures.update(
+        {i: data.failures.get(i, 0) + 1 for i in ids}))  # fmt: skip
     monkeypatch.setattr(home, "claim", claim)
     monkeypatch.setattr(home, "release", release)
     monkeypatch.setattr(home, "saved_ids", lambda user_id, ids=None: [
@@ -111,5 +119,5 @@ def fake_home(monkeypatch):
     monkeypatch.setattr(home, "followed_topics", lambda user_id: data.follows.get(user_id, []))
     monkeypatch.setattr(home, "topics_on", topics_on)
     monkeypatch.setattr(home, "matching_ids", lambda q: data.matches)
-    monkeypatch.setattr(home, "of_latest_day", lambda ids: [i for i in ids if i not in data.older])
+    monkeypatch.setattr(home, "in_window", lambda ids: [i for i in ids if i not in data.older])
     return data

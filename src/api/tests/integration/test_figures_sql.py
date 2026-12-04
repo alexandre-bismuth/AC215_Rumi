@@ -34,7 +34,8 @@ CREATE TABLE figures_test.items (
     details      jsonb,
     kind         text NOT NULL DEFAULT 'paper',
     source       text NOT NULL DEFAULT 'arxiv',
-    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001'
+    url          text NOT NULL DEFAULT 'https://arxiv.org/abs/2610.00001',
+    day          date NOT NULL DEFAULT '2026-10-09'
 );
 CREATE TABLE figures_none.items (LIKE figures_test.items INCLUDING DEFAULTS);
 CREATE TABLE figures_test.figures (

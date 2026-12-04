@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Annotated
 
 import invites
+import ranking
 import search
 from fastapi import APIRouter, Depends, HTTPException
 from google import genai
@@ -47,12 +48,12 @@ MAX_SECTIONS = 32  # sections read (level 3); after that the model may only subm
 CHARS_PER_TOKEN = 4  # Gemini: 4.45 on median paper text, 2.35 on tables
 SECTION_CHARS = 8_000 * CHARS_PER_TOKEN  # what one read returns at most: ~8k tokens
 
-# Level 1: the latest indexed day's papers, sorted so the prompt is identical on every call
+# Level 1: today's papers (ranking.TODAY), sorted so the prompt is identical on every call
 # (Gemini can then reuse it from its cache).
-CATALOG_SQL = """
+CATALOG_SQL = f"""
 SELECT item_id, title, abstract, url, details -> 'authors' AS authors, published_at
 FROM items
-WHERE day = (SELECT max(day) FROM items)
+WHERE day = {ranking.TODAY}
 ORDER BY item_id
 """
 

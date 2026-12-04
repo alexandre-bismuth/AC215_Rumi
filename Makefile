@@ -8,8 +8,8 @@ export FIREBASE_API_KEY ?= $(shell cat ../secrets/firebase_api_key 2>/dev/null)
 
 # The example day that make app loads into a new database: the 112 papers of 2026-10-09, already
 # indexed, with their figures (built by src/index/example_day.sh). Public; checked against its SHA-256.
-EXAMPLE_DAY := data/example-day/2026-10-09-v2.sql.gz
-EXAMPLE_DAY_SHA256 := 5ccb9b06fc7744439922b7fea80d49b8647ac81c138dd2af84a192e452d8441c
+EXAMPLE_DAY := data/example-day/2026-10-09-v3.sql.gz
+EXAMPLE_DAY_SHA256 := 3a0c5db16771ce6687fb1605e60263f9e536ec5c5454ee200edeefabc118196d
 
 # Build every image, run the pipeline, then keep the app running.
 run: setup
@@ -52,6 +52,7 @@ test:
 	cd src/ingest_papers && uv run pytest --cov
 	cd src/ingest_hn && uv run pytest --cov
 	cd src/ingest_bluesky && uv run pytest --cov
+	cd src/ingest_announcements && uv run pytest --cov
 	cd src/load_posts && uv run pytest --cov
 	cd src/daily_run && uv run pytest --cov
 	cd src/process_papers && uv run pytest --cov

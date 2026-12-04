@@ -15,7 +15,21 @@ TIMEZONES = available_timezones()
 
 # How each source is named on screen. The source is the folder's name and the start of its items'
 # ids ("openai:..."); a source not listed here shows as that name.
-SOURCE_NAMES = {"arxiv": "arXiv", "openai": "OpenAI"}
+SOURCE_NAMES = {
+    "arxiv": "arXiv",
+    "openai": "OpenAI",
+    "deepmind": "Google DeepMind",
+    "googleresearch": "Google Research",
+    "amazonscience": "Amazon Science",
+    "microsoftresearch": "Microsoft Research",
+    "nvidia": "NVIDIA",
+    "huggingface": "Hugging Face",
+    "mistral": "Mistral AI",
+    "apple": "Apple Machine Learning Research",
+    "anthropic": "Anthropic",
+    "hn": "Hacker News",  # sites of posts about items (paper.py)
+    "bluesky": "Bluesky",
+}
 
 
 def name_of(source: str) -> str:
@@ -54,6 +68,9 @@ class Item(BaseModel):
     # collapsed on the detail page.
     abstract: str
     submitted_date: str | None = None  # ISO date, e.g. "2025-06-05"
+    # The edition it came in, e.g. "2026-11-20": the front page says when an older item is from.
+    # None for the example papers of mock mode.
+    day: str | None = None
     figures: list[Figure] = []  # 0 to 3 figures
     # Why the paper was picked: one line on the card, a paragraph on the detail page.
     # Only "relevant" items have them.

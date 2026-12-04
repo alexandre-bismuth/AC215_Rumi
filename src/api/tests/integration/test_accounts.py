@@ -301,13 +301,16 @@ def test_the_routes_keep_the_profile_and_votes_in_the_database(db):
 
 def add_chunks(db):
     """A tiny chunks table (index makes the real one): paper A has an Abstract chunk after its
-    title block, paper B has none. Two dimensions are enough for the means."""
+    title block, paper B has none, so their vote passages (marked by index) are A's Abstract and
+    B's first chunk. Two dimensions are enough for the means."""
     db.execute("""CREATE TABLE chunks (chunk_id text PRIMARY KEY, item_id text, ord int,
-                                       section_path text[], embedding vector(2))""")
+                                       section_path text[], embedding halfvec(2),
+                                       vote_passage boolean)""")
     db.execute("""INSERT INTO chunks VALUES
-                  ('a#c0', 'arxiv:a', 0, '{}', '[1,0]'), ('a#c1', 'arxiv:a', 1, '{Abstract}', '[0,1]'),
-                  ('b#c0', 'arxiv:b', 0, '{1 Introduction}', '[1,0]'),
-                  ('b#c1', 'arxiv:b', 1, '{2 Method}', '[0,1]')""")
+                  ('a#c0', 'arxiv:a', 0, '{}', '[1,0]', false),
+                  ('a#c1', 'arxiv:a', 1, '{Abstract}', '[0,1]', true),
+                  ('b#c0', 'arxiv:b', 0, '{1 Introduction}', '[1,0]', true),
+                  ('b#c1', 'arxiv:b', 1, '{2 Method}', '[0,1]', false)""")
 
 
 def vote(user, item_id, up_or_down, minutes_ago=0):
@@ -326,9 +329,12 @@ def test_votes_move_the_vector_with_each_papers_abstract_or_first_chunk(db):
     assert accounts.with_votes(ADA.id, [1.0, 0.0]) is None  # no votes: the profile alone
     vote(ADA, "arxiv:a", "up")  # its Abstract chunk, [0, 1]
     vote(ADA, "arxiv:b", "down")  # no Abstract chunk: its first, [1, 0]
-    vote(ADA, "arxiv:gone", "up")  # no longer in chunks: left out
+    vote(ADA, "arxiv:gone", "up")  # never had chunks: left out
     moved = accounts.with_votes(ADA.id, [1.0, 0.0])
     assert moved == pytest.approx(accounts.moved([1.0, 0.0], [0.0, 1.0], [1.0, 0.0]))
+    # Once index deletes their other chunks (older than 4 editions), the votes count the same.
+    db.execute("DELETE FROM chunks WHERE NOT vote_passage")
+    assert accounts.with_votes(ADA.id, [1.0, 0.0]) == pytest.approx(moved)
 
 
 def test_only_votes_since_the_interests_changed_count(db):

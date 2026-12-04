@@ -1,7 +1,8 @@
 """The daily run's one definition: its steps, in order, their groups and their settings.
 Cloud Scheduler starts it each morning; the Cloud Workflow in workflow.yaml carries the steps out.
 
-    papers:   ingest-papers -> process-papers -> index
+    papers:   ingest-papers -> process-papers -> index -> index --prune (the chunks of editions
+              older than the newest 4 with papers are deleted; the bucket keeps everything)
     comments: every source, for the edition and again for the edition before (points are young
               when first read) -> load-posts for both
 
@@ -13,8 +14,8 @@ Cloud Scheduler starts it each morning; the Cloud Workflow in workflow.yaml carr
 
 A start returns at once: the workflow runs for an hour or two in GCP, and a failure raises an
 alert (src/monitoring). Started by hand, the run resumes at the first step the edition hasn't
-finished (`unfinished`), read from the jobs' own execution records. Nothing here deletes by age:
-the only deletes are index and load_posts replacing one source's day.
+finished (`unfinished`), read from the jobs' own execution records. A failed paper step skips
+the paper steps after it, so nothing is pruned after a failed load.
 """
 
 import argparse
@@ -39,6 +40,9 @@ START = (datetime.combine(date.min, RUN_TIME) + timedelta(minutes=3)).time()
 # How long the workflow waits for an execution: its time limit for each attempt, plus this for
 # it to start (an image pull and the bucket mount: under 10 s in 12/03's executions).
 START_MINUTES = 5
+# index --prune's own time limit, shorter than index's: a delete took 1 to 5 s at 4 editions,
+# inside the database's 0.6 GB; most of it is the image starting.
+PRUNE_MINUTES = 10
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ STEPS = [
     Step("papers", "ingest-papers"),
     Step("papers", "process-papers"),
     Step("papers", "index"),
+    Step("papers", "index", ("--prune",), minutes=PRUNE_MINUTES),
     *(Step("comments", source) for source in SOURCES),
     *(Step("comments", source, ("--refresh",), days_before=1) for source in SOURCES),
     Step("comments", "load-posts", days_before=1),

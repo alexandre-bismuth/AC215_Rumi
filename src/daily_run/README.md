@@ -8,7 +8,7 @@ An edition is what arrived from the run's hour the day before to that hour on th
 
 [`run.py`](run.py) is its one definition: the steps, their groups and their settings. [`workflow.yaml`](workflow.yaml) only carries them out.
 
-1. **Papers:** `ingest-papers` → `process-papers` → `index`.
+1. **Papers:** `ingest-papers` → `process-papers` → `index` → `index --prune`.
 2. **Comments:** every source (`ingest-hn`) for the edition, then again for the edition before (points are young when first read); then `load-posts` for both.
 
 The rules:
@@ -48,11 +48,14 @@ gcloud scheduler jobs pause daily-run --location us-east4 --project rumi-ac215  
 
 | Job | Image (folder) | Size | Time limit | Database |
 |---|---|---|---|---|
-| `ingest-papers` | `ingest_papers` | 1 CPU, 1 GiB | 45 min, retried once (14 min 26 s for 12/03 in the cloud) | |
-| `process-papers` | `process_papers` | 4 CPU, 16 GiB | 90 min (54 min for 12/03) | |
-| `index` | `index` | 2 CPU, 4 GiB | 45 min (17 measured on a laptop; ran out of time on 12/03) | yes |
-| `ingest-hn` | `ingest_hn` | 1 CPU, 1 GiB | 15 min, retried once (16 to 22 s) | |
-| `load-posts` | `load_posts` | 1 CPU, 512 MiB | 10 min (12 s) | yes |
+| `ingest-papers` | `ingest_papers` | 1 CPU, 1 GiB | 45 min, retried once (14 min 26 s; 3 min with the downloads saved) | |
+| `process-papers` | `process_papers` | 4 CPU, 16 GiB | 90 min (53 min) | |
+| `index` | `index` | 2 CPU, 4 GiB | 45 min (22 min) | yes |
+| `index --prune` | `index` | 2 CPU, 4 GiB | 10 min (3.5 min) | yes |
+| `ingest-hn` | `ingest_hn` | 1 CPU, 1 GiB | 15 min, retried once (16 to 28 s) | |
+| `load-posts` | `load_posts` | 1 CPU, 512 MiB | 10 min (12 to 22 s) | yes |
+
+Measured on 12/03's edition (473 papers), the first whole one: 1 h 23 min, of which the comments took 1.5 min. Its first try, the evening before, failed when `index` ran out of its 45 minutes.
 
 The workflow waits for each step up to its limit for every attempt, plus 5 minutes to start.
 
@@ -71,9 +74,15 @@ Settings that aren't in the repository: arXiv's contact address is the repositor
 - **A source of comments:** one line in `SOURCES` ([`run.py`](run.py)) and one job in [`jobs.py`](jobs.py), named like its folder.
 - **Any other step:** one `Step` in `STEPS`, in its group, and its job if it is new. A group in `CHAINED` skips its later steps after a failure.
 
-## Nothing is deleted by age
+## Four editions of passages in the database
 
-Every edition stays in the database and the bucket. The only deletes are `index` and `load_posts` replacing one source's day when it is run again.
+The database ran on a machine with 0.6 GB of memory when this was measured (it is now `db-g1-small`), so after each load `index --prune` deletes the passages (chunks) of the items older than the newest 4 editions with papers, all but one per item: its vote passage, which a reader's 👍/👎 on it adds to their profile, so votes on older papers keep counting. Weekend editions have no papers, so on Monday the passages go back to Wednesday's. Everything else stays: the items, their item vectors (so an older item can still be related), figures, posts, and every file in the bucket, vectors included, so an older day can be loaded again without the GPU. Which reader does what with an older item: [`index`'s README](../index/README.md).
+
+- It never runs after a failed paper step, refuses while an item is dated after today, and deletes nothing while fewer than 4 editions have papers.
+- It runs `VACUUM (ANALYZE)` after deleting: in 12 simulated mornings left to autovacuum, autovacuum never ran and `chunks` doubled (2,061 MB, 371,444 dead rows). The table's indexes still grow about 5 MB a day (the vote passages left on old index pages keep them from emptying): years on the 10 GB disk. `REINDEX TABLE CONCURRENTLY chunks`, run by hand at a quiet time, gives the space back; one cancelled midway leaves `_ccnew` indexes to drop by hand.
+- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB and 1 CPU, editions of 45,000 passages, 12 mornings of load then prune: loads 5.0 to 7.5 s, prunes 1 to 5 s. Once the window was full, `chunks` grew from 944 to 1,014 MB on disk in 7 days, mostly its indexes; the vote passages themselves add about 4 MB an edition (1.5 GB a year).
+
+The other deletes are `index` and `load_posts` replacing one source's day when it is run again.
 
 ## Run and test
 

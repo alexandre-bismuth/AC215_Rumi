@@ -15,8 +15,16 @@ from rumi_common.days import EASTERN, RUN_TIME
 DAY = date(2026, 12, 3)
 HERE = Path(__file__).parent
 # 12/03's executions, as `gcloud run jobs executions list --format json` gave them, cut to the
-# fields read: a 5-paper test, then the whole edition, whose index ran out of time.
+# fields read: a 5-paper test, then the whole edition, whose index ran out of time (the morning);
+# then two 1-paper tests and the recovery, every step again from ingest-papers.
 RECORDS = json.loads((HERE / "data" / "executions-2026-12-03.json").read_text())
+
+
+def until(end: str) -> list[dict]:
+    return [r for r in RECORDS if r["metadata"]["creationTimestamp"] < end]
+
+
+MORNING = until("2026-12-04T02")
 
 
 def names(steps: list[run.Step]) -> list[str]:
@@ -28,17 +36,18 @@ def test_a_run_goes_papers_then_sources_then_comments():
         "ingest-papers",
         "process-papers",
         "index",
+        "index --prune",
         "ingest-hn",
         "ingest-hn --refresh (the edition before)",
         "load-posts (the edition before)",
         "load-posts",
     ]
-    assert [step.group for step in run.STEPS] == ["papers"] * 3 + ["comments"] * 4
+    assert [step.group for step in run.STEPS] == ["papers"] * 4 + ["comments"] * 4
 
 
 def test_the_workflow_gets_each_step_with_its_settings():
     steps = run.argument(DAY, run.STEPS)["steps"]
-    refresh = steps[4]
+    refresh = steps[5]
     assert refresh["args"] == ["python", "main.py", "--refresh"]  # names the program too
     assert refresh["days_before"] == 1 and not refresh["chained"]
     assert steps[0]["args"] == [] and steps[0]["chained"]
@@ -47,10 +56,10 @@ def test_the_workflow_gets_each_step_with_its_settings():
     assert steps[0]["timeout"] == "2700s" and steps[0]["wait"] == 2 * 2700 + 300  # one retry
 
 
-def test_a_step_may_have_its_own_time_limit():
-    prune = run.Step("papers", "index", ("--prune",), minutes=10)
-    (entry,) = run.argument(DAY, [prune])["steps"]
-    assert entry["timeout"] == "600s" and entry["args"][-1] == "--prune"
+def test_the_prune_runs_index_with_its_own_short_time_limit():
+    prune = run.argument(DAY, run.STEPS)["steps"][3]
+    assert prune["args"] == ["python", "main.py", "--prune"] and prune["chained"]
+    assert prune["timeout"] == f"{run.PRUNE_MINUTES * 60}s"
 
 
 def test_a_test_marks_every_step_and_stops_before_the_database():
@@ -88,8 +97,8 @@ def test_the_workflow_reads_only_what_run_py_writes():
     assert set(re.findall(r"(?<![\w.])run\.(\w+)", source)) <= set(argument)
 
 
-def executions() -> list[run.Execution]:
-    return [run.execution(record) for record in RECORDS]
+def executions(records: list[dict] = MORNING) -> list[run.Execution]:
+    return [run.execution(record) for record in records]
 
 
 def test_the_records_show_each_execution_s_day_and_arguments():
@@ -98,6 +107,7 @@ def test_the_records_show_each_execution_s_day_and_arguments():
     assert (refresh.day, refresh.args) == ("2026-12-02", ("python", "main.py", "--refresh"))
     assert not by_name["index-nwwf5"].succeeded  # ran out of time
     assert not by_name["ingest-papers-wx2mf"].succeeded  # the 5-paper test: never counts
+    assert by_name["index-cvkwz"].args == ("python", "main.py", "--prune")
 
 
 def test_a_recovery_of_12_03_resumes_at_index_and_loads_the_comments_again():
@@ -110,21 +120,37 @@ def test_a_step_that_ran_before_what_it_reads_runs_again():
     """The 5-paper test's process-papers succeeded for 12/03, but before the whole edition's
     ingest-papers: without the whole edition's own process-papers, that step is unfinished."""
     whole = "process-papers-4b7xb"
-    done = [run.execution(r) for r in RECORDS if r["metadata"]["name"] != whole]
+    done = [run.execution(r) for r in MORNING if r["metadata"]["name"] != whole]
     assert names(run.unfinished(DAY, run.STEPS, done))[0] == "process-papers"
 
 
+def test_after_the_recovery_12_03_is_done():
+    assert run.unfinished(DAY, run.STEPS, executions(RECORDS)) == []
+
+
+def test_a_test_s_steps_never_count_so_the_edition_is_fetched_again():
+    """After the 1-paper tests of 12/04, ingest-papers' latest execution was a test's."""
+    tests_done = executions(until("2026-12-04T05:13"))
+    assert names(run.unfinished(DAY, run.STEPS, tests_done)) == names(run.STEPS)
+
+
+@pytest.mark.parametrize(("missing", "resume"), [("index-cvkwz", "index --prune"),
+                                                 ("index-bjntd", "index")])  # fmt: skip
+def test_index_and_the_prune_are_separate_steps(missing, resume):
+    """One job, one day: only the arguments tell them apart."""
+    records = [r for r in RECORDS if r["metadata"]["name"] != missing]
+    assert names(run.unfinished(DAY, run.STEPS, executions(records)))[0] == resume
+
+
 def test_a_failed_source_makes_the_comments_unfinished_even_after_load_posts_succeeded():
-    done = [replace(e, succeeded=True) if e.job == "index" else e for e in executions()]
-    assert run.unfinished(DAY, run.STEPS, done) == []  # every step, in order
     failed_hn = [replace(e, succeeded=False) if e.job == "ingest-hn" and not e.args else e
-                 for e in done]  # fmt: skip
+                 for e in executions(RECORDS)]  # fmt: skip
     assert names(run.unfinished(DAY, run.STEPS, failed_hn))[0] == "ingest-hn"
 
 
 def test_the_latest_execution_decides():
-    done = [replace(e, succeeded=True) if e.job == "index" else e for e in executions()]
-    index = next(e for e in done if e.job == "index")
+    done = executions(RECORDS)
+    index = next(e for e in done if e.job == "index" and not e.args)
     later_failure = replace(
         index, succeeded=False, created=datetime(2026, 12, 4, 2, tzinfo=EASTERN)
     )
@@ -136,7 +162,7 @@ def test_nothing_ran_means_everything():
 
 
 class FakeGcloud:
-    """Answers `executions list` with 12/03's records, `scheduler describe` with `scheduled`,
+    """Answers `executions list` with 12/03's morning, `scheduler describe` with `scheduled`,
     and records every other command."""
 
     def __init__(self, scheduled: bool = False) -> None:
@@ -144,7 +170,7 @@ class FakeGcloud:
 
     def __call__(self, command, check=False, capture_output=False, text=False):
         if command[1:4] == ["run", "jobs", "executions"]:
-            return type("R", (), {"returncode": 0, "stdout": json.dumps(RECORDS)})()
+            return type("R", (), {"returncode": 0, "stdout": json.dumps(MORNING)})()
         if command[1:4] == ["scheduler", "jobs", "describe"]:
             return type("R", (), {"returncode": 0 if self.scheduled else 1})()
         self.ran.append(command)
