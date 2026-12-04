@@ -8,6 +8,7 @@ September to December 2026, labelled by hand (README, "Which posts are kept").
 """
 
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,13 @@ class Lab:
     ask_model: bool = True
     type_by_category: tuple[tuple[str, str], ...] = ()  # (category, type) for such a lab
     on: bool = True  # False: not read (the reason is in a comment and the README)
+    # The hosts its posts may live on (https only); by default its feed's or sitemap's host.
+    hosts: tuple[str, ...] = ()
+
+    @property
+    def sites(self) -> tuple[str, ...]:
+        return self.hosts or (urlparse(self.url).hostname,)
+
     # The address prefix most of its posts share, left out of their ids: "/index/" makes
     # openai.com/index/gpt-6 "openai:gpt-6". The rest of the path is kept, so two addresses
     # never share an id (/index/nvidia/chatgpt-work: "openai:nvidia.chatgpt-work").

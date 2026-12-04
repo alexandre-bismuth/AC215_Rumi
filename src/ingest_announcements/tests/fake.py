@@ -52,7 +52,8 @@ def sitemap(urls: list[tuple[str, str]]) -> str:
 
 
 class Site:
-    """Answers by address: {url: body | (status, body)}; robots files default to allow all."""
+    """Answers by address: {url: body | (status, body) | (status, body, headers)}; robots files
+    default to allow all."""
 
     def __init__(self, pages: dict):
         self.pages = pages
@@ -66,10 +67,13 @@ class Site:
             return httpx.Response(404)
         if answer is None:
             return httpx.Response(404)
-        status, body = answer if isinstance(answer, tuple) else (200, answer)
+        status, body, headers = (
+            (*answer, {})[:3] if isinstance(answer, tuple) else (200, answer, {})
+        )
         if isinstance(body, Exception):
             raise body
-        return httpx.Response(status, content=body.encode() if isinstance(body, str) else body)
+        content = body.encode() if isinstance(body, str) else body
+        return httpx.Response(status, content=content, headers=headers)
 
     def web(self, sleeps: list | None = None) -> Web:
         record = sleeps.append if sleeps is not None else (lambda seconds: None)
@@ -82,17 +86,20 @@ def count(text: str) -> int:
 
 
 class Typist:
-    """A stand-in for Gemini: a title with "story" in it is a customer story, "down" fails."""
+    """A stand-in for Gemini: a title with "story" in it is a customer story; "down" in a title,
+    or a Typist made down, fails."""
 
-    def __init__(self):
+    def __init__(self, down: bool = False):
         self.calls, self.seconds, self.tokens = 0, 0.0, {"input": 0, "output": 0, "thinking": 0}
+        self.failures, self.down = 0, down
         self.asked: list[tuple[str, str]] = []
 
     def type_of(self, title: str, summary: str) -> str:
         from classify import Unavailable
 
         self.asked.append((title, summary))
-        if "down" in title.lower():
+        if self.down or "down" in title.lower():
+            self.failures += 1
             raise Unavailable("Gemini failed: ServiceUnavailable")
         self.calls += 1
         return "customer_story" if "story" in title.lower() else "research"
