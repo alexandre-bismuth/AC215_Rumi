@@ -30,7 +30,23 @@ Every mode first brings an older database to the current layout ([below](#the-la
 
 **Loading a day again needs no GPU:** each source's vectors are saved in the bucket (`derived/vectors/`, about 92 MB an edition) and read back instead of calling `embed` when the file names the same model and the same embedded texts (a checksum). A source with saved vectors also loads while `embed` is down.
 
-**`--prune`** (the daily run, after `index`) deletes the chunks of the editions older than the newest 4 that have papers, up to `RUMI_DAY`, then runs `VACUUM`; items, item vectors, figures and the bucket stay ([`daily_run`](../daily_run/README.md#four-editions-of-passages-in-the-database)). Before deleting, it computes again the item vectors of the items losing their chunks, so none is lost.
+**`--prune`** (the daily run, after `index`) deletes the chunks of the items older than the newest 4 editions with papers (`passages_since`), all but each item's vote passage, then runs `VACUUM (ANALYZE)`; on Saturday's edition it also rebuilds the table's indexes (`REINDEX ... CONCURRENTLY`). Items, item vectors, vote passages, figures and the bucket stay ([`daily_run`](../daily_run/README.md#four-editions-of-passages-in-the-database)). Before deleting, it computes the item vectors of the items losing their chunks from all of them, so none is lost, and none is ever computed again from a vote passage alone. It refuses while an item is dated after today.
+
+**Who reads `chunks`, inside the 4 editions and outside** (with lane G's front page):
+
+| Reader | Inside | Outside (older items) |
+|---|---|---|
+| Votes (`accounts.VOTE_MEANS`) | the item's vote passage | the same: kept for good |
+| `/search` and the front page's relevant items (`search.SQL`, one day) | every passage of that day | `/search` with such a day answers 404; the front page never asks |
+| The front page's older hot items, votes' reorder (lane G's `BEST_PASSAGE_SQL`, `VOTED_SQL`) | the listed items' passages | not asked: their lists are the window's items |
+| The item page's reasons (`search_client.CLOSEST_SQL`) | the closest passage | none: no reasons |
+| Related items (`paper.py`) | `item_vectors`, no chunks | the same; after a model switch an older item has no vector of the new model, so it has no related items and isn't related to others |
+| Topics (`home.TAG_AREA_SQL`, `TAG_LAB_SQL`, one day or load) | the day's passages | never compared again; topics already found stay |
+| The chat (`chat.paper_text`) | the full text | "abstract only": the vote passage is not the paper |
+| Context search (`context_search.CHUNKS_SQL`) | a paper of the newest day's catalog | not offered: the catalog is the newest day |
+| The weekly email's preview (`build_digest`) | the front page | the front page's: the newest edition on `main`, 4 editions with lane G; days 5 to 7 of a week are not in it (the email lane's to decide) |
+| `compare_retrieval.py` | its own scratch tables | not affected |
+| `index --reembed` | every chunk | vote passages too: votes follow a model change |
 
 ## Run
 
@@ -139,9 +155,9 @@ Measured inside 600 MB (pgvector 0.8.5, Postgres 17, a laptop SSD) at 1 CPU and 
   - any source: arXiv's papers and a made-up lab's announcement (no details, chunks, an empty figures file) load side by side, each embedded on its own; posts are left out; a re-run replaces one source's day only; a missing chunks, figures or arXiv items file, a bad record, a chunk or figure whose item is missing or whose id names another item, an item filed under another source, a vector missing or rows Postgres refuses fail that source only, which keeps its old rows; `embed` failing keeps the sources already loaded; the exit code;
   - the `--reembed`, `--switch`, `--upgrade` and `--prune` flags, which run instead of the day;
   - the vectors file: written in half precision with the model and the texts' checksum; read back instead of embedding when both match, embedded again when either differs; a source with saved vectors loads while `embed` is down; listed in the manifest; an unreadable file is embedded again and written anew;
-  - `--prune` refuses a day after today;
+  - `--prune` refuses while an item is dated after today;
   - refusing a day when the live vectors come from another model;
   - on Postgres: the first day names the live model and writes one item vector per item with chunks, as half precision with no vector index; `--reembed` fills `embedding_next` from the rebuilt embedded text and leaves `embedding` alone, through `embed` or on CPU, and records which in its manifest; a stopped re-embed resumes with only the missing chunks; another model's `embedding_next` is cleared first; `--switch` swaps the vectors and their model names, computes the new model's item vectors, keeps the old ones, and makes a day indexed with the old model fail; `--switch` again goes back; an item whose chunks were deleted before the switch keeps only its old vector; `--reembed` deletes item vectors of a third model; `--switch` refuses before `--reembed`, or while chunks lack a new vector, and changes nothing; a `--switch` while a source is being embedded fails that source, which keeps its old rows, and leaves no vector of the old model under the new one's name; a `--switch` waits while a source is being loaded;
   - upgrading the old layout: every chunk kept, its vector the same to half precision and its embedded text rebuildable, no HNSW index, the column's model name kept (or the base model's if it had none), item vectors as the mean of each item's chunks, vote passages marked, `embedding_next` upgraded too, vectors kept in the row (a new table and a new `embedding_next` too); a second upgrade rewrites nothing; one chunk whose embedded text can't be split stops it and changes nothing; the daily load upgrades first;
-  - `--prune`: only the newest 4 editions with papers keep their chunks (an edition without papers neither counts nor loses any); items and item vectors stay; nothing deleted while fewer than 4 editions have papers; an earlier day never touches newer editions; a second prune deletes nothing; an item without its vector gets it before its chunks go.
+  - `--prune`: only the newest 4 editions with papers keep all their chunks (an edition without papers neither counts nor loses any); older items keep their vote passage (an Abstract chunk, else the first), their rows and their item vectors, never computed again; nothing deleted while fewer than 4 editions have papers; a second prune deletes nothing; an item without its vector gets it before its chunks go; the indexes are rebuilt on Saturday's edition only; a reader's up and down votes on a paper and an announcement give the same vectors (the API's own `VOTE_MEANS`, read from `src/api/accounts.py`) six editions later, and after `--reembed` and `--switch`, when the new model's item vectors go to the window's items only.
 - **Also not tested:** the `if __name__ == "__main__":` line, which passes the command line's flags to `main()`.

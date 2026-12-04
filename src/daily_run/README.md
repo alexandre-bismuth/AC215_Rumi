@@ -64,10 +64,11 @@ A source of posts is one line in `SOURCES` ([`run.py`](run.py)) and one job in [
 
 ## Four editions of passages in the database
 
-The database runs on a machine with 0.6 GB of memory, so after each load `index --prune` deletes the passages (chunks) of the editions older than the newest 4 that have papers. Weekend editions have none, so on Monday the passages go back to Wednesday's. Everything else stays: the items, their item vectors (so an older item can still be related), figures, posts, and every file in the bucket, vectors included, so an older day can be loaded again without the GPU.
+The database runs on a machine with 0.6 GB of memory, so after each load `index --prune` deletes the passages (chunks) of the items older than the newest 4 editions with papers, all but one per item: its vote passage, which a reader's 👍/👎 on it adds to their profile, so votes on older papers keep counting. Weekend editions have no papers, so on Monday the passages go back to Wednesday's. Everything else stays: the items, their item vectors (so an older item can still be related), figures, posts, and every file in the bucket, vectors included, so an older day can be loaded again without the GPU. Which reader does what with an older item: [`index`'s README](../index/README.md).
 
-- It never runs after a failed paper step, refuses a day after today, and deletes nothing while fewer than 4 editions have papers. Counted from the run's day, so running an earlier day again never touches newer editions.
-- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB at 4 editions of 45,000 passages: 1 to 5 s for a delete and `VACUUM`. Twelve mornings in a row kept `chunks` at 950 to 963 MB on disk once the window was full (180,000 passages, plus the free space the next load reuses), with each load taking 6 to 8.5 s.
+- It never runs after a failed paper step, refuses while an item is dated after today, and deletes nothing while fewer than 4 editions have papers.
+- It runs `VACUUM (ANALYZE)` after deleting: in 12 simulated mornings left to autovacuum, autovacuum never ran and `chunks` doubled (2,061 MB, 371,444 dead rows). On Saturday's edition it also rebuilds the table's indexes concurrently: the vote passages left on old index pages keep them from emptying, so the indexes grew 5 MB a day.
+- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB and 1 CPU, editions of 45,000 passages, 12 mornings of load then prune: loads 5.0 to 7.5 s, prunes 2 to 8 s (the rebuild 5 s; 81 s at 0.2 CPU). Once the window was full, `chunks` stayed between 919 and 996 MB on disk, back to 947 MB after each Saturday; the vote passages add about 4 MB an edition (1.5 GB a year).
 
 The other deletes are `index` and `load_posts` replacing one source's day when it is run again.
 
