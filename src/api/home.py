@@ -112,7 +112,7 @@ WHERE items.day = %s AND topic_id = ANY(%s)
 # (search.py's SQL).
 TAG_AREA_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
-SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
+SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::halfvec))
 FROM chunks c
 WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items WHERE day = %(day)s))
 GROUP BY c.item_id

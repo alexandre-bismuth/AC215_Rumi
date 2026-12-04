@@ -16,8 +16,6 @@ import psycopg
 import pytest
 import search
 import search_client
-from fastapi.testclient import TestClient
-from main import app
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -163,16 +161,6 @@ def test_the_detail_page_quotes_the_passage_closest_to_the_stored_profile(databa
 def passages_since(day: str) -> None:
     with connect() as conn:
         conn.execute(f"CREATE OR REPLACE VIEW passages_since AS SELECT '{day}'::date AS day")
-
-
-def test_a_day_whose_passages_are_gone_says_so(database):
-    passages_since("2026-10-09")  # 2026-10-08's items keep only their vote passages
-    client = TestClient(app)
-    response = client.post("/search", json={"q": "accents", "day": "2026-10-08"})
-    assert response.status_code == 404
-    assert response.json()["detail"].startswith("The passages of 2026-10-08 are no longer kept")
-    # A day with no items at all is simply empty.
-    assert client.post("/search", json={"q": "accents", "day": "2026-10-07"}).json() == []
 
 
 # Several days of 2,000 chunks each, with vectors as wide as index's (1024 half-precision numbers,

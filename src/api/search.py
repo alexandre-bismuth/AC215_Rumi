@@ -24,7 +24,7 @@ from pathlib import Path
 import google.auth
 import google.oauth2.credentials
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from psycopg.rows import dict_row
@@ -58,10 +58,6 @@ EMBED_MODEL = "{}@{}".format(
 # - The day's items as an array, not IN (SELECT ...): with two days loaded, the planner read every
 #   day's chunks for IN (34,000 blocks), and only the day's through chunks_item for the array
 #   (16,000). tests/integration/test_search_sql.py fails if a search reads more than its day.
-# - Not in two steps (the day's items closest by their item vector, then their chunks): keeping
-#   every paper the front page picks took 89% of the example day's items and 50 to 67% of two days
-#   of 450 (60 profiles), so no fixed share is safe; at those shares two steps were only about
-#   twice as fast (4 days inside 0.6 GB: 15-20 ms against 29 ms at 1 CPU, 102 against 194 at 0.2).
 SQL = """
 SELECT c.chunk_id, c.item_id, i.title, i.url,
        coalesce(i.details -> 'authors', '[]') AS authors,
@@ -77,13 +73,6 @@ LIMIT %(limit)s
 # The items whose passages are gone: those of the editions before the ones that keep all their
 # chunks (index's view passages_since). Each keeps one chunk, its vote passage, for votes only.
 PRUNED = "SELECT item_id FROM items WHERE day < (SELECT day FROM passages_since)"
-
-# Whether a day's items have lost their passages, by the edition's age (not by whether a chunk is
-# left: their vote passages are).
-PASSAGES_GONE_SQL = """
-SELECT EXISTS (SELECT FROM items WHERE day = %(day)s)
-       AND coalesce(%(day)s::date < (SELECT day FROM passages_since), false) AS gone
-"""
 
 router = APIRouter(dependencies=[Depends(get_current_user)])  # sign-in required, as elsewhere
 
@@ -216,18 +205,8 @@ def search(
 
 @router.post("/search")
 def search_route(request: SearchRequest) -> list[Result]:
-    """The chunks of one day's papers closest to the profile q, best first. 404 for a day whose
-    chunks are no longer kept, saying so."""
-    if request.day and passages_gone(request.day):
-        raise HTTPException(404, f"The passages of {request.day} are no longer kept: only the"
-                                 " newest editions keep theirs.")  # fmt: skip
+    """The chunks of one day's papers closest to the profile q, best first."""
     return search(request.q, request.limit, request.day)
-
-
-def passages_gone(day: date) -> bool:
-    """Whether the day's items have lost their passages (PASSAGES_GONE_SQL)."""
-    with connect() as conn:
-        return conn.execute(PASSAGES_GONE_SQL, {"day": day}).fetchone()["gone"]
 
 
 if __name__ == "__main__":

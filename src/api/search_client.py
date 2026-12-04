@@ -62,7 +62,7 @@ ORDER BY item_id, number
 
 # Each paper's best passage for a vector: for the papers a user's votes reorder.
 VOTED_SQL = """
-SELECT item_id, max(1 - (embedding <=> %s::vector))::float AS score
+SELECT item_id, max(1 - (embedding <=> %s::halfvec))::float AS score
 FROM chunks
 WHERE item_id = ANY(%s)
 GROUP BY item_id
