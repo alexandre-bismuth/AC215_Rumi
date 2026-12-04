@@ -9,8 +9,9 @@ Everything is created in its own schema, dropped at the end.
 """
 
 import os
-from datetime import date
+from datetime import date, timedelta
 
+import home
 import psycopg
 import pytest
 import search
@@ -40,9 +41,11 @@ CREATE TABLE chunks (
     item_id      text NOT NULL REFERENCES items,
     section_path text[] NOT NULL,
     text         text NOT NULL,
-    embedding    vector(3) NOT NULL,
+    embedding    halfvec(3) NOT NULL,
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
 );
+-- index's view: the oldest edition whose items keep all their chunks (NULL: every edition).
+CREATE VIEW passages_since AS SELECT NULL::date AS day;
 """
 
 # The profile's vector is [1, 0, 0]. c0001 points the same way, c0002 almost, c0003 and c0004 are
@@ -57,6 +60,14 @@ CHUNKS = [
     ("arxiv:0#c0001", [1, 0, 0], "Accent classification"),
 ]
 PROFILE = [1.0, 0.0, 0.0]
+
+
+def add_chunks(conn, chunks: list[tuple]) -> None:
+    for chunk_id, vector, text in chunks:
+        conn.execute(
+            "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
+            (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
+        )
 
 
 def connect() -> psycopg.Connection:
@@ -76,11 +87,7 @@ def database(monkeypatch):
                 "INSERT INTO items VALUES (%s, %s, 'A paper', %s, %s, '{\"authors\": [\"A. Author\"]}')",
                 (item_id, day, f"https://arxiv.org/abs/{item_id[6:]}", day),
             )
-        for chunk_id, vector, text in CHUNKS:
-            conn.execute(
-                "INSERT INTO chunks VALUES (%s, %s, %s, %s, %s)",
-                (chunk_id, chunk_id.split("#")[0], ["2 Method"], text, str(vector)),
-            )
+        add_chunks(conn, CHUNKS)
     monkeypatch.setattr(search, "embed_profile", lambda text: PROFILE)
     monkeypatch.setattr(search, "connect", connect)
     yield
@@ -93,7 +100,8 @@ def test_closest_chunks_come_first_with_their_cosine_similarity(database):
     assert [r.chunk_id for r in results] == [
         "arxiv:1#c0001", "arxiv:1#c0002", "arxiv:1#c0003", "arxiv:1#c0004"
     ]  # fmt: skip
-    assert [r.score for r in results] == pytest.approx([1, 0.9 / (0.82**0.5), 0, 0])
+    # Vectors are stored in half precision: scores agree to about 3 decimals.
+    assert [r.score for r in results] == pytest.approx([1, 0.9 / (0.82**0.5), 0, 0], abs=1e-3)
 
 
 def test_limit_cuts_the_list_and_results_carry_their_paper(database):
@@ -147,3 +155,61 @@ def test_the_detail_page_quotes_the_passage_closest_to_the_stored_profile(databa
         )
         assert closest("uid-old") is None  # its vector is from another model
         assert closest("uid-grace") is None  # no profile
+        passages_since("2026-10-10")  # arxiv:1's passages are gone: no reasons, though one is left
+        assert closest("uid-ada") is None
+
+
+def passages_since(day: str) -> None:
+    with connect() as conn:
+        conn.execute(f"CREATE OR REPLACE VIEW passages_since AS SELECT '{day}'::date AS day")
+
+
+# Several days of 2,000 chunks each, with vectors as wide as index's (1024 half-precision numbers,
+# kept in the row), so the planner weighs reading one day through chunks_item against reading the
+# table. With IN (SELECT ...), two days were enough for it to read every day's chunks.
+DAYS_SCHEMA = """
+DROP SCHEMA IF EXISTS blocks_test CASCADE;
+CREATE SCHEMA blocks_test;
+SET search_path = blocks_test, public;
+CREATE TABLE items (item_id text PRIMARY KEY, day date NOT NULL, title text NOT NULL,
+                    url text NOT NULL, published_at timestamptz NOT NULL, details jsonb,
+                    kind text NOT NULL DEFAULT 'paper', run_id text NOT NULL DEFAULT 'index-1');
+CREATE INDEX items_day ON items (day);
+CREATE TABLE chunks (chunk_id text PRIMARY KEY, item_id text NOT NULL REFERENCES items,
+                     ord int NOT NULL, section_path text[] NOT NULL, text text NOT NULL,
+                     embedding halfvec(1024) NOT NULL);
+ALTER TABLE chunks ALTER COLUMN embedding SET STORAGE PLAIN;
+CREATE INDEX chunks_item ON chunks (item_id);
+CREATE TABLE item_topics (topic_id text, item_id text, score real, PRIMARY KEY (topic_id, item_id));
+INSERT INTO items
+SELECT 'x:' || d || '.' || n, date '2026-11-01' + d, 'A paper', 'u', now(), '{}'
+FROM generate_series(1, DAYS) d, generate_series(1, 20) n;
+INSERT INTO chunks
+SELECT i.item_id || '#c' || k, i.item_id, k, '{}', 'text',
+       -- k in the WHERE makes it run for each row: one random vector per chunk
+       (SELECT array_agg(random()) FROM generate_series(1, 1024) WHERE k > 0)::halfvec(1024)
+FROM items i, generate_series(1, 100) k;
+ANALYZE items; ANALYZE chunks;
+"""
+
+
+def blocks(conn, query: str, params: dict) -> int:
+    """The blocks a query touched (read or found in memory), from EXPLAIN (ANALYZE, BUFFERS)."""
+    plan = conn.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchone()
+    top = plan["QUERY PLAN"][0]["Plan"]
+    return top.get("Shared Hit Blocks", 0) + top.get("Shared Read Blocks", 0)
+
+
+@pytest.mark.parametrize("days", [2, 4])
+def test_a_search_and_a_topic_read_one_days_chunks_whatever_the_days_loaded(days):
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute(DAYS_SCHEMA.replace("DAYS", str(days)))  # several statements: no parameters
+        query = "SELECT pg_relation_size('chunks') / current_setting('block_size')::int AS pages"
+        one_day = conn.execute(query).fetchone()["pages"] / days
+        vector = str([1.0] + [0.0] * 1023)
+        search_blocks = blocks(conn, search.SQL, {"vector": vector, "day": None, "limit": 50})
+        topic = {"topic": "t", "vector": vector, "day": date(2026, 11, 1) + timedelta(days=days),
+                 "run": "index-1", "keep": 50}  # fmt: skip
+        topic_blocks = blocks(conn, home.TAG_AREA_SQL, topic)
+        conn.execute("DROP SCHEMA blocks_test CASCADE")
+    assert search_blocks < 1.5 * one_day and topic_blocks < 1.5 * one_day

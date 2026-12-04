@@ -53,25 +53,27 @@ EMBED_MODEL = "{}@{}".format(
     os.environ.get("EMBED_MODEL_REVISION") or "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
 )
 
-# One day's chunks, closest first.
+# One day's chunks, closest first, every one compared exactly: there is no vector index (src/index).
 # - day: the requested one, or today: the newest edition that has papers (ranking.TODAY).
-# - <=> is cosine distance, so 1 - distance is the cosine similarity. At one day (~10k chunks)
-#   Postgres finds it faster to compare every chunk exactly (EXPLAIN shows a Seq Scan, ~30 ms)
-#   than to use the HNSW index on chunks.embedding; the index takes over as the table grows. With
-#   the index, the day filter applies after the approximate search, which could leave fewer chunks
-#   of that day than asked: search() turns on pgvector's iterative scan, which keeps searching
-#   until it has enough.
+# - <=> is cosine distance, so 1 - distance is the cosine similarity. Vectors are half precision.
+# - The day's items as an array, not IN (SELECT ...): with two days loaded, the planner read every
+#   day's chunks for IN (34,000 blocks), and only the day's through chunks_item for the array
+#   (16,000). tests/integration/test_search_sql.py fails if a search reads more than its day.
 SQL = f"""
 SELECT c.chunk_id, c.item_id, i.title, i.url,
        coalesce(i.details -> 'authors', '[]') AS authors,
        i.published_at, c.section_path, c.text,
-       (1 - (c.embedding <=> %(vector)s::vector))::float AS score
+       (1 - (c.embedding <=> %(vector)s::halfvec))::float AS score
 FROM chunks c JOIN items i USING (item_id)
-WHERE c.item_id IN (SELECT item_id FROM items
-                    WHERE day = coalesce(%(day)s::date, {ranking.TODAY}))
-ORDER BY c.embedding <=> %(vector)s::vector, c.chunk_id
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items
+                            WHERE day = coalesce(%(day)s::date, {ranking.TODAY})))
+ORDER BY c.embedding <=> %(vector)s::halfvec, c.chunk_id
 LIMIT %(limit)s
 """
+
+# The items whose passages are gone: those of the editions before the ones that keep all their
+# chunks (index's view passages_since). Each keeps one chunk, its vote passage, for votes only.
+PRUNED = "SELECT item_id FROM items WHERE day < (SELECT day FROM passages_since)"
 
 router = APIRouter(dependencies=[Depends(get_current_user)])  # sign-in required, as elsewhere
 
@@ -192,11 +194,6 @@ def search(
     embedded = time.perf_counter()
 
     with connect() as conn:
-        # When Postgres uses the HNSW index, it returns at most ef_search rows (default 40):
-        # raise it above CANDIDATES, the largest limit.
-        conn.execute("SET hnsw.ef_search = 100")
-        # And when the day filter leaves fewer, keep searching the index, in exact order.
-        conn.execute("SET hnsw.iterative_scan = strict_order")
         params = {"vector": str(vector), "day": day, "limit": limit}
         results = [Result(**row) for row in conn.execute(SQL, params)]
 

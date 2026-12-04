@@ -21,7 +21,7 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `GET /items/{id}` | One item (a paper or an announcement, id `<source>:<slug>`) for its page, as the front page shows it: its `headline` and `summary`, the user's `vote`, whether they `saved` it, and `why` it's here when it is one of their picks; or 404 | Done |
 | `POST /feedback` | A 👍/👎: `{"item_id": ..., "vote": "up" \| "down"}`, saved in Postgres; a new vote on a paper replaces the old | Done |
 | `DELETE /feedback/{id}` | Takes back the user's 👍/👎 on that paper (204) | Done |
-| `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`); none for a paper outside the index | Done |
+| `GET /items/{id}/related` | The same day's three papers closest to this one (`paper.py`), also once its passages are deleted; none for a paper outside the index | Done |
 | `GET /items/{id}/discussion` | The posts about the item from every source (Hacker News, Bluesky), most liked first, and Gemini's summary of how people reacted once written; `pending` when it can be written now. No posts: an empty list, never an error (`paper.py`) | Done |
 | `POST /items/{id}/discussion` | Writes that summary, once per set of posts, charged to the platform, then answers as GET | Done |
 | `GET /chat/{id}`, `POST /chat/{id}`, … | The paper chat ([Paper chat](#paper-chat-chatpy)) | Done |
@@ -128,7 +128,11 @@ The frontend sends the user's Firebase ID token as `Authorization: Bearer <token
 ## How `/search` works (`search.py`, Retrieval)
 
 1. **Embed the user's profile** on the GPU service ([`embed`](../embed/README.md)) with the same model as the chunks, plus the instruction the model was trained with ("Given a researcher's profile, retrieve papers they would want to read"). The first request after the service has scaled to zero waits ~45 s for it to wake; later ones took 0.2–0.7 s in our runs.
-2. **Find the closest chunks in Postgres** over one pipeline day's papers (today, the newest edition that has papers, as `/context-search` uses, unless the request gives `day`): cosine distance, HNSW index. `score` is the cosine similarity.
+2. **Find the closest chunks in Postgres** over one pipeline day's papers (today, the newest edition that has papers, as `/context-search` uses, unless the request gives `day`): every chunk of the day compared exactly, cosine distance on half-precision vectors, no vector index. `score` is the cosine similarity.
+   - **Not in two steps** (the papers closest by their item vector, then their chunks), measured and dropped:
+     - Measured: to keep every paper the front page picks, the first step had to keep 100 of the example day's 112 papers, and 225 and 300 of two days of 450 (60 profiles).
+     - It would have saved under half: 15-20 ms against 29 ms warm at 1 CPU, 102 against 194 ms at 0.2 CPU (4 days inside 600 MB).
+     - Dropped: no fixed number is safe, and an exact search of one day is simpler, loses nothing and is fast enough.
 
 **Why vector only:** until MS3, a keyword search (any of the query's words, Postgres full-text search) was fused in with reciprocal rank fusion. On 556 held-out Scholar Inbox users, it ranked their papers worse: NDCG@5 0.856 with it, 0.869 without (paired 95% interval of the gain +0.005 to +0.023). A profile is a paragraph, and matching any of its words finds papers that share common ones. Either instruction, Qwen3's default or the training one, scored the same; we use the training one, which fine-tuned models need.
 
@@ -270,7 +274,7 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `chat.py`: the paper chat: its routes, tables, prompts and daily limit (above).
 - `llm.py`: every Gemini call of the app's features: the model of each use, the gate and the charge ([Gemini invites](#gemini-invites-invitespy)).
 - `invites.py`: who may use Gemini, the requests and their approval, and each user's credit (above).
-- `paper.py`: related papers, from the average of each paper's chunk vectors; the discussion and its summary, kept in `item_discussions` with the ids of the posts it was written from.
+- `paper.py`: related papers, from their item vectors (the average of each paper's chunk vectors, stored by `index`); the discussion and its summary, kept in `item_discussions` with the ids of the posts it was written from.
 - `grep_search.py`: agentic grep search, for comparison only (not a route): Gemini never sees the papers and finds them with `grep` and `read` tools, as a coding agent searches a repository.
 - `compare_retrieval.py`: compares `/search`, `/context-search` and `grep_search` on held-out Scholar Inbox users, at a chosen number of papers per user (how to run it: its docstring).
 - `ranking.py`: what today is, the days the front page covers, and the hot score: every weight and threshold in one place ([below](#the-front-page-over-several-days-rankingpy)).

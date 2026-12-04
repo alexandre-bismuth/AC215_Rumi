@@ -149,11 +149,13 @@ WHERE i.item_id = ANY(%(ids)s) AND i.day = ANY(%(days)s)
 TAGGED_SQL = "INSERT INTO topic_runs VALUES (%(topic)s, %(day)s, %(run)s) ON CONFLICT DO NOTHING"
 
 # An area against one load's items: each item's closest chunk, the TOPIC_KEEP closest items.
+# The load's items as an array: the planner then reads their chunks only, never every day's
+# (search.py's SQL).
 TAG_AREA_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
-SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::vector))
-FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s AND i.run_id = %(run)s
+SELECT %(topic)s, c.item_id, max(1 - (c.embedding <=> %(vector)s::halfvec))
+FROM chunks c
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items WHERE day = %(day)s AND run_id = %(run)s))
 GROUP BY c.item_id
 ORDER BY 3 DESC
 LIMIT %(keep)s
@@ -170,8 +172,9 @@ ON CONFLICT DO NOTHING
 TAG_LAB_SQL = """
 INSERT INTO item_topics (topic_id, item_id, score)
 SELECT DISTINCT %(topic)s, c.item_id, 1
-FROM chunks c JOIN items i USING (item_id)
-WHERE i.day = %(day)s AND i.run_id = %(run)s AND c.ord = 0
+FROM chunks c
+WHERE c.item_id = ANY(ARRAY(SELECT item_id FROM items WHERE day = %(day)s AND run_id = %(run)s))
+  AND c.ord = 0
   AND c.tsv @@ ANY(ARRAY(SELECT phraseto_tsquery('english', n) FROM unnest(%(names)s::text[]) n))
 ON CONFLICT DO NOTHING
 """

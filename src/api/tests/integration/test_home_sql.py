@@ -46,10 +46,12 @@ CREATE TABLE chunks (
     item_id   text NOT NULL REFERENCES items ON DELETE CASCADE,
     ord       int NOT NULL,
     text      text NOT NULL,
-    embedding vector(3) NOT NULL,
+    embedding halfvec(3) NOT NULL,
     tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
     section_path text[] NOT NULL DEFAULT '{}'  -- for the item page's closest passage
 );
+-- index's view: the oldest edition whose items keep all their chunks (NULL: every edition).
+CREATE VIEW passages_since AS SELECT NULL::date AS day;
 """
 # Lane A's tables, with the columns home.py reads: replacing the real ones, if the API's startup
 # made them, so these tests don't depend on lane A's catalog.

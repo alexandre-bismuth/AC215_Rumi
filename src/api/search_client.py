@@ -66,18 +66,18 @@ ORDER BY item_id, number
 
 # Each paper's best passage for a vector: for the papers a user's votes reorder.
 VOTED_SQL = """
-SELECT item_id, max(1 - (embedding <=> %s::vector))::float AS score
+SELECT item_id, max(1 - (embedding <=> %s::halfvec))::float AS score
 FROM chunks
 WHERE item_id = ANY(%s)
 GROUP BY item_id
 """
 
 # The paper's passage closest to the user's stored profile vector, for the detail page's reasons:
-# the passage the front page quoted, without searching again.
-CLOSEST_SQL = """
+# the passage the front page quoted, without searching again. None once its passages are gone.
+CLOSEST_SQL = f"""
 SELECT c.section_path, c.text, (1 - (c.embedding <=> p.embedding))::float AS score
 FROM chunks c JOIN profiles p ON p.user_id = %s AND p.embedding_model = %s
-WHERE c.item_id = %s
+WHERE c.item_id = %s AND c.item_id NOT IN ({retrieval.PRUNED})
 ORDER BY c.embedding <=> p.embedding
 LIMIT 1
 """
@@ -182,10 +182,10 @@ def _window_hot() -> tuple[ranking.Days, dict[str, tuple[date, float]]]:
 # Each item's passage closest to a vector, with its similarity.
 BEST_PASSAGE_SQL = """
 SELECT DISTINCT ON (item_id) item_id, section_path, text,
-       (1 - (embedding <=> %(vector)s::vector))::float AS score
+       (1 - (embedding <=> %(vector)s::halfvec))::float AS score
 FROM chunks
 WHERE item_id = ANY(%(ids)s)
-ORDER BY item_id, embedding <=> %(vector)s::vector
+ORDER BY item_id, embedding <=> %(vector)s::halfvec
 """
 
 

@@ -96,9 +96,14 @@ def ask(text="What is new here?", mode="paper", **body):
     return response, events
 
 
-def add_chunks(db, rows):
-    """A minimal chunks table in the test schema, holding the given (section_path, text) rows."""
+def add_chunks(db, rows, since=None):
+    """A minimal chunks table in the test schema, holding the given (section_path, text) rows of
+    a paper of 2026-10-09, and index's view of the oldest edition that keeps its chunks."""
     db.execute("CREATE TABLE chunks (item_id text, ord int, section_path text[], text text)")
+    db.execute("CREATE TABLE items (item_id text, day date, title text)")
+    db.execute("INSERT INTO items VALUES (%s, '2026-10-09', 'Qwen3 Embedding')", (PAPER,))
+    day = f"'{since}'" if since else "NULL"  # a view takes no query parameters
+    db.execute(f"CREATE VIEW passages_since AS SELECT {day}::date AS day")
     for ord, (path, text) in enumerate(rows):
         db.execute("INSERT INTO chunks VALUES (%s, %s, %s, %s)", (PAPER, ord, path, text))
 
@@ -315,22 +320,21 @@ def test_delete_user_removes_the_users_chats_and_only_theirs(db, gemini):
 
 
 def test_related_papers_are_the_closest_of_the_same_day(db):
+    # Item vectors as index stores them: one per item and model, kept when the chunks are deleted.
     db.execute("CREATE TABLE items (item_id text, day date, title text)")
-    db.execute("CREATE TABLE chunks (item_id text, ord int, section_path text[], text text, "
-               "embedding vector(2))")  # fmt: skip
+    db.execute("CREATE TABLE item_vectors (item_id text, model text, day date, "
+               "embedding halfvec(2))")  # fmt: skip
     papers = [
-        ("a", "2026-10-09", "This paper", [[1, 0], [1, 0.2]]),
-        ("b", "2026-10-09", "Close", [[1, 0.1]]),
-        ("c", "2026-10-09", "Far", [[0, 1]]),
-        ("d", "2026-10-08", "Another day", [[1, 0.1]]),
-        ("e", "2026-10-09", "No text", [[1, 0.1]]),
+        ("a", "2026-10-09", "This paper", [1, 0.1], search.EMBED_MODEL),
+        ("b", "2026-10-09", "Close", [1, 0.1], search.EMBED_MODEL),
+        ("c", "2026-10-09", "Far", [0, 1], search.EMBED_MODEL),
+        ("d", "2026-10-08", "Another day", [1, 0.1], search.EMBED_MODEL),
+        ("e", "2026-10-09", "Another model", [1, 0.1], "an older model"),
     ]
-    for item_id, day, title, vectors in papers:
+    for item_id, day, title, vector, model in papers:
         db.execute("INSERT INTO items VALUES (%s, %s, %s)", (item_id, day, title))
-        text = chat.PLACEHOLDER + "." if item_id == "e" else "text"
-        for ord, vector in enumerate(vectors):
-            db.execute("INSERT INTO chunks VALUES (%s, %s, '{}', %s, %s)",
-                       (item_id, ord, text, str(vector)))  # fmt: skip
+        db.execute("INSERT INTO item_vectors VALUES (%s, %s, %s, %s)",
+                   (item_id, model, day, str(vector)))  # fmt: skip
     assert client.get("/items/a/related").json() == [{"id": "b", "title": "Close"}]
     assert client.get("/items/unknown/related").json() == []
 
@@ -362,3 +366,10 @@ def test_an_announcements_fallback_questions_name_it(db, gemini, monkeypatch):
     monkeypatch.setattr(llm, "generate", down)
     questions = client.get(f"/chat/{NEWS}/suggestions", params={"mode": "paper"}).json()
     assert questions[0] == "What problem does this announcement solve?"
+
+
+def test_a_paper_whose_passages_are_gone_is_read_from_its_abstract(db, gemini):
+    # Older than the editions that keep their chunks: only its vote passage is left, for votes.
+    add_chunks(db, [(["1 Introduction"], "We train embeddings.")], since="2026-11-30")
+    state = client.get(f"/chat/{PAPER}").json()
+    assert state["sections"] == [] and state["paper"]["using"][0] == "This paper, abstract only"
