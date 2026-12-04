@@ -32,8 +32,8 @@ APP_URL = app_routes.APP_URL  # where links point
 # Resend's free plan sends 100 emails a day: a run takes half at most, so one run can't spend the
 # whole day's.
 PER_RUN = 50
-# Seconds: no new reader after this. A reader's email takes up to ~1.5 min more (a search per
-# edition, up to 6 at 10 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).
+# Seconds: no new reader after this. A reader's email takes up to ~1.7 min more (a search per
+# edition, up to 7 at 10 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).
 STOP_AFTER = 7 * 60
 # A reader sent this recently already had this send day's email: Monday's and Friday's are 3 days
 # apart or more, and a local day lasts 25 hours at most.

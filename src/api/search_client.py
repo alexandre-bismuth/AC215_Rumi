@@ -268,13 +268,15 @@ def _live_front(query: str, user_id: str, limit: int):
     return window, _picks(best, user_id, vector, hot, window.today, ended, limit)
 
 
-# The editions an email covers: those after the newest one the reader's last email covered (any,
-# for a first one) up to `through`, that still have their passages (index's view passages_since):
-# the newest 4 with papers at most, and the editions without papers between and after them.
+# The editions an email covers: those after the newest one the reader's last email covered, up to
+# `through`, a week at most (a reader back after weeks gets the last week, and a run stays short).
+# A first email gets those that keep all their passages (index's view passages_since: the newest
+# 4 with papers, and those without papers between and after them). An older edition keeps one
+# passage per item, its abstract (index --prune): its items are searched and ranked on that.
 EDITIONS_SQL = """
 SELECT DISTINCT day FROM items
-WHERE day > coalesce(%(after)s::date, '-infinity') AND day <= %(through)s
-  AND day >= coalesce((SELECT day FROM passages_since), '-infinity')
+WHERE day > coalesce(%(after)s::date, (SELECT day - 1 FROM passages_since), '-infinity')
+  AND day > %(through)s::date - 7 AND day <= %(through)s
 ORDER BY day
 """
 # The editions the reader's next email would cover now: after their last one's, up to the newest

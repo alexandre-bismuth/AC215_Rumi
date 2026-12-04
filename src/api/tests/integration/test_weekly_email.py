@@ -470,19 +470,58 @@ def test_each_edition_is_in_one_email_ranked_by_relevance_whatever_its_day(week)
     ]
 
 
-def test_around_the_load_an_edition_can_lose_its_passages_before_the_next_email(week):
-    """A reader at 9:30 in New York, while the edition loads (9:25 to 9:45): Monday's email went
-    before Monday's load, Friday's after Friday's. Five editions with papers came between, and
-    only 4 keep their passages: Monday's edition is in neither email."""
+def prune(db) -> None:
+    """index --prune: items older than the newest 4 editions with papers keep their abstract only."""
+    db.execute("DELETE FROM chunks WHERE NOT vote_passage AND item_id IN "
+               "(SELECT item_id FROM items WHERE day < (SELECT day FROM passages_since))")  # fmt: skip
+
+
+def test_an_edition_pruned_between_two_emails_is_ranked_on_its_abstracts(week):
+    """A reader at 9:30 in New York, while the edition loads (9:25 to 9:45): Monday's email goes
+    before Monday's load, Friday's after Friday's. Five editions with papers come between, and
+    Monday's has kept only its abstracts: it is in Friday's email, ranked on them (third), not on
+    the closer passage it had (first)."""
     add_reader(week, "mid", "America/New_York", at="09:30")
     resend = Resend()
     load(week, "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
     run(MONDAY + timedelta(hours=1), resend)
-    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
+    load(week, "2026-12-07")
+    week.execute("UPDATE chunks SET embedding = '[1, 0.25, 0]' WHERE chunk_id = 'arxiv:1207#c0'")
+    week.execute("INSERT INTO chunks VALUES ('arxiv:1207#c1', 'arxiv:1207', 1, '{Results}', "
+                 "'Text.', '[1, 0, 0]', false)")  # fmt: skip
+    load(week, "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
+    prune(week)
     run(FRIDAY + timedelta(hours=1), resend)
     assert [ids for _, ids in emails(resend)] == [
         ["arxiv:1204", "arxiv:1201", "arxiv:1202", "arxiv:1203"],
-        ["arxiv:1211", "arxiv:1209", "arxiv:1210", "arxiv:1208"],  # not arxiv:1207
+        ["arxiv:1211", "arxiv:1209", "arxiv:1207", "arxiv:1210", "arxiv:1208"],
+    ]
+
+
+def test_a_friday_send_failed_before_the_load_and_retried_after_it_loses_nothing(week):
+    add_reader(week, "ny", "America/New_York")
+    load(week, "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
+    run(MONDAY, Resend())
+    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10")
+    assert run(FRIDAY, Resend((500, {"name": "application_error"}))) == 1
+    load(week, "2026-12-11")
+    prune(week)  # Monday's edition keeps its abstracts only
+    resend = Resend()
+    run(FRIDAY + timedelta(hours=1, minutes=15), resend)  # 9:45, after Friday's load
+    assert emails(resend) == [
+        ("ny", ["arxiv:1207", "arxiv:1211", "arxiv:1209", "arxiv:1210", "arxiv:1208"])
+    ]
+
+
+def test_an_email_after_weeks_covers_a_week_at_most(week):
+    add_reader(week, "ny", "America/New_York")
+    load(week, "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
+    load(week, "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10")
+    week.execute("UPDATE profiles SET last_email_edition = '2026-11-13'")
+    resend = Resend()
+    run(FRIDAY, resend)  # the week before Thursday 12/10: from Friday 12/04
+    assert emails(resend) == [
+        ("ny", ["arxiv:1207", "arxiv:1204", "arxiv:1209", "arxiv:1210", "arxiv:1208"])
     ]
 
 
