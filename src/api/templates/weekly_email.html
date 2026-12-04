@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- The weekly email, sent on the day and at the time the user chose (me.py), in their time zone. Email clients ignore most CSS,
-     so styles are inline and the layout is a single 600 px column. Math is plain text
+<!-- The weekly email, sent on the day and at the time the user chose (me.py), in their time zone (weekly_email.py).
+     Email clients ignore most CSS, so styles are inline and the layout is a single 600 px column. Math is plain text
      (plain_math in app_routes.py): email clients can't render LaTeX. -->
 <html lang="en">
 <body style="margin:0;padding:24px;background:#f1f4f9;font-family:Helvetica,Arial,sans-serif;color:#1f2937">
@@ -9,25 +9,21 @@
   </div>
   <div style="max-width:600px;margin:0 auto;background:#ffffff;padding:32px">
     <h1 style="font-family:Georgia,serif;font-size:24px;margin:0 0 4px">Your week in research</h1>
-    <p style="margin:0 0 24px;color:#6b7280">Your best papers from the past week.</p>
+    <p style="margin:0 0 24px;color:#6b7280">Your top picks on Rumi’s front page today.</p>
 
-    {% for heading, items in sections %}
-      {% if items %}
-        <p style="margin:24px 0 8px;font-size:15px;font-weight:bold;color:#1f2937">{{ heading }}</p>
-        {% for item in items %}
-          <div style="border-top:1px solid #e5e7eb;padding:16px 0">
-            {# "arXiv cs.CL, 2506.05176" for a paper from arXiv; "OpenAI announcement" for others. #}
-            <p style="margin:0;font-size:12px;color:#6b7280">{% if item.source == "arxiv" %}arXiv {{ item.category }}, {{ item.id | replace("arxiv:", "") }}{% else %}{{ item.source_name }} {{ item.kind }}{% endif %}</p>
-            <p style="margin:4px 0;font-family:Georgia,serif;font-size:17px;font-weight:bold">{{ item.title | plain_math }}</p>
-            <p style="margin:4px 0;color:#374151">{{ (item.reason_short or item.summary) | plain_math }}</p>
-            <a href="{{ app_url }}{{ item.id | item_path }}" target="_blank" rel="noopener noreferrer" style="color:#0f1216;font-weight:bold">Read in Rumi</a>
-          </div>
-        {% endfor %}
-      {% endif %}
+    {% for item in items %}
+      <div style="border-top:1px solid #e5e7eb;padding:16px 0">
+        {# "arXiv cs.CL, 2506.05176" for a paper from arXiv; "OpenAI announcement" for others. #}
+        <p style="margin:0;font-size:12px;color:#6b7280">{% if item.source == "arxiv" %}arXiv {{ item.category }}, {{ item.id | replace("arxiv:", "") }}{% else %}{{ item.source_name }} {{ item.kind }}{% endif %}</p>
+        <p style="margin:4px 0;font-family:Georgia,serif;font-size:17px;font-weight:bold">{{ item.headline | plain_math }}</p>
+        <p style="margin:4px 0;color:#374151">{{ item.summary | plain_math }}</p>
+        <a href="{{ app_url }}{{ item.id | item_path }}" target="_blank" rel="noopener noreferrer" style="color:#0f1216;font-weight:bold">Read in Rumi</a>
+      </div>
     {% endfor %}
 
     <p style="margin:32px 0 0;font-size:13px;color:#6b7280;text-align:center">
-      You get this because you turned on the weekly email. <a href="{{ app_url }}/account#email" target="_blank" rel="noopener noreferrer" style="color:#6b7280">Turn it off</a>
+      You get this because you turned on the weekly email.
+      {% if unsubscribe_url %}<a href="{{ unsubscribe_url }}" target="_blank" rel="noopener noreferrer" style="color:#6b7280">Unsubscribe</a> or <a href="{{ app_url }}/account#email" target="_blank" rel="noopener noreferrer" style="color:#6b7280">change the day</a>{% else %}<a href="{{ app_url }}/account#email" target="_blank" rel="noopener noreferrer" style="color:#6b7280">Turn it off</a>{% endif %}
     </p>
   </div>
 </body>

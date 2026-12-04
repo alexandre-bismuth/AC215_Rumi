@@ -205,5 +205,39 @@
       "mimeType": "text/markdown",
       "content": "A user asked for the Gemini features, which are invite-only. One email an hour at most, however many asked.\n\n1. An admin (a Firebase uid in the repository variable `ADMIN_UIDS`) opens the site's `/admin` page and approves or declines each waiting request. Approving gives that user $10 of Gemini, paid by us.\n2. The same page shows what each user has spent: mind the MS4 cap (ADR 0036) before approving many."
     }
+  },
+  {
+    "displayName": "Rumi: weekly email run failed",
+    "severity": "ERROR",
+    "combiner": "OR",
+    "conditions": [
+      {
+        "displayName": "A run of the weekly-email job ended without succeeding",
+        "conditionThreshold": {
+          "filter": "resource.type=\"cloud_run_job\" AND resource.label.job_name=\"weekly-email\" AND metric.type=\"run.googleapis.com/job/completed_execution_count\" AND metric.label.result!=\"succeeded\"",
+          "aggregations": [
+            {
+              "alignmentPeriod": "900s",
+              "perSeriesAligner": "ALIGN_SUM",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ],
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 0,
+          "duration": "0s",
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "alertStrategy": {
+      "autoClose": "3600s"
+    },
+    "documentation": {
+      "subject": "Rumi: a weekly email run failed",
+      "mimeType": "text/markdown",
+      "content": "A run of the job `weekly-email` failed: an email due was not sent (Resend refused it, its limit was reached, or the run crashed). Readers not sent stay due: the next run, 15 minutes later, tries again until their day ends.\n\n1. What failed (counts and user ids only): `gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=weekly-email AND severity>=WARNING' --project rumi-ac215 --freshness 1h`\n2. `429 daily_quota_exceeded`: Resend's free plan sends 100 a day; the rest goes out after midnight UTC if the readers' day isn't over.\n3. `401` or `403`: the key in the secret `rumi-resend-api-key` is wrong or revoked, or the domain isn't verified (Resend > Domains).\n4. Many runs failing: pause it with `gcloud scheduler jobs pause weekly-email --location us-east4 --project rumi-ac215`, and say so in the team chat."
+    }
   }
 ]

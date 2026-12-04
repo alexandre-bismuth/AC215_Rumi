@@ -113,14 +113,6 @@ class Profile(BaseModel):
         return name
 
 
-class Digest(BaseModel):
-    """Today's papers, in the digest's two sections. No paper is in both."""
-
-    date: str  # ISO date of the papers
-    must_see: list[Item]
-    relevant: list[Item]
-
-
 class Feedback(BaseModel):
     """A 👍 or 👎 on one paper."""
 

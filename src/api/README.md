@@ -28,6 +28,7 @@ The Rumi API: [FastAPI](https://fastapi.tiangolo.com/) on port **9000**. The fro
 | `GET /gemini`, `POST /gemini/request` | The user's access to the Gemini features, which are invite-only: `state` (`none`, `requested`, `on`, `used_up`, `declined`), the `credit` granted and the dollars `left`; for an admin, also `admin: true` and the requests `pending`. A request is made once ([Gemini invites](#gemini-invites-invitespy)) | Done |
 | `GET /admin/gemini`, `POST /admin/gemini/{uid}` with `{"decision": "approve"}` | Admins only (403 otherwise): every request, waiting ones first, with what each user has spent; approve (with `GEMINI_CREDIT` dollars) a waiting or declined one, or decline a waiting one (409 otherwise) | Done |
 | `GET /email/preview` | The weekly email as HTML (`templates/weekly_email.html`), for the in-app preview. Its math is plain text ("α-divergence"): email clients can't render LaTeX | Done |
+| `POST /email/unsubscribe` | The email's unsubscribe link, with no sign-in: turns off the email of the reader whose token is sent; an unknown token gets the same 204 ([Weekly email](#weekly-email-weekly_emailpy)) | Done |
 
 `/me`, `/gemini`, `/admin`, `/profile`, `/digest`, `/saved`, `/search/papers`, `/items`, `/feedback` and `/email/preview` act for the signed-in user; `/search` and `/context-search` also need a sign-in ([Sign-in](#sign-in-userspy)).
 
@@ -198,8 +199,9 @@ When it starts, the API creates three tables in its Postgres, if they don't exis
 | `weekly_email` | boolean | Weekly email opt-in (default false) |
 | `email_day`, `email_time` | text, time | When it is sent: `monday` to `sunday` (default `monday`), on the hour or half hour (default `08:30`) |
 | `timezone` | text | IANA name, e.g. `America/New_York` (default `UTC`); the API refuses unknown names |
+| `unsubscribe_token` | text, unique, nullable | The random token in the user's unsubscribe link, made with their first weekly email |
 
-`me.py` adds the last four columns at startup, once, copying each user's choices from `profiles`, whose own `weekly_email` and `timezone` are no longer read. `DELETE /me` deletes the row last, with the user's profile and votes.
+`me.py` adds `weekly_email`, `email_day`, `email_time` and `timezone` at startup, once, copying each user's choices from `profiles`, whose own `weekly_email` and `timezone` are no longer read. `DELETE /me` deletes the row last, with the user's profile and votes.
 
 **`profiles`**: at most one per user, deleted with the user.
 
@@ -228,6 +230,24 @@ When it starts, the API creates three tables in its Postgres, if they don't exis
 A new vote on the same paper replaces the old vote and its time (`INSERT ... ON CONFLICT (user_id, item_id) DO UPDATE`, in `accounts.py`), so the table holds one training label per user and paper, ordered by `voted_at`; `score` and `comment` are kept. The API doesn't set them yet.
 
 **Votes in the ranking** (ADR 0043, from Jackson's offline test): the front page reorders the papers that pass the cutoff by the profile's vector moved toward the papers the user liked and away from those they disliked, `normalise(q + 4·mean(liked) − 0.5·mean(disliked))`. A paper's vector is its Abstract chunk, else its first chunk. Only votes since the interests last changed count. The cutoff stays on the profile alone, so votes never change how many papers show (`search_client._by_votes`, `accounts.with_votes`).
+
+## Weekly email (`weekly_email.py`)
+
+A Cloud Run job, `weekly-email`, runs `python weekly_email.py` on the API's image every 15 minutes, every day (`email_job.py` declares it and its Cloud Scheduler schedule). Each run:
+
+- **Who:** readers with the weekly email on whose chosen day it is in their time zone, at or past their chosen time, with a profile vector from the current model, and nothing sent in the last 6 days nor in the same week (Monday to Sunday, their time: a reader who moves Monday to Sunday waits a week). After their day ends they are not due: nothing is sent late. A time zone Postgres doesn't know counts as UTC. Never-sent readers come first, then the longest waiting.
+- **Never twice:** each reader is claimed first (`profiles.last_email_at`, compare and set), so of two runs at once only one sends. A failed send gives the claim back: a later run tries again the same day. An email Resend refuses (a 4xx, such as a bad address) is not tried again that week. Any error affects that reader only. Resend also gets the same `Idempotency-Key` for the same reader and day.
+- **What:** the first 5 picks of the reader's front page at that moment, with the headlines and summaries already written, else the title and the abstract's first sentence. No Gemini call is made for the email. Nothing is sent when the newest edition is over a week old, or the reader's page is empty. The front page covers the last 4 editions, and the database keeps passages for those only, so a Monday email shows Friday to Monday's items, not the whole week's.
+- **How:** Resend's HTTP API (`POST /emails`), HTML and plain text, with `List-Unsubscribe` and `List-Unsubscribe-Post` (one click). At most 50 emails a run (the free plan sends 100 a day), and no new reader after 8 minutes (the job's limit is 10); the rest wait for the next run. A `429`, `401` or `403`, or a refused sender, ends the run: the account's problem, not a reader's.
+- **Without `RESEND_API_KEY`:** a dry run. It logs who would get one (user ids) and writes nothing. With a key, it refuses to start unless `SEARCH_MODE=live` (mock mode would send the example papers).
+- **Logs:** counts, user ids and error names only, never an address, a token or Resend's message. A run that did not send an email due exits 1: an alert ("Rumi: weekly email run failed", `src/monitoring`).
+
+The unsubscribe link (`/unsubscribe?token=…` on the frontend) shows one button; mail clients' one-click post goes to `/unsubscribe/one-click`. Both call `POST /email/unsubscribe`. The account page turns the email back on.
+
+```bash
+python weekly_email.py --now 2026-12-07T13:30:00+00:00   # a run as if it were then (no key: dry run)
+python3 email_job.py --tag <commit> --schedule --dry-run   # the gcloud commands for the job and its schedule
+```
 
 ## Paper chat (`chat.py`)
 
@@ -266,6 +286,7 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 - `main.py`: creates the app, creates the accounts tables at startup, plugs in each router (one `include_router` line per router), turns "a service is down" errors (embed, Gemini, their keys, the database) into 503s with a plain message (the error itself is logged), and serves it on `$PORT` (9000 by default).
 - `app_routes.py`: the app's routes. They keep profiles and 👍/👎 in the accounts tables, through `accounts.py`.
 - `templates/weekly_email.html`: the weekly email (Jinja), with inline styles because email clients ignore most CSS.
+- `weekly_email.py`: sends the weekly email; `email_job.py`: its Cloud Run job and schedule ([Weekly email](#weekly-email-weekly_emailpy)).
 - `models.py`: the shapes sent to the frontend (`Item`, `Figure`, `User`): what the screens show, not the pipeline's records. Also each source's name as shown (`SOURCE_NAMES`, "arXiv", "OpenAI"; a source not listed shows as its id). In live mode, `search_client.py` fills them from the `items` table, and each paper's first 3 figures from the `figures` table (none if the database has no such table yet, as the example day); the API reads the database, not the pipeline's files, so it doesn't depend on `rumi_common`.
 - `users.py`: who is calling: checks the Firebase sign-in, or returns the development user where sign-in is optional ([Sign-in](#sign-in-userspy)).
 - `accounts.py`: the accounts tables (above), the function that creates them, and those that save and read profiles and votes.
@@ -294,6 +315,8 @@ Tables, created at startup: `gemini_access` (one row per user who asked: email a
 | `EMBED_MODEL`, `EMBED_MODEL_REVISION` | `Qwen/Qwen3-Embedding-0.6B`, `97b0c614…` | The model and revision `embed` serves, as `embed` and `index` read them: a profile's stored vector from another one is computed again |
 | `PORT` | `9000` | The port the API serves on; Cloud Run sets it |
 | `APP_URL` | `http://localhost:3000` | Where the weekly email's links point |
+| `RESEND_API_KEY` | none | Resend's key, for `weekly_email.py` only (the job's secret `rumi-resend-api-key`). Without it, a dry run |
+| `EMAIL_FROM` | `Rumi <weekly@mail.getrumi.me>` | The weekly email's sender |
 | `GOOGLE_APPLICATION_CREDENTIALS` | none | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`); outside Docker, your own login (`gcloud auth application-default login`); on Cloud Run, unset: the service's own account |
 | `ADMIN_UIDS` | none | The admins' Firebase uids, comma-separated: they approve Gemini requests on `/admin`. `docker-compose.yml` sets `dev-user`; on Cloud Run, the repository variable `ADMIN_UIDS` (`deploy-app.yml`) |
 | `GEMINI_CREDIT` | `10` | Dollars of Gemini an approved user gets |
