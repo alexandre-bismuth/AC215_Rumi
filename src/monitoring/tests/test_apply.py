@@ -42,7 +42,9 @@ def test_every_alert_fits_monitorings_limits():
         for condition in policy["conditions"]:
             for kind in ["conditionThreshold", "conditionAbsent"]:
                 c = condition.get(kind, {})
-                window = max([int(a["alignmentPeriod"][:-1]) for a in c.get("aggregations", [])] or [0])
+                window = max(
+                    [int(a["alignmentPeriod"][:-1]) for a in c.get("aggregations", [])] or [0]
+                )
                 duration = int(c.get("duration", "0s")[:-1])
                 assert window <= 25 * 3600 and duration % 60 == 0, policy["displayName"]
                 if kind == "conditionAbsent":
