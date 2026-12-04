@@ -8,6 +8,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import ChatPanel from "@/components/chat/Chat";
+import Discussion from "@/components/home/Discussion";
 import MathText from "@/components/MathText";
 import MoreLess from "@/components/home/MoreLess";
 import SaveButton from "@/components/home/SaveButton";
@@ -129,6 +130,8 @@ export default async function ItemPage({ params }) {
               <p className="mt-2"><MathText text={item.abstract} /></p>
             </details>
           </section>
+
+          <Discussion itemId={item.id} />
 
           {related?.length > 0 && (
             <section aria-labelledby="related" className="flex flex-col">
