@@ -30,7 +30,7 @@ RESEND_URL = os.environ.get("RESEND_URL", "https://api.resend.com")  # tests poi
 SENDER = os.environ.get("EMAIL_FROM", "Rumi <weekly@mail.getrumi.me>")
 APP_URL = app_routes.APP_URL  # where links point
 # Resend's free plan sends 100 emails a day: a run takes half at most, so one run can't spend the
-# whole day's, and it ends well inside the job's time limit (~1 s a reader).
+# whole day's.
 PER_RUN = 50
 # Seconds: no new reader after this. A reader's email takes up to ~1.5 min more (a search per
 # edition, up to 6 at 10 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).

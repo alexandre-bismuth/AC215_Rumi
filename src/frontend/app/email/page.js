@@ -1,6 +1,7 @@
-// URL: /email — the email of Mondays and Fridays, as it will look. The API renders its HTML (GET /email/preview, a
-// Jinja template); this page shows it in an <iframe> at an email's width, so the email's own
-// styles don't mix with the app's. While the API answers, Next.js shows email/loading.js.
+// URL: /email — the email of Mondays and Fridays, as it will look. The API renders its HTML (GET
+// /email/preview, a Jinja template); this page shows it in an <iframe> at an email's width, so the
+// email's own styles don't mix with the app's. While the API answers, Next.js shows
+// email/loading.js.
 import Link from "next/link";
 import { timeLabel } from "@/components/account/schedule";
 import { Notice, Page, PageTitle } from "@/components/ui";
