@@ -89,6 +89,7 @@ def test_remote_embedding_sends_requests_of_at_most_256_documents_and_keeps_thei
     assert [len(r["texts"]) for r in requests] == [256, 256, 88]
     assert {r["kind"] for r in requests} == {"document"}
     assert [float(v[0]) for v in vectors] == list(range(600))
+    assert {v.dtype for v in vectors} == {np.dtype(np.float32)}  # arrays, not lists
     assert health["gpu"] == "NVIDIA L4"
 
 
