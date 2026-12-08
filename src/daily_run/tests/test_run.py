@@ -52,7 +52,7 @@ def test_the_workflow_gets_each_step_with_its_settings():
     assert refresh["days_before"] == 1 and not refresh["chained"]
     assert steps[0]["args"] == [] and steps[0]["chained"]
     # Its own limit for each attempt, and the wait covers every attempt plus a start.
-    assert steps[1]["timeout"] == "5400s" and steps[1]["wait"] == 5400 + 300  # process-papers
+    assert steps[1]["timeout"] == "14400s" and steps[1]["wait"] == 14400 + 300  # process-papers
     assert steps[0]["timeout"] == "2700s" and steps[0]["wait"] == 2 * 2700 + 300  # one retry
 
 
