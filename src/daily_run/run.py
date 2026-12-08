@@ -45,7 +45,9 @@ START_MINUTES = 5
 # index --prune's own time limit, shorter than index's: a delete took 1 to 5 s at 4 editions,
 # inside the database's 0.6 GB; most of it is the image starting.
 PRUNE_MINUTES = 10
-# process-papers --merge's own time limit: it reads the tasks' parts and writes them as two files.
+# process-papers --merge's own time limit: it reads the tasks' parts and writes them as two
+# files. 19 s on a laptop for 4 parts the size of 12/08's edition (110,876 chunks, 0.9 GB of
+# memory), most of it Python starting; the rest is for the image and the bucket.
 MERGE_MINUTES = 15
 
 
