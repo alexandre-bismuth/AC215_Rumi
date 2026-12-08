@@ -50,13 +50,15 @@ gcloud scheduler jobs pause daily-run --location us-east4 --project rumi-ac215  
 | Job | Image (folder) | Size | Time limit | Database |
 |---|---|---|---|---|
 | `ingest-papers` | `ingest_papers` | 1 CPU, 1 GiB | 45 min, retried once (14 min 26 s; 3 min with the downloads saved) | |
-| `process-papers` | `process_papers` | 4 CPU, 16 GiB | 90 min (53 min) | |
-| `index` | `index` | 2 CPU, 4 GiB | 45 min (22 min) | yes |
+| `process-papers` | `process_papers` | 4 CPU, 16 GiB | 240 min (53 min) | |
+| `index` | `index` | 2 CPU, 4 GiB | 120 min (22 min) | yes |
 | `index --prune` | `index` | 2 CPU, 4 GiB | 10 min (3.5 min) | yes |
 | `ingest-hn` | `ingest_hn` | 1 CPU, 1 GiB | 15 min, retried once (16 to 28 s) | |
 | `load-posts` | `load_posts` | 1 CPU, 512 MiB | 10 min (12 to 22 s) | yes |
 
 Measured on 12/03's edition (473 papers), the first whole one: 1 h 23 min, of which the comments took 1.5 min. Its first try, the evening before, failed when `index` ran out of its 45 minutes.
+
+The limits of `process-papers` and `index` were 90 and 45 minutes until 12/08, whose edition had 1,099 papers: `process-papers` was stopped at paper 721. One machine needs 2 h 12 to 2 h 52 for such an edition (7.2 s a paper that day, 9.4 s on 12/07), and `index` about 42 minutes.
 
 The workflow waits for each step up to its limit for every attempt, plus 5 minutes to start.
 
@@ -81,7 +83,7 @@ The database ran on a machine with 0.6 GB of memory when this was measured (it i
 
 - It never runs after a failed paper step, refuses while an item is dated after today, and deletes nothing while fewer than 4 editions have papers.
 - It runs `VACUUM (ANALYZE)` after deleting: in 12 simulated mornings left to autovacuum, autovacuum never ran and `chunks` doubled (2,061 MB, 371,444 dead rows). The table's indexes still grow about 5 MB a day (the vote passages left on old index pages keep them from emptying): years on the 10 GB disk. `REINDEX TABLE CONCURRENTLY chunks`, run by hand at a quiet time, gives the space back; one cancelled midway leaves `_ccnew` indexes to drop by hand.
-- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 45). Measured inside 600 MB and 1 CPU, editions of 45,000 passages, 12 mornings of load then prune: loads 5.0 to 7.5 s, prunes 1 to 5 s. Once the window was full, `chunks` grew from 944 to 1,014 MB on disk in 7 days, mostly its indexes; the vote passages themselves add about 4 MB an edition (1.5 GB a year).
+- Its own time limit is 10 minutes (`PRUNE_MINUTES`, not `index`'s 120). Measured inside 600 MB and 1 CPU, editions of 45,000 passages, 12 mornings of load then prune: loads 5.0 to 7.5 s, prunes 1 to 5 s. Once the window was full, `chunks` grew from 944 to 1,014 MB on disk in 7 days, mostly its indexes; the vote passages themselves add about 4 MB an edition (1.5 GB a year).
 
 The other deletes are `index` and `load_posts` replacing one source's day when it is run again; a test's files are replaced by the next test.
 
