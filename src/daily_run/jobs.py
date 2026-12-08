@@ -47,14 +47,16 @@ class Job:
 
 
 def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]:
-    """Every job. process_papers converts PDFs one at a time with 4 threads. Time limits are
-    about 2 to 2.5 times what the largest edition seen needs (12/08: 1,099 papers, when
-    process-papers ran out of its 90 minutes at paper 721); the workflow waits for each up to
-    its limit for every attempt (run.py):
-    - ingest-papers: 8.6 min for the 428 papers of 12/07, 21.6 min for 12/08's 1,099;
-    - process-papers: 67 min for 12/07; about 2 h 20 expected for 12/08 (7.2 s a paper);
+    """Every job. process_papers converts PDFs one at a time with 4 threads. Time limits leave
+    room over the largest edition seen (12/08: 1,099 papers, when process-papers ran out of
+    its 90 minutes at paper 721); the workflow waits for each up to its limit for every attempt
+    (run.py):
+    - ingest-papers: 8.6 min for the 428 papers of 12/07, 21.6 min for 12/08's 1,099 (the
+      limit is 2.1 times that);
+    - process-papers: 67 min for 12/07, 9.4 s a paper; 12/08 ran at 7.2 s a paper, so 2 h 12
+      to 2 h 52 expected for the whole of it (the limit is 1.4 to 1.8 times that);
     - index: 17 min for 12/07's 45,628 chunks, embedding on the GPU service; about 42 min
-      expected for 12/08;
+      expected for 12/08 (2.9 times);
     - ingest-hn: one or two requests per day; load-posts: a few statements."""
     database_url = f"postgresql://rumi@/rumi?host=/cloudsql/{DB}"
     return [

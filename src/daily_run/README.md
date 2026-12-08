@@ -58,7 +58,7 @@ gcloud scheduler jobs pause daily-run --location us-east4 --project rumi-ac215  
 
 Measured on 12/03's edition (473 papers), the first whole one: 1 h 23 min, of which the comments took 1.5 min. Its first try, the evening before, failed when `index` ran out of its 45 minutes.
 
-The limits of `process-papers` and `index` were 90 and 45 minutes until 12/08, whose edition had 1,099 papers: `process-papers` was stopped at paper 721. Both now fit an edition of twice that size.
+The limits of `process-papers` and `index` were 90 and 45 minutes until 12/08, whose edition had 1,099 papers: `process-papers` was stopped at paper 721. One machine needs 2 h 12 to 2 h 52 for such an edition (7.2 s a paper that day, 9.4 s on 12/07), and `index` about 42 minutes.
 
 The workflow waits for each step up to its limit for every attempt, plus 5 minutes to start.
 
