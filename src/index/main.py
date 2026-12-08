@@ -265,10 +265,13 @@ def embed_remote(chunks: list[Chunk], client: httpx.Client) -> tuple[list, dict]
     vectors = []
     for i in range(0, len(chunks), REQUEST_SIZE):
         body = {"texts": [c.text_for_embedding for c in chunks[i : i + REQUEST_SIZE]]}
-        vectors += call(client, "POST", "/embed", json=body | {"kind": "document"})["vectors"]
+        got = call(client, "POST", "/embed", json=body | {"kind": "document"})["vectors"]
+        # Made arrays at once, 4 KB a vector: the lists received take 40 KB a vector, which
+        # for 112,005 chunks (12/08) passed index's 4 GiB.
+        vectors += list(np.array(got, dtype=np.float32))
         log.info("embedded %d/%d chunks", len(vectors), len(chunks))
     log_speed(chunks, time.perf_counter() - start)
-    return list(np.array(vectors, dtype=np.float32)), health
+    return vectors, health
 
 
 def log_speed(chunks: list[Chunk], seconds: float) -> None:
