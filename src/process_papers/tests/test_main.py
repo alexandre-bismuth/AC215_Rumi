@@ -149,11 +149,18 @@ def test_a_task_with_no_paper_writes_empty_parts(tmp_path, monkeypatch, word_tok
 
 
 def test_a_merge_stops_when_a_part_is_missing(tmp_path, monkeypatch, word_tokenizer):
-    """A task that did not finish left no part: the day's files are not written from the rest."""
+    """A task that did not finish left no part: the day's files are not written from the rest,
+    neither file, even when only a figures part is missing."""
     monkeypatch.setenv("RUMI_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(main.chunking, "load_tokenizer", lambda: word_tokenizer)
     saved_day(tmp_path, ["2610.00001", "2610.00002"])
-    main.run_day(date(2026, 10, 9), 0, 2)
+    day, chunks_file = date(2026, 10, 9), tmp_path / "derived/chunks/arxiv/2026-10-09.jsonl"
+    main.run_day(day, 0, 2)
     with pytest.raises(FileNotFoundError, match="part-2-of-2"):
-        main.merge(date(2026, 10, 9), 2)
-    assert not (tmp_path / "derived/chunks/arxiv/2026-10-09.jsonl").exists()
+        main.merge(day, 2)
+    assert not chunks_file.exists()
+    main.run_day(day, 1, 2)
+    (tmp_path / "derived/figures/arxiv/2026-10-09.part-2-of-2.jsonl").unlink()
+    with pytest.raises(FileNotFoundError, match="figures/arxiv/2026-10-09.part-2-of-2"):
+        main.merge(day, 2)
+    assert not chunks_file.exists()

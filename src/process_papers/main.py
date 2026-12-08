@@ -160,15 +160,18 @@ def run_day(day: date, task: int = 0, tasks: int = 1) -> None:
 
 def merge(day: date, tasks: int) -> None:
     """Join the parts `tasks` tasks wrote into the day's chunks and figures files, the ones
-    `index` reads. A part that is missing stops it: a task did not finish."""
+    `index` reads. A part that is missing stops it before it writes anything: a task did not
+    finish."""
     run = Run("process_papers", params={"day": day.isoformat(), "merge": tasks})
+    joined = {}
     for file, model in [(paths.chunks_file("arxiv", day), Chunk),
                         (paths.figures_file("arxiv", day), Figure)]:  # fmt: skip
-        records = []
+        joined[file] = []
         for task in range(tasks):
             part = paths.part_file(file, task, tasks)
-            records += read_jsonl(part, model)
+            joined[file] += read_jsonl(part, model)
             run.add_input(part)
+    for file, records in joined.items():  # only once every part of both files was read
         write_jsonl(file, records)
         run.add_output(file)
         log.info("%s: %d records from %d parts", paths.relative(file), len(records), tasks)

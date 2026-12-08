@@ -52,9 +52,9 @@ class Job:
 
 
 def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]:
-    """Every job. process_papers converts PDFs one at a time with 4 threads. Time limits are
-    2 to 3 times what the largest edition seen needs (12/08: 1,099 papers); the workflow waits
-    for each up to its limit for every attempt (run.py):
+    """Every job. process_papers converts PDFs one at a time with 4 threads. The paper steps'
+    time limits are 2 to 3 times what the largest edition seen needs (12/08: 1,099 papers);
+    the workflow waits for each step up to its limit for every attempt (run.py):
     - ingest-papers: 8.6 min for the 428 papers of 12/07, 21.6 min for 12/08's 1,099;
     - process-papers: on one machine, 67 min for 12/07 (9.4 s a paper) and 2 h 12 to 2 h 52
       expected for 12/08 (7.2 s a paper that day); in PAPER_TASKS shares, about 40 min for
@@ -83,7 +83,8 @@ def deploy_command(job: Job, tag: str) -> list[str]:
     command = [
         "gcloud", "run", "jobs", "deploy", job.name, "--project", PROJECT, "--region", REGION,
         "--image", f"{REPO}/{job.name}:{tag}", "--service-account", ACCOUNT,
-        "--tasks", str(job.tasks), "--max-retries", str(job.retries),
+        # --parallelism 0: no limit, so a job's tasks all run at the same time.
+        "--tasks", str(job.tasks), "--parallelism", "0", "--max-retries", str(job.retries),
         "--task-timeout", f"{job.minutes}m",
         "--cpu", job.cpu, "--memory", job.memory,
         # Removed first, so an update replaces the mount instead of adding a second one.

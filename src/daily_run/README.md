@@ -27,10 +27,10 @@ The rules:
 **A failed morning is recovered by hand,** after the alert: most failures need a fix first, and the steps that call other sites already retry once. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
 - **the edition** (empty: today, Eastern);
 - **every step**, even those done (by default it resumes where the edition stopped);
-- **a number of papers, for a test:** only `ingest-papers`, `process-papers` and its merge run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
+- **a number of papers, for a test:** only `ingest-papers`, `process-papers` and its merge run, on that many papers of today's edition (8 or more: with fewer a task holds one paper, and one paper that fails then stops its task), in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
 - **whether to build and deploy first.**
 
-**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded (every task of it) and started after the step before it ended. Tests are left out. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to. An edition converted before 12/09, by one task, has no merge on record: start it with every step.
+**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded (every task of it) and started after the step before it ended. Tests are left out. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to. An edition converted by one task (12/08's and those before) has no merge on record: start it with every step.
 
 **arXiv's feed** holds one batch, replaced each weekday soon after midnight Eastern: an edition's papers can be fetched until then (Friday's until Monday). A day already fetched can be run again at any time from its saved files.
 

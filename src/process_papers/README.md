@@ -15,7 +15,7 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 uv run python main.py
 |---|---|
 | `RUMI_DAY` | The submission day to process (`YYYY-MM-DD`) |
 
-**Several tasks can share a day,** as the daily run's Cloud Run job does with 4 ([`src/daily_run`](../daily_run/)). Cloud Run tells each task its number and how many there are (`CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT`): task 1 of 4 converts papers 1, 5, 9… and writes its part of the two record files, `<day>.part-1-of-4.jsonl`. `python main.py --merge 4` then joins the 4 parts into the day's files, and stops if one is missing. Without those variables, as in Compose, one task does the whole day and writes the day's files itself.
+**Several tasks can share a day,** as the daily run's Cloud Run job does with 4 ([`src/daily_run`](../daily_run/)). Cloud Run tells each task its number and how many there are (`CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT`): task 1 of 4 converts papers 1, 5, 9… and writes its part of the two record files, `<day>.part-1-of-4.jsonl`. `python main.py --merge 4` then joins the 4 parts into the day's files, and writes neither if a part is missing. Without those variables, as in Compose, one task does the whole day and writes the day's files itself.
 
 ## Inputs and outputs
 
