@@ -24,6 +24,14 @@ def test_every_step_has_a_job_from_its_compose_image():
     assert flag(command, "--service-account").startswith("rumi-daily-run@")
 
 
+def test_only_process_papers_shares_its_work_between_tasks():
+    tasks = {name: flag(command, "--tasks") for name, command in by_name().items()}
+    assert tasks.pop("process-papers") == str(jobs.PAPER_TASKS) == "4"
+    assert set(tasks.values()) == {"1"}
+    assert flag(by_name()["process-papers"], "--task-timeout") == "90m"  # for each task
+    assert flag(by_name()["process-papers"], "--parallelism") == "0"  # all at once
+
+
 def test_every_job_mounts_the_bucket_at_data():
     for command in by_name().values():
         assert "bucket=rumi-ac215-data" in flag(command, "--add-volume")

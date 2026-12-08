@@ -15,6 +15,8 @@ RUMI_DATA_DIR=../../data RUMI_DAY=2026-10-09 uv run python main.py
 |---|---|
 | `RUMI_DAY` | The submission day to process (`YYYY-MM-DD`) |
 
+**Several tasks can share a day,** as the daily run's Cloud Run job does with 4 ([`src/daily_run`](../daily_run/)). Cloud Run tells each task its number and how many there are (`CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT`): task 1 of 4 converts papers 1, 5, 9… and writes its part of the two record files, `<day>.part-1-of-4.jsonl`. `python main.py --merge 4` then joins the 4 parts into the day's files, and writes neither if a part is missing. Without those variables, as in Compose, one task does the whole day and writes the day's files itself.
+
 ## Inputs and outputs
 
 | | Path (under `data/`) | Content |
@@ -43,7 +45,7 @@ On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 5 min 22 s
 
 | File | What it does |
 |---|---|
-| `main.py` | `run_day()`: for each paper, convert → list figures → chunk; then write records and the manifest |
+| `main.py` | `run_day()`: for each paper (or each of a task's share), convert → list figures → chunk; then write records and the manifest. `merge()`: join the tasks' parts |
 | `arxiv_html.py` | Cleans arXiv's HTML before Docling, and reads its figures (number, caption, graphic) |
 | `convert.py` | Docling conversion of HTML and PDF; heading levels and figures for PDFs |
 | `chunking.py` | Docling's `HybridChunker` with the embedding model's tokenizer; text clean-up; figure links |
@@ -63,7 +65,7 @@ On the whole of 2026-10-09 in cs.CL (112 papers: 105 HTML, 7 PDF), in 5 min 22 s
 - **Tables are written as Markdown**, not Docling's default "row, column = value" sentences, which repeated the header in every cell.
 - **Junk chunks are dropped:** those with fewer than 20 letters or digits (a citation split from its sentence, "Di et al. (2019) ."; 24 on 2026-10-09), and exact repeats of another chunk of the same paper (the pieces of a long table repeat its header; 31). With the base64 listings, these fixes took the day from 10,197 to 9,749 chunks.
 - **References are dropped**, appendices kept. In-page citation links (`[Xie et al.](#bib.bib22)`) keep only their text.
-- **A paper that fails is skipped and logged** with its traceback (Docling can't convert it, the page isn't arXiv's, a bug on an unusual paper), so one bad file doesn't lose the day. If more than half the papers fail, it is a bug: the run stops before writing anything.
+- **A paper that fails is skipped and logged** with its traceback (Docling can't convert it, the page isn't arXiv's, a bug on an unusual paper), so one bad file doesn't lose the day. If more than half the papers fail (of a task's share, when several share the day), it is a bug: the run stops before writing anything.
 - **A PDF gets 5 minutes and 200 pages at most** (it took 7 to 69 s; the day's longest has 128 pages). A PDF that runs out of time is skipped. Docling checks its clock between pages, so it can't stop a page that hangs.
 
 ## Known limits

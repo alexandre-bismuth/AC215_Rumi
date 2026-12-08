@@ -1,8 +1,10 @@
 """The daily run's one definition: its steps, in order, their groups and their settings.
 Cloud Scheduler starts it each morning; the Cloud Workflow in workflow.yaml carries the steps out.
 
-    papers:   ingest-papers -> process-papers -> index -> index --prune (the chunks of editions
-              older than the newest 4 with papers are deleted; the bucket keeps everything)
+    papers:   ingest-papers -> process-papers (4 tasks, each a share of the papers) ->
+              process-papers --merge (their parts joined) -> index -> index --prune (the chunks
+              of editions older than the newest 4 with papers are deleted; the bucket keeps
+              everything)
     comments: every source, for the edition and again for the edition before (points are young
               when first read) -> load-posts for both
 
@@ -27,7 +29,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from jobs import PROJECT, REGION, jobs
+from jobs import PAPER_TASKS, PROJECT, REGION, jobs
 from rumi_common.days import EASTERN, RUN_TIME
 
 WORKFLOW = "daily-run"  # the workflow, and the schedule that starts it
@@ -43,6 +45,10 @@ START_MINUTES = 5
 # index --prune's own time limit, shorter than index's: a delete took 1 to 5 s at 4 editions,
 # inside the database's 0.6 GB; most of it is the image starting.
 PRUNE_MINUTES = 10
+# process-papers --merge's own time limit: it reads the tasks' parts and writes them as two
+# files. 19 s on a laptop for 4 parts the size of 12/08's edition (110,876 chunks, 0.9 GB of
+# memory), most of it Python starting; the rest is for the image and the bucket.
+MERGE_MINUTES = 15
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,7 @@ class Step:
     args: tuple[str, ...] = ()  # main.py's arguments
     days_before: int = 0  # 1: the edition before
     minutes: int | None = None  # this step's own time limit, else its job's
+    tasks: int | None = None  # how many tasks it runs, else its job's
 
 
 # Each step reads what the steps before it wrote, so it runs after them. In a chained group a
@@ -61,6 +68,7 @@ SOURCES = ["ingest-hn"]  # the sources of comments: one line each, plus its job 
 STEPS = [
     Step("papers", "ingest-papers"),
     Step("papers", "process-papers"),
+    Step("papers", "process-papers", ("--merge", str(PAPER_TASKS)), minutes=MERGE_MINUTES, tasks=1),
     Step("papers", "index"),
     Step("papers", "index", ("--prune",), minutes=PRUNE_MINUTES),
     *(Step("comments", source) for source in SOURCES),
@@ -68,7 +76,7 @@ STEPS = [
     Step("comments", "load-posts", days_before=1),
     Step("comments", "load-posts"),
 ]
-TEST_STEPS = STEPS[:2]  # --max-papers: the cut edition never reaches the database
+TEST_STEPS = STEPS[:3]  # --max-papers: the cut edition never reaches the database
 # A test's files: its own folder of the bucket, so it never replaces an edition's (a 1-paper
 # test of 12/03 replaced its converted papers). Empty, so it lists from arXiv's live feed:
 # today's edition only.
@@ -97,7 +105,7 @@ def argument(day: date | None, steps: list[Step], max_papers: int | None = None)
         entries.append({
             "name": name(step), "group": step.group, "chained": step.group in CHAINED,
             "job": step.job, "days_before": step.days_before,
-            "args": list(container_args(step)),
+            "args": list(container_args(step)), "tasks": step.tasks or job.tasks,
             # Every step of a test carries the cap (it never counts as done) and its folder.
             "env": test, "timeout": f"{seconds}s",
             "wait": seconds * (1 + job.retries) + START_MINUTES * 60,
@@ -121,7 +129,8 @@ class Execution:
 
 def execution(record: dict) -> Execution:
     """From `gcloud run jobs executions list --format json`: an execution keeps the overrides it
-    was started with (RUMI_DAY, the arguments) in its template, as the runs of 12/03 show."""
+    was started with (RUMI_DAY, the arguments) in its template, as the runs of 12/03 show.
+    It succeeded when every one of its tasks did (a record without a count has one task)."""
     container = record["spec"]["template"]["spec"]["containers"][0]
     env = {var["name"]: var.get("value") for var in container.get("env", [])}
     status = record.get("status", {})
@@ -130,7 +139,7 @@ def execution(record: dict) -> Execution:
         job=record["metadata"]["labels"]["run.googleapis.com/job"],
         day=env.get("RUMI_DAY"),
         args=tuple(container.get("args") or ()),
-        succeeded=bool(status.get("succeededCount")),
+        succeeded=status.get("succeededCount", 0) == record["spec"].get("taskCount", 1),
         test="RUMI_MAX_PAPERS" in env,
         created=datetime.fromisoformat(record["metadata"]["creationTimestamp"]),
         ended=datetime.fromisoformat(ended) if ended else None,

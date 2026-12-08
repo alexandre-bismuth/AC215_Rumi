@@ -3,12 +3,14 @@
 # schedule's message at each deploy. Its argument (run.argument in run.py):
 #   time_zone  the zone whose date is today's edition, when no day is given
 #   day        the edition, YYYY-MM-DD (optional)
-#   steps      in order, each {name, group, chained, job, args, days_before, env, timeout, wait}
+#   steps      in order, each {name, group, chained, job, args, tasks, days_before, env, timeout,
+#              wait}
 #
 # Rules:
 # - one run at a time: if another run is active, the later one stops before running anything;
 # - one step after another, each waiting for its job's execution to end (the connector polls
-#   it, for up to the step's `wait` seconds). Retries are the jobs' own (jobs.py), never here;
+#   it, for up to the step's `wait` seconds): every one of its `tasks` tasks, which run at the
+#   same time. Retries are the jobs' own (jobs.py), never here;
 # - a failed step of a chained group (each step reads what the one before wrote) skips the
 #   group's later steps; the other groups go on, so papers never wait on the rest;
 # - the run fails at the end, naming what failed or was skipped, which raises the alert
@@ -73,6 +75,7 @@ main:
                                   containerOverrides:
                                     - args: ${step.args}
                                       env: ${list.concat(step.env, day_variable)}
+                                  taskCount: ${step.tasks}
                                   timeout: ${step.timeout}
                               connector_params:
                                 timeout: ${step.wait}

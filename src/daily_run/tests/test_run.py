@@ -25,6 +25,8 @@ def until(end: str) -> list[dict]:
 
 
 MORNING = until("2026-12-04T02")
+# 12/03 ran before process-papers shared the papers between tasks: its steps had no merge.
+STEPS_THEN = [step for step in run.STEPS if step.args[:1] != ("--merge",)]
 
 
 def names(steps: list[run.Step]) -> list[str]:
@@ -35,6 +37,7 @@ def test_a_run_goes_papers_then_sources_then_comments():
     assert names(run.STEPS) == [
         "ingest-papers",
         "process-papers",
+        "process-papers --merge 4",
         "index",
         "index --prune",
         "ingest-hn",
@@ -42,29 +45,40 @@ def test_a_run_goes_papers_then_sources_then_comments():
         "load-posts (the edition before)",
         "load-posts",
     ]
-    assert [step.group for step in run.STEPS] == ["papers"] * 4 + ["comments"] * 4
+    assert [step.group for step in run.STEPS] == ["papers"] * 5 + ["comments"] * 4
 
 
 def test_the_workflow_gets_each_step_with_its_settings():
     steps = run.argument(DAY, run.STEPS)["steps"]
-    refresh = steps[5]
+    refresh = steps[6]
     assert refresh["args"] == ["python", "main.py", "--refresh"]  # names the program too
     assert refresh["days_before"] == 1 and not refresh["chained"]
     assert steps[0]["args"] == [] and steps[0]["chained"]
     # Its own limit for each attempt, and the wait covers every attempt plus a start.
-    assert steps[1]["timeout"] == "14400s" and steps[1]["wait"] == 14400 + 300  # process-papers
+    assert steps[1]["timeout"] == "5400s" and steps[1]["wait"] == 5400 + 300  # process-papers
     assert steps[0]["timeout"] == "2700s" and steps[0]["wait"] == 2 * 2700 + 300  # one retry
 
 
+def test_the_papers_are_shared_between_tasks_then_one_task_joins_their_parts():
+    _, convert, merge, *others = run.argument(DAY, run.STEPS)["steps"]
+    assert convert["tasks"] == run.PAPER_TASKS == 4 and convert["args"] == []
+    assert merge["job"] == "process-papers" and merge["chained"] and merge["tasks"] == 1
+    assert merge["args"] == ["python", "main.py", "--merge", "4"]  # told how many parts to join
+    assert merge["timeout"] == f"{run.MERGE_MINUTES * 60}s"
+    assert all(step["tasks"] == 1 for step in others)
+
+
 def test_the_prune_runs_index_with_its_own_short_time_limit():
-    prune = run.argument(DAY, run.STEPS)["steps"][3]
+    prune = run.argument(DAY, run.STEPS)["steps"][4]
     assert prune["args"] == ["python", "main.py", "--prune"] and prune["chained"]
     assert prune["timeout"] == f"{run.PRUNE_MINUTES * 60}s"
 
 
 def test_a_test_marks_every_step_writes_in_its_own_folder_and_stops_before_the_database():
     argument = run.argument(DAY, run.TEST_STEPS, max_papers=5)
-    assert [step["job"] for step in argument["steps"]] == ["ingest-papers", "process-papers"]
+    # The merge too: a test tries the tasks and their parts as an edition does.
+    assert [step["name"] for step in argument["steps"]] == [
+        "ingest-papers", "process-papers", "process-papers --merge 4"]  # fmt: skip
     for step in argument["steps"]:
         assert step["env"] == [
             {"name": "RUMI_MAX_PAPERS", "value": "5"},
@@ -123,7 +137,7 @@ def test_the_records_show_each_execution_s_day_and_arguments():
 def test_a_recovery_of_12_03_resumes_at_index_and_loads_the_comments_again():
     """The real morning: index failed, then the comments loaded with no paper of the day to link
     to. A recovery runs index and everything after it, not the hour of conversion before."""
-    assert names(run.unfinished(DAY, run.STEPS, executions())) == names(run.STEPS[2:])
+    assert names(run.unfinished(DAY, STEPS_THEN, executions())) == names(STEPS_THEN[2:])
 
 
 def test_a_step_that_ran_before_what_it_reads_runs_again():
@@ -131,11 +145,11 @@ def test_a_step_that_ran_before_what_it_reads_runs_again():
     ingest-papers: without the whole edition's own process-papers, that step is unfinished."""
     whole = "process-papers-4b7xb"
     done = [run.execution(r) for r in MORNING if r["metadata"]["name"] != whole]
-    assert names(run.unfinished(DAY, run.STEPS, done))[0] == "process-papers"
+    assert names(run.unfinished(DAY, STEPS_THEN, done))[0] == "process-papers"
 
 
 def test_after_the_recovery_12_03_is_done():
-    assert run.unfinished(DAY, run.STEPS, executions(RECORDS)) == []
+    assert run.unfinished(DAY, STEPS_THEN, executions(RECORDS)) == []
 
 
 def test_a_test_since_changes_nothing():
@@ -144,7 +158,7 @@ def test_a_test_since_changes_nothing():
     tests = [replace(e, test=True) for e in executions(until("2026-12-04T05:13"))
              if e.created > datetime.fromisoformat("2026-12-04T02:00Z") and e.job != "index"]  # fmt: skip
     assert len(tests) == 4
-    assert names(run.unfinished(DAY, run.STEPS, [*executions(), *tests])) == names(run.STEPS[2:])
+    assert names(run.unfinished(DAY, STEPS_THEN, [*executions(), *tests])) == names(STEPS_THEN[2:])
 
 
 @pytest.mark.parametrize(("missing", "resume"), [("index-cvkwz", "index --prune"),
@@ -152,13 +166,13 @@ def test_a_test_since_changes_nothing():
 def test_index_and_the_prune_are_separate_steps(missing, resume):
     """One job, one day: only the arguments tell them apart."""
     records = [r for r in RECORDS if r["metadata"]["name"] != missing]
-    assert names(run.unfinished(DAY, run.STEPS, executions(records)))[0] == resume
+    assert names(run.unfinished(DAY, STEPS_THEN, executions(records)))[0] == resume
 
 
 def test_a_failed_source_makes_the_comments_unfinished_even_after_load_posts_succeeded():
     failed_hn = [replace(e, succeeded=False) if e.job == "ingest-hn" and not e.args else e
                  for e in executions(RECORDS)]  # fmt: skip
-    assert names(run.unfinished(DAY, run.STEPS, failed_hn))[0] == "ingest-hn"
+    assert names(run.unfinished(DAY, STEPS_THEN, failed_hn))[0] == "ingest-hn"
 
 
 def test_the_latest_execution_decides():
@@ -167,7 +181,35 @@ def test_the_latest_execution_decides():
     later_failure = replace(
         index, succeeded=False, created=datetime(2026, 12, 4, 2, tzinfo=EASTERN)
     )
-    assert names(run.unfinished(DAY, run.STEPS, [*done, later_failure]))[0] == "index"
+    assert names(run.unfinished(DAY, STEPS_THEN, [*done, later_failure]))[0] == "index"
+
+
+def test_an_execution_succeeded_only_if_every_task_did():
+    """Cloud Run counts tasks: 3 of process-papers' 4 succeeding is a failed execution."""
+    record = next(r for r in RECORDS if r["metadata"]["name"] == "process-papers-4b7xb")
+    assert run.execution(record).succeeded  # one task, as every execution of 12/03
+    four = {**record, "spec": {**record["spec"], "taskCount": 4}}
+    assert not run.execution(
+        {**four, "status": {**record["status"], "succeededCount": 3}}
+    ).succeeded
+    assert run.execution({**four, "status": {**record["status"], "succeededCount": 4}}).succeeded
+
+
+def test_the_parts_are_joined_after_every_conversion():
+    """With today's steps, 12/03 lacks the merge: it resumes there, and a merge that ran before
+    the latest process-papers ended runs again."""
+    assert (
+        names(run.unfinished(DAY, run.STEPS, executions(RECORDS)))[0] == "process-papers --merge 4"
+    )
+    convert = next(e for e in executions(RECORDS) if e.job == "process-papers" and not e.test)
+    merge = replace(convert, args=("python", "main.py", "--merge", "4"))  # as its record would be
+    early = replace(merge, created=convert.created, ended=convert.created)
+    late = replace(merge, created=convert.ended, ended=convert.ended)
+    assert (
+        names(run.unfinished(DAY, run.STEPS[:3], [*executions(RECORDS), early]))[0]
+        == "process-papers --merge 4"
+    )
+    assert run.unfinished(DAY, run.STEPS[:3], [*executions(RECORDS), late]) == []
 
 
 def test_nothing_ran_means_everything():
@@ -192,6 +234,7 @@ class FakeGcloud:
 
 
 def test_main_starts_what_the_edition_still_needs_and_returns(monkeypatch, capsys):
+    monkeypatch.setattr(run, "STEPS", STEPS_THEN)
     gcloud = FakeGcloud()
     monkeypatch.setattr(run.subprocess, "run", gcloud)
     with pytest.raises(SystemExit) as end:
@@ -226,7 +269,7 @@ def test_main_test_run(monkeypatch):
         run.main(["--max-papers", "5"])
     argument = json.loads(gcloud.ran[0][-1])
     assert argument["day"] == datetime.now(EASTERN).date().isoformat()  # today, Eastern
-    assert len(argument["steps"]) == 2
+    assert len(argument["steps"]) == 3
 
 
 @pytest.mark.parametrize(("scheduled", "verb"), [(False, "create"), (True, "update")])

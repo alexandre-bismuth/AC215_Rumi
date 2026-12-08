@@ -39,6 +39,12 @@ def chunks_file(source: str, day: date) -> Path:
     return data_dir() / "derived" / "chunks" / source / f"{day.isoformat()}.jsonl"
 
 
+def part_file(file: Path, task: int, tasks: int) -> Path:
+    """One task's part of a day's file, when several tasks share the day (process_papers), e.g.
+    derived/chunks/arxiv/2026-10-09.part-1-of-4.jsonl for the first of 4 tasks."""
+    return file.with_suffix(f".part-{task + 1}-of-{tasks}.jsonl")
+
+
 def vectors_file(source: str, day: date) -> Path:
     """The vectors index computed for a source's chunks of that day, kept so loading the day
     again needs no GPU, e.g. derived/vectors/arxiv/2026-10-09.npz."""
