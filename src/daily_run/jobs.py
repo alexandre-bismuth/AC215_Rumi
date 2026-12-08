@@ -53,11 +53,12 @@ class Job:
 
 def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]:
     """Every job. process_papers converts PDFs one at a time with 4 threads. Time limits are
-    about 2 to 2.5 times what the largest edition seen needs (12/08: 1,099 papers); the
-    workflow waits for each up to its limit for every attempt (run.py):
+    2 to 3 times what the largest edition seen needs (12/08: 1,099 papers); the workflow waits
+    for each up to its limit for every attempt (run.py):
     - ingest-papers: 8.6 min for the 428 papers of 12/07, 21.6 min for 12/08's 1,099;
-    - process-papers: on one machine, 67 min for 12/07 and about 2 h 20 for 12/08 (7.2 s a
-      paper); in PAPER_TASKS shares, about 40 min for 12/08's slowest;
+    - process-papers: on one machine, 67 min for 12/07 (9.4 s a paper) and 2 h 12 to 2 h 52
+      expected for 12/08 (7.2 s a paper that day); in PAPER_TASKS shares, about 40 min for
+      12/08's slowest;
     - index: 17 min for 12/07's 45,628 chunks, embedding on the GPU service; about 42 min
       expected for 12/08;
     - ingest-hn: one or two requests per day; load-posts: a few statements."""
@@ -82,7 +83,8 @@ def deploy_command(job: Job, tag: str) -> list[str]:
     command = [
         "gcloud", "run", "jobs", "deploy", job.name, "--project", PROJECT, "--region", REGION,
         "--image", f"{REPO}/{job.name}:{tag}", "--service-account", ACCOUNT,
-        "--tasks", str(job.tasks), "--max-retries", str(job.retries), "--task-timeout", f"{job.minutes}m",
+        "--tasks", str(job.tasks), "--max-retries", str(job.retries),
+        "--task-timeout", f"{job.minutes}m",
         "--cpu", job.cpu, "--memory", job.memory,
         # Removed first, so an update replaces the mount instead of adding a second one.
         "--remove-volume", "data", "--remove-volume-mount", "/data",

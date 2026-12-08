@@ -104,7 +104,7 @@ def run_day(day: date, task: int = 0, tasks: int = 1) -> None:
     items_file = paths.items_file("arxiv", day)
     raw = paths.raw_dir("arxiv", day)
     # Every `tasks`-th paper: the slow ones (PDFs) are spread over the day, so the shares take
-    # about as long (4 shares of 12/08's papers: 31 to 38 minutes, from each paper's own time).
+    # about as long (12/08's papers in 4 shares: about 31 to 38 minutes, from each paper's time).
     items = read_jsonl(items_file, Item)[task::tasks]
     run.add_input(items_file)
     run.add_input(raw)
