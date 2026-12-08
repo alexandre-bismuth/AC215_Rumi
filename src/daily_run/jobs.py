@@ -32,6 +32,10 @@ EMBED_URL = "https://embed-924630456969.us-east4.run.app"  # fixed: <service>-<p
 # The steps' user in every image is uid 1000 (their Dockerfiles): the bucket's files are its own.
 # implicit-dirs: a folder written by one job is seen by the next.
 MOUNT_OPTIONS = "uid=1000;gid=1000;implicit-dirs"
+# process-papers shares an edition between this many tasks, each on its own machine, then joins
+# their parts (run.py). 12/08's 1,099 papers ran out of one machine's 90 minutes at paper 721;
+# in 4 shares the slowest takes about 40 minutes (from each paper's own time), 20 on 12/07's 428.
+PAPER_TASKS = 4
 
 
 @dataclass
@@ -40,7 +44,8 @@ class Job:
     folder: str  # its folder in src/, whose Dockerfile builds the image (as in Compose)
     cpu: str
     memory: str
-    minutes: int  # how long one attempt may take
+    minutes: int  # how long one attempt of a task may take
+    tasks: int = 1  # machines that share the work: Cloud Run tells each which one it is
     retries: int = 0  # attempts after a failure: only for steps that call other sites
     database: bool = False
     env: dict[str, str] = field(default_factory=dict)
@@ -48,11 +53,11 @@ class Job:
 
 def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]:
     """Every job. process_papers converts PDFs one at a time with 4 threads. Time limits are
-    about 2 to 2.5 times what the largest edition seen needs (12/08: 1,099 papers, when
-    process-papers ran out of its 90 minutes at paper 721); the workflow waits for each up to
-    its limit for every attempt (run.py):
+    about 2 to 2.5 times what the largest edition seen needs (12/08: 1,099 papers); the
+    workflow waits for each up to its limit for every attempt (run.py):
     - ingest-papers: 8.6 min for the 428 papers of 12/07, 21.6 min for 12/08's 1,099;
-    - process-papers: 67 min for 12/07; about 2 h 20 expected for 12/08 (7.2 s a paper);
+    - process-papers: on one machine, 67 min for 12/07 and about 2 h 20 for 12/08 (7.2 s a
+      paper); in PAPER_TASKS shares, about 40 min for 12/08's slowest;
     - index: 17 min for 12/07's 45,628 chunks, embedding on the GPU service; about 42 min
       expected for 12/08;
     - ingest-hn: one or two requests per day; load-posts: a few statements."""
@@ -60,7 +65,7 @@ def jobs(contact_email: str, embed_model: str, embed_revision: str) -> list[Job]
     return [
         Job("ingest-papers", "ingest_papers", "1", "1Gi", 45, retries=1,
             env={"ARXIV_CONTACT_EMAIL": contact_email}),
-        Job("process-papers", "process_papers", "4", "16Gi", 240),
+        Job("process-papers", "process_papers", "4", "16Gi", 90, tasks=PAPER_TASKS),
         Job("index", "index", "2", "4Gi", 120, database=True,
             env={"DATABASE_URL": database_url, "EMBED_URL": EMBED_URL,
                  "EMBED_MODEL": embed_model, "EMBED_MODEL_REVISION": embed_revision}),
@@ -77,7 +82,7 @@ def deploy_command(job: Job, tag: str) -> list[str]:
     command = [
         "gcloud", "run", "jobs", "deploy", job.name, "--project", PROJECT, "--region", REGION,
         "--image", f"{REPO}/{job.name}:{tag}", "--service-account", ACCOUNT,
-        "--tasks", "1", "--max-retries", str(job.retries), "--task-timeout", f"{job.minutes}m",
+        "--tasks", str(job.tasks), "--max-retries", str(job.retries), "--task-timeout", f"{job.minutes}m",
         "--cpu", job.cpu, "--memory", job.memory,
         # Removed first, so an update replaces the mount instead of adding a second one.
         "--remove-volume", "data", "--remove-volume-mount", "/data",

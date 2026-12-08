@@ -13,8 +13,13 @@ For each paper:
 No network: ingest_papers downloaded the papers, figures stay on arXiv (only the few
 shown to users are fetched, later), and the tokenizer and Docling's PDF models come
 with the image.
+
+Several tasks can share a day, each on its own machine (the daily run's Cloud Run job,
+src/daily_run): a task converts its share of the papers and writes its part of the two
+record files; `main.py --merge <tasks>` then joins the parts into the day's files.
 """
 
+import argparse
 import logging
 import os
 import time
@@ -27,7 +32,7 @@ import convert
 from rumi_common import paths
 from rumi_common.jsonl import read_jsonl, write_jsonl
 from rumi_common.manifest import Run
-from rumi_common.schemas import Figure, Item
+from rumi_common.schemas import Chunk, Figure, Item
 
 log = logging.getLogger("process_papers")
 
@@ -76,21 +81,31 @@ def figure_record(
     )
 
 
-def run_day(day: date) -> None:
-    run = Run(
-        "process_papers",
-        params={
-            "day": day.isoformat(),
-            "tokenizer": f"{chunking.EMBEDDING_MODEL}@{chunking.EMBEDDING_REVISION}",
-            "max_tokens": chunking.MAX_TOKENS,
-            "path_allowance": chunking.PATH_ALLOWANCE,
-            "drop_sections": list(chunking.DROP_SECTIONS),
-            "docling": version("docling"),
-        },
-    )
+def this_task() -> tuple[int, int]:
+    """Which task this is, from 0, and how many share the day: Cloud Run tells each task of a
+    job. Anywhere else (Compose, a laptop) one task does the whole day."""
+    index = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
+    return index, int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
+
+
+def run_day(day: date, task: int = 0, tasks: int = 1) -> None:
+    """Convert the day's papers, or with several tasks this task's share of them."""
+    params = {
+        "day": day.isoformat(),
+        "tokenizer": f"{chunking.EMBEDDING_MODEL}@{chunking.EMBEDDING_REVISION}",
+        "max_tokens": chunking.MAX_TOKENS,
+        "path_allowance": chunking.PATH_ALLOWANCE,
+        "drop_sections": list(chunking.DROP_SECTIONS),
+        "docling": version("docling"),
+    }
+    if tasks > 1:
+        params["part"] = f"{task + 1} of {tasks}"
+    run = Run("process_papers", params=params)
     items_file = paths.items_file("arxiv", day)
     raw = paths.raw_dir("arxiv", day)
-    items = read_jsonl(items_file, Item)
+    # Every `tasks`-th paper: the slow ones (PDFs) are spread over the day, so the shares take
+    # about as long (4 shares of 12/08's papers: 31 to 38 minutes, from each paper's own time).
+    items = read_jsonl(items_file, Item)[task::tasks]
     run.add_input(items_file)
     run.add_input(raw)
 
@@ -132,6 +147,9 @@ def run_day(day: date) -> None:
     if len(failed) > len(items) / 2:
         raise SystemExit(f"{len(failed)} of {len(items)} papers failed: see the errors above")
     chunks_file, figures_file = paths.chunks_file("arxiv", day), paths.figures_file("arxiv", day)
+    if tasks > 1:  # this task's parts; merge() makes the day's files from every task's
+        chunks_file = paths.part_file(chunks_file, task, tasks)
+        figures_file = paths.part_file(figures_file, task, tasks)
     write_jsonl(chunks_file, chunks)
     write_jsonl(figures_file, figures)
     run.add_output(chunks_file)
@@ -140,7 +158,31 @@ def run_day(day: date) -> None:
     log.info("wrote %s", run.save())
 
 
+def merge(day: date, tasks: int) -> None:
+    """Join the parts `tasks` tasks wrote into the day's chunks and figures files, the ones
+    `index` reads. A part that is missing stops it: a task did not finish."""
+    run = Run("process_papers", params={"day": day.isoformat(), "merge": tasks})
+    for file, model in [(paths.chunks_file("arxiv", day), Chunk),
+                        (paths.figures_file("arxiv", day), Figure)]:  # fmt: skip
+        records = []
+        for task in range(tasks):
+            part = paths.part_file(file, task, tasks)
+            records += read_jsonl(part, model)
+            run.add_input(part)
+        write_jsonl(file, records)
+        run.add_output(file)
+        log.info("%s: %d records from %d parts", paths.relative(file), len(records), tasks)
+    log.info("wrote %s", run.save())
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("docling").setLevel(logging.WARNING)  # several lines per paper otherwise
-    run_day(date.fromisoformat(os.environ["RUMI_DAY"]))  # the day to process, from .env
+    p = argparse.ArgumentParser(description="Convert one day of papers into chunks and figures.")
+    p.add_argument("--merge", type=int, metavar="TASKS", help="join the parts TASKS tasks wrote")
+    args = p.parse_args()
+    day = date.fromisoformat(os.environ["RUMI_DAY"])  # the day to process, from .env
+    if args.merge:
+        merge(day, args.merge)
+    else:
+        run_day(day, *this_task())

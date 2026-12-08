@@ -8,11 +8,12 @@ An edition is what arrived from the run's hour the day before to that hour on th
 
 [`run.py`](run.py) is its one definition: the steps, their groups and their settings. [`workflow.yaml`](workflow.yaml) only carries them out.
 
-1. **Papers:** `ingest-papers` → `process-papers` → `index` → `index --prune`.
+1. **Papers:** `ingest-papers` → `process-papers` → `process-papers --merge` → `index` → `index --prune`.
 2. **Comments:** every source (`ingest-hn`) for the edition, then again for the edition before (points are young when first read); then `load-posts` for both.
 
 The rules:
 - **One step after another,** each reading what the steps before it wrote.
+- **`process-papers` shares the papers between 4 tasks,** each on its own machine, at the same time: a task takes every 4th paper and writes its part. `process-papers --merge` then joins the parts into the two files `index` reads. A task that fails fails the step.
 - **Papers never wait on the rest.** A failed paper step skips the paper steps after it; a failed source skips nothing.
 - **The run fails at the end,** naming each step that failed or was skipped. That raises the alert "Rumi: daily run failed" ([`src/monitoring`](../monitoring/alerts.json)), emailed to the team.
 - **One run at a time:** if another run is active, the later start stops before running anything.
@@ -26,10 +27,10 @@ The rules:
 **A failed morning is recovered by hand,** after the alert: most failures need a fix first, and the steps that call other sites already retry once. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
 - **the edition** (empty: today, Eastern);
 - **every step**, even those done (by default it resumes where the edition stopped);
-- **a number of papers, for a test:** only `ingest-papers` and `process-papers` run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
+- **a number of papers, for a test:** only `ingest-papers`, `process-papers` and its merge run, on that many papers of today's edition, in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
 - **whether to build and deploy first.**
 
-**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded and started after the step before it ended. Tests are left out. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to.
+**Resuming:** a start reads the jobs' own execution records. A step is done when its latest execution, for its day and arguments, succeeded (every task of it) and started after the step before it ended. Tests are left out. So a failed `index` resumes at `index`, and the comments loaded before it are loaded again, since they found no paper of the day to link to. An edition converted before 12/09, by one task, has no merge on record: start it with every step.
 
 **arXiv's feed** holds one batch, replaced each weekday soon after midnight Eastern: an edition's papers can be fetched until then (Friday's until Monday). A day already fetched can be run again at any time from its saved files.
 
@@ -50,15 +51,18 @@ gcloud scheduler jobs pause daily-run --location us-east4 --project rumi-ac215  
 | Job | Image (folder) | Size | Time limit | Database |
 |---|---|---|---|---|
 | `ingest-papers` | `ingest_papers` | 1 CPU, 1 GiB | 45 min, retried once (14 min 26 s; 3 min with the downloads saved) | |
-| `process-papers` | `process_papers` | 4 CPU, 16 GiB | 240 min (53 min) | |
+| `process-papers` | `process_papers` | 4 tasks of 4 CPU, 16 GiB | 90 min a task | |
+| `process-papers --merge` | `process_papers` | 1 task of 4 CPU, 16 GiB | 15 min | |
 | `index` | `index` | 2 CPU, 4 GiB | 120 min (22 min) | yes |
 | `index --prune` | `index` | 2 CPU, 4 GiB | 10 min (3.5 min) | yes |
 | `ingest-hn` | `ingest_hn` | 1 CPU, 1 GiB | 15 min, retried once (16 to 28 s) | |
 | `load-posts` | `load_posts` | 1 CPU, 512 MiB | 10 min (12 to 22 s) | yes |
 
-Measured on 12/03's edition (473 papers), the first whole one: 1 h 23 min, of which the comments took 1.5 min. Its first try, the evening before, failed when `index` ran out of its 45 minutes.
+The times in brackets were measured on 12/03's edition (473 papers), the first whole one, when `process-papers` took 53 min as one task: 1 h 23 min in all, of which the comments took 1.5 min. Its first try, the evening before, failed when `index` ran out of its 45 minutes.
 
-The limits of `process-papers` and `index` were 90 and 45 minutes until 12/08, whose edition had 1,099 papers: `process-papers` was stopped at paper 721. Both now fit an edition of twice that size.
+**12/08's edition had 1,099 papers,** against 428 the day before: `process-papers`, then one task with a 90-minute limit, was stopped at paper 721, and `index` (45 minutes then) would have needed about 42. Since then:
+- `process-papers` runs as 4 tasks. From the measured time of each paper, the slowest of 4 shares takes about 20 minutes on 12/07's edition and about 40 on 12/08's, so 90 minutes a task fits an edition of twice that size. The same machine-minutes are paid, plus 3 more starts of about 2 minutes.
+- `index` has 120 minutes.
 
 The workflow waits for each step up to its limit for every attempt, plus 5 minutes to start.
 
@@ -75,7 +79,7 @@ Settings that aren't in the repository: arXiv's contact address is the repositor
 ## Adding a step
 
 - **A source of comments:** one line in `SOURCES` ([`run.py`](run.py)) and one job in [`jobs.py`](jobs.py), named like its folder.
-- **Any other step:** one `Step` in `STEPS`, in its group, and its job if it is new. A group in `CHAINED` skips its later steps after a failure.
+- **Any other step:** one `Step` in `STEPS`, in its group, and its job if it is new. A job with `tasks` runs that many at once, and Cloud Run tells each its number (`CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT`). A group in `CHAINED` skips its later steps after a failure.
 
 ## Four editions of passages in the database
 
