@@ -10,6 +10,7 @@ another model back.
     uv run python served.py --champion     # the champion
     uv run python served.py --version 3    # one version of rumi-embedder (a promotion's dry run)
     uv run python served.py --mark 3       # record version 3 as served; --mark base: the base model
+    uv run python served.py --check-mark   # fail now if this account can't move an alias
 
 Prints one KEY=value per line, for a workflow's $GITHUB_ENV:
     EMBED_MODEL, EMBED_MODEL_REVISION  what embed, index and the API are set to (their own names)
@@ -28,6 +29,7 @@ PROJECT = "rumi-ac215"
 REGION = "us-east4"  # the Model Registry's region (pipeline.py's REGION)
 NAME = "rumi-embedder"
 SERVED = "served"
+CHECK = "served-check"  # --check-mark's throwaway alias
 # The base model at its pinned revision, as embed, index and the API name it when unset.
 BASE = {"EMBED_MODEL": "Qwen/Qwen3-Embedding-0.6B",
         "EMBED_MODEL_REVISION": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
@@ -84,14 +86,28 @@ def mark(models: ModelRegistry | None, version: str) -> None:
         models.add_version_aliases([SERVED], version)
 
 
+def check_mark(models: ModelRegistry | None) -> None:
+    """Add then remove a throwaway alias: a promotion asks this before its switch, since --mark
+    failing after it would leave the database on a model nothing else names. No version: nothing
+    to move."""
+    versions = models.list_versions() if models else []
+    if versions:
+        models.add_version_aliases([CHECK], versions[0].version_id)
+        models.remove_version_aliases([CHECK], versions[0].version_id)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="The served or champion embedding model (docstring)")
     which = p.add_mutually_exclusive_group()
     which.add_argument("--champion", action="store_true", help="the model register chose")
     which.add_argument("--version", help="this version of rumi-embedder")
     which.add_argument("--mark", metavar="VERSION", help="record VERSION (or base) as served")
+    which.add_argument("--check-mark", action="store_true", help="fail if an alias can't be moved")
     args = p.parse_args(argv)
     models = registry()
+    if args.check_mark:
+        check_mark(models)
+        return
     if args.mark:
         mark(models, args.mark)
         return

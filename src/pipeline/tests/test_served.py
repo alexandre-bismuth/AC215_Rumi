@@ -112,3 +112,18 @@ def test_mark_again_changes_nothing(registry):
     models = registry(FakeRegistry(version("3", ["served"])))
     served.main(["--mark", "3"])
     assert models.versions["3"].version_aliases == ["served"]
+
+
+def test_check_mark_writes_and_leaves_nothing(registry):
+    models = registry(FakeRegistry(version("3", ["champion"])))
+    served.main(["--check-mark"])
+    assert models.versions["3"].version_aliases == ["champion"]
+    registry(None)
+    served.main(["--check-mark"])  # no version yet: nothing to move
+
+
+def test_check_mark_fails_when_the_alias_cannot_be_written(registry):
+    models = registry(FakeRegistry(version("3")))
+    models.add_version_aliases = lambda *a: (_ for _ in ()).throw(PermissionError("denied"))
+    with pytest.raises(PermissionError):
+        served.main(["--check-mark"])

@@ -12,11 +12,11 @@ set -euo pipefail
 
 IMG=us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
 TAG=$SHA
-if [[ -n "$MODEL_URI" ]]; then
+if [[ -n "${MODEL_URI:-}" ]]; then
   # A fine-tuned model: copied into the build folder (git ignores it), then into the image.
   rm -rf src/embed/model
   gcloud storage cp -r "$MODEL_URI" src/embed/
-  TAG=$SHA-v$MODEL_VERSION
+  TAG=$SHA-v${MODEL_VERSION:-}
 fi
 docker build -f src/embed/Dockerfile --build-arg GIT_COMMIT="$SHA" \
   --build-arg EMBED_MODEL="$EMBED_MODEL" --build-arg EMBED_MODEL_REVISION="$EMBED_MODEL_REVISION" \
@@ -38,3 +38,8 @@ gcloud run deploy embed --image "$IMG:$TAG" --region us-east4 --project rumi-ac2
   --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
   --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
   --set-env-vars EMBED_BATCH_SIZE=16 "$@"
+# A deploy with --no-traffic (a promotion, or its dry run) pins the traffic to one revision, and
+# later deploys would then be built but not served: a live deploy takes the traffic back.
+if [[ " $* " != *" --no-traffic "* ]]; then
+  gcloud run services update-traffic embed --region us-east4 --project rumi-ac215 --to-latest
+fi

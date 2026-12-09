@@ -14,6 +14,8 @@ def test_the_job_runs_the_sender_once_on_the_api_image():
 
 def test_the_job_ranks_with_the_served_model(monkeypatch):
     # deploy-app.yml sets these from the Model Registry; unset, the base model.
+    monkeypatch.delenv("EMBED_MODEL", raising=False)
+    monkeypatch.delenv("EMBED_MODEL_REVISION", raising=False)
     [job] = email_job.commands("abc1234", schedule=False, schedule_exists=False)
     assert "EMBED_MODEL=;EMBED_MODEL_REVISION=;" in job[job.index("--set-env-vars") + 1]
     monkeypatch.setenv("EMBED_MODEL", "/app/embed/model")

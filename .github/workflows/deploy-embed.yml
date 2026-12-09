@@ -65,3 +65,4 @@ jobs:
           curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 180 \
             -H "Authorization: Bearer $TOKEN" $EMBED_URL/health | tee health.json
           grep -q "\"model_revision\":\"$EMBED_MODEL_REVISION\"" health.json
+          grep -q "\"git_commit\":\"$(git rev-parse --short HEAD)\"" health.json # this deploy is the one served

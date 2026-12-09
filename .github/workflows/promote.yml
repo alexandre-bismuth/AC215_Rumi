@@ -36,12 +36,17 @@ on:
         type: boolean
         default: false
 
-# Never beside a deploy of the daily run's jobs, which also sets index's model.
+# Never beside a deploy of the daily run's jobs, which also sets index's model. The cost: such a
+# deploy waits for a promotion to end (hours), and GitHub keeps one waiting run per group, so a
+# promotion waiting behind one deploy is cancelled by a second; the next night tries again.
 concurrency: daily-run-deploy
 
 jobs:
   promote:
     runs-on: ubuntu-24.04
+    # Never beside a deploy of embed either (deploy-embed.yml's group): it would take the traffic
+    # with the other model in the middle of a switch.
+    concurrency: deploy-embed
     # A re-embed of 4 editions: about 250,000 passages, up to 1.5 h on the L4; plus the build.
     timeout-minutes: 300
     permissions:
@@ -124,7 +129,8 @@ jobs:
         run: |
           echo "Dry run: $EMBED_MODEL_REVISION (version $MODEL_VERSION) is on embed's revision" \
             "$NEXT_REVISION with no traffic, and every chunk has its vector in the side table." \
-            "Nothing live changed." >> "$GITHUB_STEP_SUMMARY"
+            "Nothing live changed. Both stay until the next re-embed or promotion: the side table" \
+            "(chunk_vectors_next) holds about 1 GB at 4 editions." >> "$GITHUB_STEP_SUMMARY"
       # The day's edition may have started meanwhile: wait for it, then embed what it added.
       - name: Catch up
         if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
@@ -138,9 +144,13 @@ jobs:
             --update-env-vars "EMBED_URL=$NEXT_URL,EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
       # 3 and 4. The switch, then embed's traffic, then the record. A deploy of embed since step 1
       # would have made another revision the latest: stop before the switch rather than serve it.
+      # First, that the alias can be written: failing after the switch would leave the database on
+      # the new model and everything else on the old one.
       - name: Switch
+        id: switch
         if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
         run: |
+          (cd src/pipeline && uv run --no-dev python served.py --check-mark)
           LATEST=$(gcloud run services describe embed --region $REGION --project $PROJECT \
             --format 'value(status.latestCreatedRevisionName)')
           if [[ "$LATEST" != "$NEXT_REVISION" ]]; then
@@ -149,13 +159,15 @@ jobs:
           gcloud run jobs execute index --region $REGION --project $PROJECT --wait \
             --args=python,main.py,--switch \
             --update-env-vars "EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
+          echo "switched=yes" >> "$GITHUB_OUTPUT"
           # Back to "the latest revision gets the traffic", so the next deploy of embed is served.
           gcloud run services update-traffic embed --region $REGION --project $PROJECT --to-latest
           cd src/pipeline && uv run --no-dev python served.py --mark "${MODEL_VERSION:-base}"
       # 5. What the deploys would set from the Registry, set now: index's daily job, the api and
-      # the weekly email's job (only the model; their images stay).
+      # the weekly email's job (only the model; their images stay). Whenever the database switched,
+      # even if the traffic or the record then failed: index's daily job must name the live model.
       - name: Name the new model everywhere
-        if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
+        if: always() && steps.switch.outputs.switched == 'yes'
         run: |
           MODEL="EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
           gcloud run jobs update index --region $REGION --project $PROJECT --update-env-vars "$MODEL"
