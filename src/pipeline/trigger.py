@@ -31,8 +31,16 @@ def snapshot_name(name: str) -> str:
     return name
 
 
+# The files of src/train that its image holds (src/train/Dockerfile): only they change the trained
+# model. feedback_eval.py, for one, is an offline test, not part of training.
+TRAIN_IMAGE_FILES = {"train.py", "evaluate.py", "Dockerfile", "pyproject.toml", "uv.lock"}
+
+
 def changes_the_model(path: str) -> bool:
-    """False for docs and tests: the trained model would be the same."""
+    """False for docs and tests, and for src/train files outside its image: the trained model
+    would be the same."""
+    if path.startswith("src/train/"):
+        return path.removeprefix("src/train/") in TRAIN_IMAGE_FILES
     return not path.endswith(".md") and "/tests/" not in path
 
 
