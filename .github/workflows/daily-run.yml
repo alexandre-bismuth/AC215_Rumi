@@ -101,14 +101,15 @@ jobs:
               --filter 'state=ACTIVE' --format 'value(name)' | grep -q .; do
             echo "An edition is running: waiting"; sleep 60
           done
-      # arXiv's contact address is a repository secret, never in the repository. EMBED_MODEL and
-      # EMBED_MODEL_REVISION are repository variables: unset means the base model, the one
-      # deploy-embed.yml builds.
+      # index embeds with the model embed serves, read from the Model Registry
+      # (src/pipeline/served.py; none: the base model). promote.yml changes it.
+      - name: Which model
+        working-directory: src/pipeline
+        run: uv run --no-dev python served.py >> "$GITHUB_ENV"
+      # arXiv's contact address is a repository secret, never in the repository.
       - name: Update the jobs
         env:
           ARXIV_CONTACT_EMAIL: ${{ secrets.ARXIV_CONTACT_EMAIL }}
-          EMBED_MODEL: ${{ vars.EMBED_MODEL }}
-          EMBED_MODEL_REVISION: ${{ vars.EMBED_MODEL_REVISION }}
         run: python3 src/daily_run/jobs.py --tag "$SHA"
       - name: Update the workflow and the schedule
         working-directory: src/daily_run

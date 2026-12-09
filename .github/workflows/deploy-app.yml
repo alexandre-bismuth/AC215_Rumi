@@ -50,6 +50,16 @@ jobs:
           id_token_include_email: true
       - uses: google-github-actions/setup-gcloud@v3.0.1
       - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      - uses: astral-sh/setup-uv@v10.3.0 # served.py reads the Model Registry
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      # The embedding model embed serves and the database's vectors come from (none: the base
+      # model), from the Model Registry (src/pipeline/served.py): the api and the weekly email
+      # name their profile vectors with it, and recompute those of another model.
+      - name: Which model
+        working-directory: src/pipeline
+        run: uv run --no-dev python served.py >> "$GITHUB_ENV"
       - name: Build and push
         run: |
           SHA=$(git rev-parse --short HEAD)
@@ -101,7 +111,7 @@ jobs:
             --min-instances 0 --max-instances 1 --timeout 300 \
             --add-cloudsql-instances rumi-ac215:us-east4:rumi-db \
             --set-secrets "$SECRETS" \
-            --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db;LLM_LOCATION=us;SUGGEST_MODEL=gemini-4-hydrogen;SUGGEST_THINKING=medium;CHAT_MODEL=gemini-4-hydrogen;CHAT_THINKING=low;ADMIN_UIDS=$ADMIN_UIDS"
+            --set-env-vars "^;^SEARCH_MODE=live;SIGN_IN=required;EMBED_URL=$EMBED_URL;EMBED_MODEL=$EMBED_MODEL;EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION;APP_URL=$APP_URL;DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/rumi-ac215:us-east4:rumi-db;LLM_LOCATION=us;SUGGEST_MODEL=gemini-4-hydrogen;SUGGEST_THINKING=medium;CHAT_MODEL=gemini-4-hydrogen;CHAT_THINKING=low;ADMIN_UIDS=$ADMIN_UIDS"
           if [ "${{ vars.WEEKLY_EMAIL }}" = on ]; then python3 src/api/email_job.py --tag $SHA; fi # the weekly email's job follows the api's image
       # Public. github-deploy can't change who may call a service, so --allow-unauthenticated only
       # warns here: an admin made it public once, and a redeploy keeps that. Its pages call the api

@@ -1,0 +1,167 @@
+# Serve the champion: when the training pipeline's register step promotes a model (the `champion`
+# alias in the Model Registry), this workflow puts it in service. It checks every night and stops
+# in seconds when the served model (the `served` alias; none: the base model) is already the
+# champion, so a rejected model changes nothing and nobody presses a button.
+#
+# The steps, when they differ (src/pipeline/served.py, src/index/main.py):
+#   1. embed with the new model as a revision with no traffic, at its own address (`next`);
+#   2. index --reembed: every stored chunk through `next`, into a side table; searches go on;
+#   3. index --switch: the new vectors go live in one transaction, item vectors recomputed;
+#   4. embed's traffic to the new revision, and the Registry's `served` alias to the model;
+#   5. index's daily job, the api and the weekly email named with the new model.
+# Steps 3 to 5 take about a minute; meanwhile a search may embed its query with the other model.
+# If a step after 4 fails, the deploys put it right: they read the served model from the Registry.
+#
+# It is pulled, not pushed: the training job never acts on GitHub, so it needs no GitHub token,
+# and a failed promotion is tried again the next night. It runs at 3 am Eastern, hours before the
+# daily run (8:03), and waits for a running edition to end first, so a load and a switch never
+# overlap (index also refuses to mix two models' vectors).
+#
+# Run button: `version` tries one Registry version as a dry run: steps 1 and 2 only, nothing live
+# changes (how the path is tested on a model that never passed the rule). `dry_run` does the same
+# for the champion.
+name: Promote
+
+on:
+  schedule:
+    - cron: "0 8 * * *" # 08:00 UTC: 3 am Eastern (4 am in summer)
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "A version of rumi-embedder to try instead of the champion (always a dry run)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Stop after the re-embed: nothing live changes"
+        type: boolean
+        default: false
+
+# Never beside a deploy of the daily run's jobs, which also sets index's model.
+concurrency: daily-run-deploy
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    # A re-embed of 4 editions: about 250,000 passages, up to 1.5 h on the L4; plus the build.
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    env:
+      PROJECT: rumi-ac215
+      REGION: us-east4
+      # A tagged revision's own address: https://<tag>---<service>-<project number>.<region>.run.app
+      NEXT_URL: https://next---embed-924630456969.us-east4.run.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+      # The served model and the one to serve, from the Registry. The version from the form is
+      # passed through a variable, and served.py accepts only a version that exists.
+      - name: Which model
+        id: which
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          cd src/pipeline
+          uv run --no-dev python served.py > "$RUNNER_TEMP/served.env"
+          if [[ -n "$VERSION" ]]; then
+            uv run --no-dev python served.py --version "$VERSION" > "$RUNNER_TEMP/target.env"
+          else
+            uv run --no-dev python served.py --champion > "$RUNNER_TEMP/target.env"
+          fi
+          served=$(grep EMBED_MODEL_REVISION= "$RUNNER_TEMP/served.env")
+          target=$(grep EMBED_MODEL_REVISION= "$RUNNER_TEMP/target.env")
+          cat "$RUNNER_TEMP/target.env" >> "$GITHUB_ENV" # EMBED_MODEL, ..., MODEL_VERSION
+          echo "Served: ${served#*=}; to serve: ${target#*=}"
+          if [[ "$served" == "$target" ]]; then
+            echo "embed already serves ${target#*=}: nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+            # A chosen version is always a dry run: only the champion goes live.
+            if [[ -n "$VERSION" || "$DRY_RUN" == "true" ]]; then dry=true; else dry=false; fi
+            echo "dry=$dry" >> "$GITHUB_OUTPUT"
+          fi
+      # As in daily-run.yml's deploy: an edition writes chunks that the re-embed must cover.
+      - name: Wait for a running edition to end
+        if: steps.which.outputs.go == 'yes'
+        run: |
+          while gcloud workflows executions list daily-run --location $REGION --project $PROJECT \
+              --filter 'state=ACTIVE' --format 'value(name)' | grep -q .; do
+            echo "An edition is running: waiting"; sleep 60
+          done
+      # 1. The image with the new model, deployed with no traffic: live searches stay on the old
+      # revision. PyTorch and the model take most of the runner's free disk: ~20 GB back.
+      - name: Deploy embed with the new model, no traffic
+        if: steps.which.outputs.go == 'yes'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
+          SHA=$(git rev-parse --short HEAD) src/embed/deploy.sh --no-traffic --tag next
+          REVISION=$(gcloud run services describe embed --region $REGION --project $PROJECT \
+            --format 'value(status.latestCreatedRevisionName)')
+          echo "NEXT_REVISION=$REVISION" >> "$GITHUB_ENV"
+      # 2. index's own job (its database connection and embed's caller), with the model and the
+      # `next` address for this execution only. It checks that `next` serves that model. The
+      # arguments replace the image's command. Resumable: a second run adds only what is missing.
+      - name: Re-embed every stored chunk
+        if: steps.which.outputs.go == 'yes'
+        run: |
+          gcloud run jobs execute index --region $REGION --project $PROJECT --wait \
+            --task-timeout 180m --args=python,main.py,--reembed \
+            --update-env-vars "EMBED_URL=$NEXT_URL,EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
+      - name: Dry run ends here
+        if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry == 'true'
+        run: |
+          echo "Dry run: $EMBED_MODEL_REVISION (version $MODEL_VERSION) is on embed's revision" \
+            "$NEXT_REVISION with no traffic, and every chunk has its vector in the side table." \
+            "Nothing live changed." >> "$GITHUB_STEP_SUMMARY"
+      # The day's edition may have started meanwhile: wait for it, then embed what it added.
+      - name: Catch up
+        if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
+        run: |
+          while gcloud workflows executions list daily-run --location $REGION --project $PROJECT \
+              --filter 'state=ACTIVE' --format 'value(name)' | grep -q .; do
+            echo "An edition is running: waiting"; sleep 60
+          done
+          gcloud run jobs execute index --region $REGION --project $PROJECT --wait \
+            --task-timeout 180m --args=python,main.py,--reembed \
+            --update-env-vars "EMBED_URL=$NEXT_URL,EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
+      # 3 and 4. The switch, then embed's traffic, then the record. A deploy of embed since step 1
+      # would have made another revision the latest: stop before the switch rather than serve it.
+      - name: Switch
+        if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
+        run: |
+          LATEST=$(gcloud run services describe embed --region $REGION --project $PROJECT \
+            --format 'value(status.latestCreatedRevisionName)')
+          if [[ "$LATEST" != "$NEXT_REVISION" ]]; then
+            echo "::error::embed was deployed meanwhile ($LATEST): nothing switched, run again"; exit 1
+          fi
+          gcloud run jobs execute index --region $REGION --project $PROJECT --wait \
+            --args=python,main.py,--switch \
+            --update-env-vars "EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
+          # Back to "the latest revision gets the traffic", so the next deploy of embed is served.
+          gcloud run services update-traffic embed --region $REGION --project $PROJECT --to-latest
+          cd src/pipeline && uv run --no-dev python served.py --mark "${MODEL_VERSION:-base}"
+      # 5. What the deploys would set from the Registry, set now: index's daily job, the api and
+      # the weekly email's job (only the model; their images stay).
+      - name: Name the new model everywhere
+        if: steps.which.outputs.go == 'yes' && steps.which.outputs.dry != 'true'
+        run: |
+          MODEL="EMBED_MODEL=$EMBED_MODEL,EMBED_MODEL_REVISION=$EMBED_MODEL_REVISION"
+          gcloud run jobs update index --region $REGION --project $PROJECT --update-env-vars "$MODEL"
+          gcloud run services update api --region $REGION --project $PROJECT --update-env-vars "$MODEL"
+          if gcloud run jobs describe weekly-email --region $REGION --project $PROJECT > /dev/null 2>&1; then
+            gcloud run jobs update weekly-email --region $REGION --project $PROJECT --update-env-vars "$MODEL"
+          fi
+          echo "Now served: $EMBED_MODEL_REVISION (rumi-embedder version ${MODEL_VERSION:-none, the base model})." \
+            >> "$GITHUB_STEP_SUMMARY"

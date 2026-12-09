@@ -54,7 +54,7 @@ Measured from a laptop on the whole of 2026-10-09 (112 papers, 10,197 chunks, 2.
 
 ## Changing the model
 
-Searches compare a profile's vector with chunk vectors, so both must come from the same model. When a fine-tuned model is promoted, every stored chunk is embedded again before anything switches:
+Searches compare a profile's vector with chunk vectors, so both must come from the same model. When a fine-tuned model is promoted, every stored chunk is embedded again before anything switches. `.github/workflows/promote.yml` runs these steps in `index`'s Cloud Run job ([`embed`'s README](../embed/README.md#serve-a-fine-tuned-model)); by hand:
 
 1. **`--reembed`**, with `EMBED_URL` pointing at an `embed` that serves the new model (a Cloud Run revision with no traffic) and `EMBED_MODEL`/`EMBED_MODEL_REVISION` set to it. It rebuilds each chunk's embedded text from `chunks` (its `prefix`, a line break, its `text`; no day files needed) and writes the new vectors to a side table, `chunk_vectors_next` (a chunk's row goes with it). `chunks` is never written, so live searches go on as before.
    - 256 chunks at a time, each batch committed: a stopped run resumes where it was. Run it again to pick up days indexed meanwhile.
@@ -109,7 +109,7 @@ Measured inside 600 MB (pgvector 0.8.5, Postgres 17, a laptop SSD) at 1 CPU and 
 | `EMBED_URL` | The `embed` service; set in `docker-compose.yml`. Empty: embed on CPU |
 | `GOOGLE_APPLICATION_CREDENTIALS` | The key used to call `embed` in Docker (`/secrets/embed-invoker.json`) |
 | `EMBED_BATCH_SIZE` | On CPU: chunks embedded at once (default 16); lower it if memory runs out |
-| `EMBED_MODEL`, `EMBED_MODEL_REVISION` | The model `embed` must serve (default: the base model at its pinned revision); set in `.env` when a fine-tuned model is promoted ([`embed`'s README](../embed/README.md#serve-a-fine-tuned-model)). The CPU path embeds with the base model only |
+| `EMBED_MODEL`, `EMBED_MODEL_REVISION` | The model `embed` must serve (default: the base model at its pinned revision); the daily job gets the served model from its deploy, and `promote.yml` changes it with a promotion ([`embed`'s README](../embed/README.md#serve-a-fine-tuned-model)); set it in `.env` for runs by hand. The CPU path embeds with the base model only |
 
 ## Design choices
 
