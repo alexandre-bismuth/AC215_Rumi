@@ -31,7 +31,9 @@ BASE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"  # same as embed and 
 # The images a run uses unless --train-image / --prepare-image name others. Each is tagged with
 # the commit it was built from: the pipeline runs the code inside the image, not the checkout, so
 # a change in src/train reaches a run only through a new image.
-TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2f9f1d4"  # src/train/
+# train:2a95878 is the first with evaluate's val1/val2 split, which register decides on: an older
+# image trains for hours, then stops at register.
+TRAIN_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/train:2a95878"  # src/train/
 PREPARE_IMAGE = "us-east4-docker.pkg.dev/rumi-ac215/rumi/prepare-data:b187f58"  # src/prepare_data/
 
 

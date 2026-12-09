@@ -28,6 +28,12 @@ def test_docs_and_tests_start_nothing():
     assert trigger.decide(changed) is None
 
 
+def test_train_files_outside_its_image_start_nothing():
+    # The image copies train.py and evaluate.py only: an offline script changes no model.
+    assert trigger.decide(["src/train/feedback_eval.py"]) is None
+    assert trigger.decide(["src/train/uv.lock"]) == ["--snapshot", trigger.SNAPSHOT]
+
+
 def test_odd_snapshot_names_are_refused():
     with pytest.raises(ValueError):
         trigger.decide(["training-data/x;rm -rf.dvc"])
