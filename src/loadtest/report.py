@@ -10,7 +10,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from cost import Day, cost_per_user_day
+from cost import ACTIVE_HOURS, Day, cost_per_user_day
 
 # What one researcher does in a day: open the front page twice, read 4 papers, vote on 3, search
 # twice. Saving a profile happens once, at onboarding, so it isn't counted per day.
@@ -57,7 +57,9 @@ def typical_day(stats: dict[str, dict]) -> Day:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("stats", type=Path, help="Locust's <prefix>_stats.csv")
-    p.add_argument("--users", type=int, default=100, help="users sharing Cloud SQL's fixed cost")
+    p.add_argument("--users", type=int, default=100, help="users sharing the fixed costs")
+    p.add_argument("--active-hours", type=float, default=ACTIVE_HOURS,
+                   help="hours of the day their searches are spread over")  # fmt: skip
     args = p.parse_args()
 
     stats = read_stats(args.stats)
@@ -65,9 +67,11 @@ def main() -> None:
     if missing := set(TYPICAL_DAY) - set(stats):
         print(f"\nNo cost: this run has no {', '.join(sorted(missing))} (run the whole day)")
         return
-    print(f"\nCost per user per day, {args.users} users, typical day {TYPICAL_DAY}:\n")
-    for part, dollars in cost_per_user_day(typical_day(stats), args.users).items():
-        print(f"  {part:<12} ${dollars:.6f}")
+    print(f"\nCost per user per day, {args.users} users searching over {args.active_hours:g} h, "
+          f"typical day {TYPICAL_DAY}:\n")  # fmt: skip
+    day = typical_day(stats)
+    for part, dollars in cost_per_user_day(day, args.users, active_hours=args.active_hours).items():
+        print(f"  {part:<18} ${dollars:.6f}")
 
 
 if __name__ == "__main__":
