@@ -84,11 +84,11 @@ Every function below is left out on purpose: it needs a GPU, a real model, a pai
 
 | Service | Not tested | Why | What is tested instead |
 |---|---|---|---|
-| `process_papers` | `download_models.py` (all of it) | Downloads Docling's models (~670 MB) and the tokenizer when the image is built | The build itself: the step runs offline afterwards |
-| `process_papers` | `convert.py`: `convert_pdf`, `pdf_figures`; `main.py`: `pdf_figures` | PDF conversion runs Docling's layout models: minutes per paper on a CPU | HTML conversion, chunking and the run's failure rules, with Docling's output faked |
+| `process_papers` | `download_models.py` (all of it); `chunking.py`: `load_tokenizer` | Download or load the real Docling models (~670 MB) and the Qwen3 tokenizer | The build itself: the step runs offline afterwards; chunking and the run with an in-memory word tokenizer |
+| `process_papers` | `convert.py`: `convert_pdf`, `pdf_figures`; `main.py`: `pdf_figures` | PDF conversion runs Docling's layout models: minutes per paper on a CPU | HTML conversion with real Docling on a small page; the run's failure rules with Docling's output faked |
 | `embed` | `main.py`: `load_model`, the start-up that calls it | Loads the real Qwen3-Embedding weights (1.2 GB) | The routes, input limits and prompts, with a fake model |
 | `train` | `train.py`: `main` | A real training run: minutes of GPU on the 0.6B model | The data, batching and checkpoint functions it calls ([`src/train/README.md`](../src/train/README.md#tests)) |
-| `prepare_data` | `main.py`: `main` | Reads the full ratings and the bucket's caches, and writes a snapshot | Each step it chains: cleaning, the split and its leakage check, metadata, profiles, the manifest |
+| `prepare_data` | `main.py`: `main`; `profiles.py`: `gemini_client` | `main` reads the full ratings and the bucket's caches, and writes a snapshot; `gemini_client` builds the real Vertex AI client | Each step it chains: cleaning, the split and its leakage check, metadata, profiles, the manifest |
 | `api` | `compare_retrieval.py`: `main` and the calls to Gemini and `embed` it makes | An offline experiment: one run costs real Gemini and GPU | Choosing each user's pool and the scoring (NDCG@5) |
 | `api` | `example_front_page.py`: `main` | Builds the landing page's example from the database and `embed`, run by hand | How papers go to topics and fill the page, and the summary line |
 | `api` | `search.py`, `context_search.py`, `grep_search.py`: the `python <file>.py` command lines | Hand-run tools around the tested functions | `search()`, `context_search()` and `grep_search()` themselves |
