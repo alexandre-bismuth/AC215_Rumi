@@ -63,20 +63,36 @@ The deploys run the same jobs first, and deploy only if they pass.
 
 ## Coverage
 
-`make test` fails if any service's tests cover less than 50% of its code. Measured on `main` on 11/29 (the API with Postgres, as in CI):
+`make test` fails if any service's tests cover less than 70% of its lines, the course's minimum. New services copy the gate from `templates/python-service/`. Measured by CI on `main` on 12/10 (150eb99), the API and `index` with Postgres:
 
-| Service | Coverage |
-|---|---|
-| `api` | 94% |
-| `common` | 99% |
-| `ingest_papers` | 89% |
-| `ingest_hn` | 93% (12/03) |
-| `load_posts` | 97% (12/03) |
-| `process_papers` | 84% |
-| `index` | 99% (12/03, with Postgres) |
-| `embed` | 84% |
-| `prepare_data` | 86% |
-| `train` | 89% |
-| `pipeline` | 71% |
-| `monitoring` | 75% |
-| `loadtest` | 98% (its report and cost formula) |
+| Service | Coverage | Service | Coverage |
+|---|---|---|---|
+| `api` | 94% | `index` | 99% |
+| `common` | 99% | `embed` | 84% |
+| `ingest_papers` | 95% | `pipeline` | 94% |
+| `ingest_hn` | 93% | `train` | 89% |
+| `ingest_bluesky` | 97% | `prepare_data` | 86% |
+| `ingest_announcements` | 98% | `monitoring` | 75% |
+| `load_posts` | 97% | `loadtest` | 98% |
+| `daily_run` | 98% | `process_papers` | 84% |
+
+Without a test Postgres, the API and `index` skip their database tests and read lower (68% and 76%): run them as in [Run the tests by hand](#run-the-tests-by-hand).
+
+### What is not tested, and why
+
+Every function below is left out on purpose: it needs a GPU, a real model, a paid API or a live cloud service, or it is a script's command line around functions that are tested. Lines a function misses only on an error path are not listed.
+
+| Service | Not tested | Why | What is tested instead |
+|---|---|---|---|
+| `process_papers` | `download_models.py` (all of it) | Downloads Docling's models (~670 MB) and the tokenizer when the image is built | The build itself: the step runs offline afterwards |
+| `process_papers` | `convert.py`: `convert_pdf`, `pdf_figures`; `main.py`: `pdf_figures` | PDF conversion runs Docling's layout models: minutes per paper on a CPU | HTML conversion, chunking and the run's failure rules, with Docling's output faked |
+| `embed` | `main.py`: `load_model`, the start-up that calls it | Loads the real Qwen3-Embedding weights (1.2 GB) | The routes, input limits and prompts, with a fake model |
+| `train` | `train.py`: `main` | A real training run: minutes of GPU on the 0.6B model | The data, batching and checkpoint functions it calls ([`src/train/README.md`](../src/train/README.md#tests)) |
+| `prepare_data` | `main.py`: `main` | Reads the full ratings and the bucket's caches, and writes a snapshot | Each step it chains: cleaning, the split and its leakage check, metadata, profiles, the manifest |
+| `monitoring` | `apply.py`: `main` | Creates the alerts, dashboard and uptime check on the real Cloud Monitoring project | The JSON files and Monitoring's limits, creating or replacing each object, the email channel, errors |
+| `api` | `compare_retrieval.py`: `main` and the calls to Gemini and `embed` it makes | An offline experiment: one run costs real Gemini and GPU | Choosing each user's pool and the scoring (NDCG@5) |
+| `api` | `example_front_page.py`: `main` | Builds the landing page's example from the database and `embed`, run by hand | How papers go to topics and fill the page, and the summary line |
+| `api` | `search.py`, `context_search.py`, `grep_search.py`: the `python <file>.py` command lines | Hand-run tools around the tested functions | `search()`, `context_search()` and `grep_search()` themselves |
+| every service | `if __name__ == "__main__":` | Only starts the step | The function it calls |
+
+System tests (`tests/system/`) and the browser tests cover the running app end to end, which none of the coverage numbers count.
