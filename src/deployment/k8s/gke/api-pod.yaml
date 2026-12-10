@@ -1,0 +1,37 @@
+# The API's pods on GKE: run as the `api` account (api.yaml), reach Cloud SQL through a proxy beside
+# each API container, and read their secrets from Secret Manager.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      serviceAccountName: api
+      initContainers:
+        # The Cloud SQL Auth Proxy, as a sidecar (an init container that keeps running): it starts
+        # before the API and stops after it. It listens on 127.0.0.1:5432 (DATABASE_URL in
+        # settings.yaml) and connects to rumi-db as rumi-api, encrypted, with no IP allowlist and
+        # without touching the database's network settings. The database password still applies.
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2
+          restartPolicy: Always
+          args:
+            - --structured-logs
+            - --port=5432
+            - rumi-ac215:us-east4:rumi-db
+          resources:
+            # Each API pod opens at most 4 connections (src/api/search.py), so the proxy stays small.
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            runAsNonRoot: true # the image's nonroot user
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: secrets # mounted at /secrets by ../base/api.yaml
+          secret: null # not ../base's Kubernetes Secret,
+          csi: # but Secret Manager, through the add-on (api.yaml)
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes: { secretProviderClass: api-secrets }

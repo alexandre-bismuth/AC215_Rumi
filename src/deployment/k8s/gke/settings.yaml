@@ -1,0 +1,29 @@
+# The settings only the GKE cluster has, added to ../base's objects of the same name. The API's other
+# settings (sign-in, Gemini's models, the admins, the embedding model) are copied from the Cloud Run
+# api by scripts/deploy-gke.sh, so the two can't drift apart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+data:
+  DATABASE_URL: postgresql://rumi@127.0.0.1:5432/rumi # the Cloud SQL proxy in the same pod (api-pod.yaml)
+  APP_URL: https://getrumi.me # the app's address in links the API builds (email, connections)
+  # The API calls Gemini as its own account (rumi-api) only where K_SERVICE is set (src/api/llm.py),
+  # and refuses to start there without sign-in (src/api/main.py). Cloud Run sets it; GKE doesn't.
+  K_SERVICE: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  template:
+    spec:
+      containers:
+        - name: frontend
+          env:
+            - { name: SITE_URL, value: "https://getrumi.me" } # for share images and robots.txt
+            # Firebase's web key turns sign-in on. Public by design, kept out of the repository:
+            # deploy-gke.sh copies it from the Cloud Run frontend into this Secret.
+            - name: FIREBASE_API_KEY
+              valueFrom: { secretKeyRef: { name: frontend-firebase, key: FIREBASE_API_KEY } }

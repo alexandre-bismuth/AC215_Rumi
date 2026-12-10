@@ -1,0 +1,22 @@
+[project]
+name = "deployment"
+version = "0.1.0"
+description = "The GKE cluster as code: Pulumi programs for its address and certificate (deploy_base) and the cluster (deploy_k8s)"
+requires-python = "==3.12.*"
+dependencies = [
+    "pulumi==3.280.0",
+    "pulumi-gcp==10.6.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1", "pytest-cov==7.1.0"]
+
+[tool.uv]
+package = false  # programs to run, not a library to install
+
+# make test's coverage (docs/testing.md): of the Pulumi programs, not of their tests.
+[tool.coverage.run]
+source = ["deploy_base", "deploy_k8s"]
+
+[tool.coverage.report]
+fail_under = 50  # percent: below it, make test fails

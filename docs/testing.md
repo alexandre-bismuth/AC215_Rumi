@@ -80,3 +80,4 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `pipeline` | 71% |
 | `monitoring` | 75% |
 | `loadtest` | 98% (its report and cost formula) |
+| `deployment` | 100% (12/10: the cluster's Pulumi programs, against Pulumi's mocks; the names its manifests and deploy script use) |

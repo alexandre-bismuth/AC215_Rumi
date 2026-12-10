@@ -1,0 +1,8 @@
+name: rumi-k8s
+description: The GKE cluster - private nodes behind Cloud NAT, Workload Identity, the Gateway API and Secret Manager
+runtime:
+  name: python
+  options:
+    toolchain: uv # uv finds ../pyproject.toml and its .venv, shared by both programs
+backend:
+  url: gs://rumi-ac215-pulumi # what Pulumi has created, so the next run changes only the difference
