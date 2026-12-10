@@ -45,6 +45,7 @@ echo "FIREBASE_API_KEY=${key}" >"${overlay}/frontend.env"
 settings="$(cat "${overlay}/api.env" "${overlay}/frontend.env" | shasum -a 256 | cut -c 1-16)"
 cat >"${overlay}/kustomization.yaml" <<YAML
 # Made by scripts/deploy-gke.sh for one deploy.
+namespace: rumi # for the Secret made below; ../../k8s/gke's objects already have it
 resources: [../../k8s/gke]
 images:
   - { name: rumi-api, newName: ${api_image%:*}, newTag: "${api_image##*:}" }
