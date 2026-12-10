@@ -1,5 +1,5 @@
 # More load, more copies of the API; never fewer than 2, so one crash is never an outage.
-# metrics-server (scripts/create-cluster.sh) measures each pod's CPU every 15 s.
+# metrics-server measures each pod's CPU every 15 s (on kind, scripts/create-cluster.sh installs it).
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

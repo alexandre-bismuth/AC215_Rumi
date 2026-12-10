@@ -9,10 +9,10 @@ nodes:
     extraPortMappings:
       # Reachable from this laptop only, as in docker-compose.yml. Other ports than make app's
       # 3000 and 9000, so both can run at once.
-      - containerPort: 30080 # the frontend's NodePort (k8s/frontend.yaml): http://localhost:8080
+      - containerPort: 30080 # the frontend's NodePort (k8s/kind/node-ports.yaml): http://localhost:8080
         hostPort: 8080
         listenAddress: 127.0.0.1
-      - containerPort: 30090 # the API's NodePort (k8s/api.yaml), for load.sh: http://localhost:9090
+      - containerPort: 30090 # the API's NodePort (k8s/kind/node-ports.yaml), for load.sh: http://localhost:9090
         hostPort: 9090
         listenAddress: 127.0.0.1
   - role: worker

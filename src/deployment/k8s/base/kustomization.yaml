@@ -1,0 +1,13 @@
+# What every Rumi cluster runs: the API with its autoscaler, and the frontend. Not applied on its own:
+# an overlay adds what is particular to one cluster (../kind: the database, its settings, node ports).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rumi
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: rumi
+resources:
+  - namespace.yaml
+  - api.yaml
+  - hpa.yaml
+  - frontend.yaml

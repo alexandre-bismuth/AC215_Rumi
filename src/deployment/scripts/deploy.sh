@@ -36,13 +36,13 @@ if [[ -f "${secrets}/embed-invoker.json" ]]; then
 else
     echo "No ${secrets}/embed-invoker.json: the API shows example papers (SEARCH_MODE=mock)."
 fi
-k apply -f "${deployment}/k8s/namespace.yaml"
+k apply -f "${deployment}/k8s/base/namespace.yaml"
 k create secret generic rumi-secrets "${files[@]}" --dry-run=client -o yaml | k apply -f -
 k create configmap api-mode --from-literal=SEARCH_MODE="${SEARCH_MODE:-${mode}}" \
     --dry-run=client -o yaml | k apply -f -
 
 existing=$(k get deployment api -o name 2>/dev/null || true)
-k apply -k "${deployment}/k8s"
+k apply -k "${deployment}/k8s/kind"
 if [[ -n "${existing}" ]]; then
     # Same tag, new images or settings: replace the pods, one at a time.
     k rollout restart deployment/api deployment/frontend
