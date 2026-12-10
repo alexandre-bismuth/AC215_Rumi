@@ -19,4 +19,4 @@ package = false  # programs to run, not a library to install
 source = ["deploy_base", "deploy_k8s"]
 
 [tool.coverage.report]
-fail_under = 50  # percent: below it, make test fails
+fail_under = 70  # percent: below it, make test fails
