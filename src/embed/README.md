@@ -41,6 +41,8 @@ gcloud run deploy embed --image $IMG:$SHA --region us-east4 \
   --set-env-vars EMBED_BATCH_SIZE=16
 ```
 
+On `main`, `deploy-embed.yml` builds on GitHub (linux/amd64, no emulation) and deploys with [`deploy.sh`](deploy.sh), the same settings, with the served model (below).
+
 Call it with your own Google login (role `run.invoker`); without a token it answers 403:
 
 ```bash
@@ -62,21 +64,20 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
 
 `embed` serves the model its image was built with: `EMBED_MODEL` and `EMBED_MODEL_REVISION`, by default the base model at its pinned revision. `/health` reports both. `index` reads the same two settings and stops if `embed` serves another model, or if the database's vectors come from another model, so the database never mixes vectors from two models.
 
-To serve the champion ([`src/pipeline/`](../pipeline/README.md)), from the repo root:
+**Which model is served is recorded in the Vertex AI Model Registry**, next to the training runs' models ([`src/pipeline/served.py`](../pipeline/served.py)): the training pipeline's `register` step gives the `champion` alias to a model that passes its rule ([`src/pipeline/`](../pipeline/README.md)), and the `served` alias marks the one `embed`, the database and the API use now. No `served` alias means the base model. Every deploy reads it: `deploy-embed.yml` builds that model into the image (through [`deploy.sh`](deploy.sh)), `deploy-app.yml` gives it to the API and the weekly email, and `daily-run.yml` to `index`. So a change to any of them never puts another model back.
 
-1. Copy it into the build folder (git ignores it):
-   ```bash
-   gcloud storage cp -r gs://rumi-ac215-ml/models/<run_id>/model src/embed/
-   ```
-2. Build and deploy by hand as above, adding `--build-arg EMBED_MODEL=/app/embed/model --build-arg EMBED_MODEL_REVISION=<run_id>` to the build and `--no-traffic --tag next` to the deploy. The new revision gets its own address (`https://next---embed-924630456969.us-east4.run.app`); live searches stay on the old one. The automatic deploy builds the base model.
-3. Re-embed the corpus through `next`, beside the live vectors, then switch ([`index`'s README](../index/README.md#changing-the-model)), moving `embed`'s traffic at the same time:
-   ```bash
-   gcloud run services update-traffic embed --region us-east4 --to-tags next=100
-   ```
-4. Give `index` the same two settings, `EMBED_MODEL=/app/embed/model` and `EMBED_MODEL_REVISION=<run_id>`: in `.env` for runs by hand, and as the repository variables of the same names for the daily job ([`src/daily_run/jobs.py`](../daily_run/jobs.py)).
-5. Give the API the same two settings (`deploy-app.yml`): it recomputes the profile vectors it stored with another model.
+**Promotion is automatic** (`.github/workflows/promote.yml`). Every night at 3 am Eastern it compares the champion with the served model, and stops in seconds when they are the same: a rejected model changes nothing. When they differ, it:
 
-To go back: move the traffic back (`--to-revisions <old revision>=100`), run `index --switch` again (until the next daily load: [`index`'s README](../index/README.md#changing-the-model)), and remove the two settings.
+1. builds `embed` with the champion (its folder copied from `gs://rumi-ac215-ml/models/<run_id>/model` into the image) and deploys it as a revision with **no traffic**, at its own address (`https://next---embed-924630456969.us-east4.run.app`); live searches stay on the old revision;
+2. runs `index --reembed` through that address, in `index`'s own Cloud Run job: every stored chunk gets a vector from the new model in a side table, while searches go on ([`index`'s README](../index/README.md#changing-the-model)); then again, for what a daily edition added meanwhile;
+3. runs `index --switch`: the new vectors go live in one transaction; then moves `embed`'s traffic to the new revision and the `served` alias to the champion;
+4. names the new model in `index`'s daily job, the API and the weekly email's job. The API recomputes each profile vector it stored with the other model on its next use.
+
+Steps 3 and 4 take about a minute, during which a search may embed its query with the other model. The night's schedule keeps it hours away from the daily run, and it waits for a running edition to end first. If a step after the switch fails, re-running `deploy-app` and `daily-run`'s deploy finishes it, since both read the `served` alias. A failure before the switch changes nothing live: the next night tries again.
+
+**Trying it without serving:** the Run button's `version` field promotes one Registry version as a **dry run**: steps 1 and 2 only. That is how the path is tested on a model that never passed the rule. `dry_run` does the same for the champion. A dry run costs the L4's time for the re-embed. Estimated from the daily `index` (12/07's 45,628 passages in 17 minutes), the 4 editions the database keeps (about 250,000 passages after a 1,000-paper day) take up to about 1.5 hours, about $1.60.
+
+**Going back** to an earlier model, or to the base: move the `champion` alias in the Registry (Vertex AI > Model Registry > `rumi-embedder`) to that version, or remove it for the base model; the next night serves it the same way.
 
 ## Measured
 

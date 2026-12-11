@@ -113,8 +113,8 @@ def main() -> None:
     if not args.tag:
         p.error("--tag is required")
     # arXiv's contact address is a setting (a repository secret), never in the repository.
-    # EMBED_MODEL and EMBED_MODEL_REVISION: the repository variables; empty means the base model,
-    # which embed serves unless it was rebuilt with a fine-tuned one (src/embed/README.md).
+    # EMBED_MODEL and EMBED_MODEL_REVISION: the model embed serves, which the deploy reads from the
+    # Model Registry (src/pipeline/served.py); empty means the base model.
     contact_email = os.environ.get("ARXIV_CONTACT_EMAIL", "")
     if not contact_email and not args.dry_run:
         raise SystemExit("Set ARXIV_CONTACT_EMAIL (arXiv asks for a contact address).")

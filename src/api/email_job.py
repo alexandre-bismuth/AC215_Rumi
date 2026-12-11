@@ -13,6 +13,7 @@ api's image, so it sends with the code the site runs. It:
 """
 
 import argparse
+import os
 import shlex
 import subprocess
 
@@ -39,7 +40,12 @@ MINUTES = 10
 def commands(tag: str, schedule: bool, schedule_exists: bool) -> list[list[str]]:
     """gcloud's commands: the job on this image, then (schedule) its schedule."""
     where = ["--project", PROJECT, "--region", REGION]
+    # The served embedding model, as deploy-app.yml gives the api (empty: the base model): the
+    # email ranks with the same vectors as the site.
+    model = os.environ.get("EMBED_MODEL", "")
+    revision = os.environ.get("EMBED_MODEL_REVISION", "")
     env = (f"SEARCH_MODE=live;APP_URL={APP_URL};EMBED_URL={EMBED_URL};"
+           f"EMBED_MODEL={model};EMBED_MODEL_REVISION={revision};"
            f"DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/{DB}")  # fmt: skip
     result = [[
         "gcloud", "run", "jobs", "deploy", JOB, *where, "--image", f"{REPO}/api:{tag}",

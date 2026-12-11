@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # What the image is built from (src/.dockerignore filters what it gets).
-    paths: ["src/embed/**", "src/.dockerignore", ".github/workflows/deploy-embed.yml"]
+    paths: ["src/embed/**", "src/.dockerignore", ".github/workflows/deploy-embed.yml", "src/pipeline/served.py"]
   workflow_dispatch:
 
 concurrency: deploy-embed # one deploy at a time; a newer push waits for the running one
@@ -24,7 +24,6 @@ jobs:
       contents: read
       id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
     env:
-      IMG: us-east4-docker.pkg.dev/rumi-ac215/rumi/embed
       EMBED_URL: https://embed-924630456969.us-east4.run.app
     steps:
       - uses: actions/checkout@v7
@@ -40,36 +39,30 @@ jobs:
           id_token_include_email: true
       - uses: google-github-actions/setup-gcloud@v3.0.1
       - run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      - uses: astral-sh/setup-uv@v10.3.0 # served.py reads the Model Registry
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      # The served model, from the Model Registry (src/pipeline/served.py; none: the base model),
+      # so a change to embed's code never puts another model back. promote.yml changes it.
+      - name: Which model
+        working-directory: src/pipeline
+        run: uv run --no-dev python served.py >> "$GITHUB_ENV"
       # PyTorch with CUDA and the model take most of the runner's free disk. These preinstalled
       # toolchains aren't ours: ~20 GB back, as in ci.yml.
       - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-      # The runner is linux/amd64 like Cloud Run, so no emulation; the image is ~4 GB with the model.
-      - name: Build and push
-        run: |
-          SHA=$(git rev-parse --short HEAD)
-          docker build -f src/embed/Dockerfile --build-arg GIT_COMMIT=$SHA -t $IMG:$SHA src
-          docker push $IMG:$SHA
-          echo "SHA=$SHA" >> $GITHUB_ENV
-      # Same settings as src/embed/README.md, "Deploy to Cloud Run". It runs as rumi-embed, an account
-      # with no roles (embed reads nothing from GCP), once src/embed/service_account.sh created it.
-      - name: Deploy
-        run: |
-          SA=rumi-embed@rumi-ac215.iam.gserviceaccount.com
-          if gcloud iam service-accounts describe $SA --project rumi-ac215 > /dev/null 2>&1; then
-            ACCOUNT="--service-account $SA"
-          else
-            echo "::warning::$SA doesn't exist yet: embed keeps its account (src/embed/service_account.sh)"
-          fi
-          gcloud run deploy embed --image $IMG:$SHA --region us-east4 --project rumi-ac215 $ACCOUNT \
-            --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy \
-            --cpu 4 --memory 16Gi --max-instances 3 --min-instances 0 --no-cpu-throttling \
-            --concurrency 4 --timeout 600 --port 8080 --no-allow-unauthenticated \
-            --set-env-vars EMBED_BATCH_SIZE=16
-      # It answers on its real address (github-deploy's run.developer role may call it). Retried, and
-      # given 3 minutes, in case the new instance has to start (~45 s from zero).
+      # The runner is linux/amd64 like Cloud Run, so no emulation; the image is ~4 GB with the
+      # model. Same build and settings as promote.yml (src/embed/deploy.sh), with the traffic.
+      - name: Build, push and deploy
+        run: SHA=$(git rev-parse --short HEAD) src/embed/deploy.sh
+      # It answers on its real address (github-deploy's run.developer role may call it), with the
+      # served model. Retried, and given 3 minutes, in case the new instance has to start (~45 s
+      # from zero).
       - name: Smoke test
         env:
           TOKEN: ${{ steps.auth.outputs.id_token }}
         run: |
           curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 180 \
-            -H "Authorization: Bearer $TOKEN" $EMBED_URL/health
+            -H "Authorization: Bearer $TOKEN" $EMBED_URL/health | tee health.json
+          grep -q "\"model_revision\":\"$EMBED_MODEL_REVISION\"" health.json
+          grep -q "\"git_commit\":\"$(git rev-parse --short HEAD)\"" health.json # this deploy is the one served
