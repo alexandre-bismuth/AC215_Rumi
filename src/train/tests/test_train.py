@@ -1,3 +1,5 @@
+import errno
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -191,3 +193,23 @@ def test_checkpoints_are_copied_to_the_bucket_keeping_only_the_latest(tmp_path):
     # The run's last step: the model is saved right after, so nothing is copied.
     copy.on_save(args, SimpleNamespace(global_step=8, max_steps=8), None)
     assert (bucket / "latest").read_text() == "checkpoint-4"
+
+
+def test_checkpoints_reach_a_bucket_mount_that_refuses_permission_changes(tmp_path, monkeypatch):
+    """Vertex's /gcs/ mount stores the files but refuses chmod and utime, which copytree also
+    does: that stopped the first real run with checkpoints at its first save."""
+    local, bucket = tmp_path / "local", tmp_path / "bucket"
+    (local / "checkpoint-2" / "1_Pooling").mkdir(parents=True)
+    (local / "checkpoint-2" / "model.safetensors").write_text("weights")
+    (local / "checkpoint-2" / "1_Pooling" / "config.json").write_text("{}")
+
+    def refuse(*args, **kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(shutil, "copystat", refuse)
+    monkeypatch.setattr(shutil, "copymode", refuse)
+    args = SimpleNamespace(output_dir=str(local))
+    train.CopyCheckpoints(bucket).on_save(args, SimpleNamespace(global_step=2, max_steps=8), None)
+    assert (bucket / "checkpoint-2" / "model.safetensors").read_text() == "weights"
+    assert (bucket / "checkpoint-2" / "1_Pooling" / "config.json").read_text() == "{}"
+    assert train.last_checkpoint(bucket) == str(bucket / "checkpoint-2")
