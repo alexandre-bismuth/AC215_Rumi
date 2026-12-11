@@ -13,7 +13,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu. AC215, Harvard, fall 20
 | Requirement | Where it is | State |
 |---|---|---|
 | The app on a Kubernetes cluster | [`src/deployment/`](src/deployment/README.md#on-gke): a GKE cluster, HTTPS on `getrumi.me` | Live since 12/10 |
-| Scaling up and down, with commands and screenshots | [Scale by hand](src/deployment/README.md#scale-by-hand); [autoscaling demo](src/deployment/README.md#autoscaling-demo) | Measured on a local cluster; the screenshots on GKE are still to add |
+| Scaling up and down, with commands and logs | [Scale by hand](src/deployment/README.md#scale-by-hand) on GKE, with [its log](src/deployment/logs/gke-scale-2026-12-10.log); [autoscaling under load](src/deployment/README.md#autoscaling-demo) on a local cluster, with screenshots | Done 12/10: 2 → 6 → 2 API pods |
 | Unit tests in every container, on every pull request | [`ci.yml`](.github/workflows/ci.yml), [`docs/testing.md`](docs/testing.md) | Done |
 | Integration tests of the API on every pull request | [`ci.yml`](.github/workflows/ci.yml): the API's routes on a real Postgres, then the running app in a browser | Done |
 | Deploy to the cluster on a merge to `main` | [`deploy-gke.yml`](.github/workflows/deploy-gke.yml) | Done; first run 12/10 |
@@ -102,6 +102,8 @@ kubectl -n rumi get pods -o wide                     # 6 API pods over the 2 nod
 kubectl -n rumi scale deployment/api --replicas=2
 src/deployment/scripts/deploy-gke.sh                 # puts the autoscaler back
 ```
+
+On 12/10 the 6 pods were ready 14 seconds after the command, 3 on each node, and the site kept answering ([log](src/deployment/logs/gke-scale-2026-12-10.log)).
 
 Left alone, the autoscaler keeps 2 to 6 API pods. On a local cluster, 30,000 front-page requests took it from 2 to 6 pods in 52 seconds and back to 2 within 87 seconds of the load ending ([measurements and screenshots](src/deployment/README.md#autoscaling-demo)).
 
