@@ -1,0 +1,48 @@
+# Deploy the app to the GKE cluster with the images and settings Cloud Run runs
+# (src/deployment/README.md, "On GKE"): after each successful Deploy app on main, when the cluster's
+# own files change on main, or by hand. The job only signs in; src/deployment/scripts/deploy-gke.sh
+# does the rest, the same as by hand.
+name: Deploy to GKE
+
+on:
+  workflow_run: # Deploy app has just put a new api or frontend on Cloud Run
+    workflows: [Deploy app]
+    types: [completed]
+    branches: [main]
+  push: # what runs on the cluster changed
+    branches: [main]
+    paths:
+      - "src/deployment/k8s/base/**"
+      - "src/deployment/k8s/gke/**"
+      - "src/deployment/scripts/deploy-gke.sh"
+      - ".github/workflows/deploy-gke.yml"
+  workflow_dispatch:
+
+concurrency: deploy-gke # one deploy at a time; a newer one waits for the running one
+
+jobs:
+  # The same checks as on every pull request (ci.yml): nothing is deployed unless they pass. After a
+  # failed Deploy app, Cloud Run still runs the previous images: nothing new to deploy.
+  ci:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30 # 3-5 min usually; a first deploy waits up to 15 min for the load balancer
+    permissions:
+      contents: read
+      id-token: write # lets the job prove to GCP it is this repo's main branch (no key file)
+    steps:
+      - uses: actions/checkout@v7
+      # Workload Identity Federation, as in deploy-app.yml: GCP only trusts this repository's main
+      # branch. github-deploy may read the Cloud Run services and change objects in the cluster.
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/924630456969/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deploy@rumi-ac215.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3.0.1
+        with:
+          install_components: gke-gcloud-auth-plugin # how kubectl signs in to GKE
+      - run: src/deployment/scripts/deploy-gke.sh
