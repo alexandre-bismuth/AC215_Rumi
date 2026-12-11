@@ -1,0 +1,16 @@
+# Rumi on the kind cluster: `kubectl apply -k src/deployment/k8s/kind`, run by scripts/deploy.sh, which
+# first builds the images, loads them into the nodes, and makes the Secret and the api-mode settings.
+# Everything in ../base, plus what only this laptop's cluster has: its own Postgres with the example
+# day, local settings and node ports.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rumi
+labels: # also here, so db.yaml's objects get the label too (../base's only reach its own files)
+  - pairs:
+      app.kubernetes.io/part-of: rumi
+resources:
+  - ../base
+  - db.yaml
+patches:
+  - path: settings.yaml
+  - path: node-ports.yaml

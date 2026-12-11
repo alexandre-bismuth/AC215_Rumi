@@ -17,7 +17,7 @@ kubectl --context "${context}" -n kube-system patch deployment metrics-server --
 kubectl --context "${context}" -n kube-system rollout status deployment/metrics-server --timeout=180s
 
 # The README's kubectl commands then work on this cluster and namespace without more flags.
-kubectl --context "${context}" apply -f k8s/namespace.yaml
+kubectl --context "${context}" apply -f k8s/base/namespace.yaml
 kubectl config use-context "${context}"
 kubectl config set-context --current --namespace=rumi
 

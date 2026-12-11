@@ -50,16 +50,18 @@ kubectl exec -it db-0 -- psql -U rumi   # the database
 | Object | File | What it is |
 |---|---|---|
 | Cluster | `kind.yaml` | One control-plane node and two workers, each a Docker container, on Kubernetes 1.36.4. Ports 8080 and 9090 on this laptop (only) reach the frontend and the API |
-| Namespace `rumi` | `k8s/namespace.yaml` | Holds every object below |
-| StatefulSet `db` + Service | `k8s/db.yaml` | Postgres + pgvector, one copy with its own 2 GiB volume. Its image (`db/Dockerfile`) adds the example day, which Postgres loads the first time it starts |
-| Deployment `api` + ConfigMap + Service | `k8s/api.yaml` | The API on port 9000, 2 to 6 pods. The Service is also a NodePort (30090), for `load.sh` |
-| HorizontalPodAutoscaler `api` | `k8s/hpa.yaml` | Keeps the API's CPU near 70% of its 200m request, between 2 and 6 pods |
-| Deployment `frontend` + Service | `k8s/frontend.yaml` | The web app on port 3000, 2 pods, NodePort 30080 |
+| Namespace `rumi` | `k8s/base/namespace.yaml` | Holds every object below |
+| StatefulSet `db` + Service | `k8s/kind/db.yaml` | Postgres + pgvector, one copy with its own 2 GiB volume. Its image (`db/Dockerfile`) adds the example day, which Postgres loads the first time it starts |
+| Deployment `api` + ConfigMap + Service | `k8s/base/api.yaml`, settings in `k8s/kind/settings.yaml` | The API on port 9000, 2 to 6 pods. On kind, the Service is also a NodePort (30090, `k8s/kind/node-ports.yaml`), for `load.sh` |
+| HorizontalPodAutoscaler `api` | `k8s/base/hpa.yaml` | Keeps the API's CPU near 70% of its 200m request, between 2 and 6 pods |
+| Deployment `frontend` + Service | `k8s/base/frontend.yaml` | The web app on port 3000, 2 pods. On kind, NodePort 30080 |
 | Secret `rumi-secrets`, ConfigMap `api-mode` | made by `deploy.sh` | The database password and the embedding key, from `../secrets`; `SEARCH_MODE` |
+
+**Two layers ([kustomize](https://kubectl.docs.kubernetes.io/references/kustomize/) overlays):** `k8s/base` holds what any Rumi cluster runs; `k8s/kind` adds what only this laptop's cluster has (its own Postgres, no sign-in, `localhost` addresses, node ports). `kubectl kustomize src/deployment/k8s/kind` prints the result without applying it.
 
 ## Design choices
 
-- **kind with two workers**, so the scheduler spreads pods across nodes (in the demo below, 3 API pods on each worker). A cloud cluster would run the same manifests with a registry and a load balancer instead of `kind load` and NodePorts.
+- **kind with two workers**, so the scheduler spreads pods across nodes (in the demo below, 3 API pods on each worker). A cloud cluster would run the same `k8s/base` with a registry and a load balancer instead of `kind load` and NodePorts.
 - **No image registry:** `deploy.sh` builds each image on the laptop and copies it into every node with `kind load docker-image`.
 - **The database is a StatefulSet with one copy:** it is the only piece with data on a disk, and a disk that attaches to one node at a time (`ReadWriteOnce`). A Deployment's rolling update would start a second Postgres on the same files. The data survives a pod restart; `delete-cluster.sh` removes it.
 - **The API's Deployment has no `replicas`:** the autoscaler sets it. Writing it there would reset a scaled-out API on every `kubectl apply`.
@@ -67,7 +69,7 @@ kubectl exec -it db-0 -- psql -U rumi   # the database
   - *startup*: up to a minute to start listening;
   - *readiness* on `/health`, which also checks the database, so a pod gets traffic only once it can answer;
   - *liveness* only checks that port 9000 listens, so a database blip doesn't restart every API pod.
-- **Any API pod can answer any request:** profiles, votes and Gemini credit are in Postgres, and the per-user limits use Postgres locks. Checked: a profile saved through one pod gave the same front page from both.
+- **Any API pod can answer any request:** profiles, votes and Gemini credit are in Postgres, and the per-user limits use Postgres locks. So is the claim that has each paper's Gemini texts written once, whichever pod asks first (`item_text_claims`). Checked: a profile saved through one pod gave the same front page from both.
 - **Up to 6 API pods:** each opens at most 4 database connections, 24 in all, under Postgres's default of 100.
 - **Scale down after 1 minute** of low CPU instead of Kubernetes's default 5, so the demo shows it.
 - **Security:**
@@ -115,5 +117,4 @@ The watch loop in a later run: during the load, 6 API pods with the CPU at 82% o
 
 - **Example day only:** the cluster runs no pipeline, so no new papers arrive.
 - **Figures:** the example day has them since v2. A cluster made before keeps its old database (Postgres loads the example day only into an empty volume): run `delete-cluster.sh`, then create and deploy again.
-- **One thing stays in each pod:** the guard that stops two page loads at once from paying Gemini twice for the same paper's texts. With several pods, two could each write them. It matters only with Gemini on, which it isn't here.
 - **The load goes straight to the API** (port 9090), not through the frontend, whose 2 pods don't scale.

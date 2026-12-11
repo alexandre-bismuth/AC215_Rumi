@@ -16,13 +16,12 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: frontend
-          image: rumi-frontend:local # built from src/frontend/Dockerfile and loaded by deploy.sh
+          image: rumi-frontend:local # built from src/frontend/Dockerfile; on kind, loaded by scripts/deploy.sh
           ports: [{ name: http, containerPort: 3000 }]
           env:
-            # The pages call the API from inside the cluster, by its Service name. No
-            # FIREBASE_API_KEY, so sign-in is off, as with make app without the key.
+            # The pages call the API from inside the cluster, by its Service name. Each overlay adds
+            # the site's own address (../kind/settings.yaml).
             - { name: API_URL, value: "http://api:9000" }
-            - { name: SITE_URL, value: "http://localhost:8080" } # for share images and robots.txt
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { memory: 512Mi }
@@ -40,6 +39,6 @@ kind: Service
 metadata:
   name: frontend
 spec:
-  type: NodePort # on every node's port 30080, which kind.yaml maps to localhost:8080
+  # Reachable inside the cluster only. kind also opens it on a node port (../kind/node-ports.yaml).
   selector: { app: frontend }
-  ports: [{ name: http, port: 3000, targetPort: http, nodePort: 30080 }]
+  ports: [{ name: http, port: 3000, targetPort: http }]

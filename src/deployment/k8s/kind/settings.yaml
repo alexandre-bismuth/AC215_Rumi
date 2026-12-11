@@ -1,0 +1,28 @@
+# The settings only the kind cluster has, added to ../base's objects of the same name.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+data:
+  DATABASE_URL: postgresql://rumi@db:5432/rumi # db.yaml; the password is read from /secrets
+  # The key allowed to call the embedding service. Without it, deploy.sh sets SEARCH_MODE=mock.
+  GOOGLE_APPLICATION_CREDENTIALS: /secrets/embed-invoker.json
+  # No sign-in, as with make app: requests without one act as the development user.
+  SIGN_IN: optional
+  ADMIN_UIDS: dev-user
+  # The app's address in links the API builds (email preview, account connections): the
+  # frontend's node port here, not make app's port 3000.
+  APP_URL: http://localhost:8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  template:
+    spec:
+      containers:
+        - name: frontend
+          # No FIREBASE_API_KEY, so sign-in is off, as with make app without the key.
+          env:
+            - { name: SITE_URL, value: "http://localhost:8080" } # for share images and robots.txt
