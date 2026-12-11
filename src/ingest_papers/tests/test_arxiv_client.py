@@ -70,6 +70,21 @@ def test_a_4xx_other_than_429_is_an_answer_not_retried(client):
     assert len(client.sent_at) == 1
 
 
+def test_the_listing_outlasts_a_refusal_of_a_few_minutes(client):
+    # 12/10: arXiv answered 429 to the listing for over 45 s, and the edition failed.
+    client.replies = [(429, {})] * 5
+    assert client.get("https://export.arxiv.org/api/query").status_code == 200
+    assert gaps(client.sent_at) == [15.0, 30.0, 60.0, 120.0, 240.0]
+
+
+def test_full_text_still_gives_up_after_3_attempts(client):
+    # One paper must not hold the run for minutes: it falls back to its PDF.
+    client.replies = [(429, {})] * 5
+    with pytest.raises(RuntimeError):
+        client.get("https://export.arxiv.org/html/2610.00001v1")
+    assert gaps(client.sent_at) == [15.0, 30.0]
+
+
 def test_giving_up_still_raises_runtime_error(client):
     # download_fulltext catches it to fall back to the PDF.
     client.replies = [(503, {})] * 3
