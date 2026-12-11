@@ -127,6 +127,17 @@ class WeightedRankingLoss(MultipleNegativesRankingLoss):
         return (per_row * labels.to(per_row.dtype)).mean()
 
 
+def copy_files(source: Path, target: Path) -> None:
+    """Copies a folder's files into `target`, their contents only. The mounted bucket refuses the
+    permissions and times that shutil.copytree also copies ("Operation not permitted"), which
+    stopped every run at its first checkpoint."""
+    for file in source.rglob("*"):
+        if file.is_file():
+            copy = target / file.relative_to(source)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, copy)
+
+
 class CopyCheckpoints(TrainerCallback):
     """Copies each checkpoint the trainer saves on local disk to `folder` in the bucket, so a job
     that fails or is restarted resumes from it instead of starting over. `latest` is written once
@@ -139,7 +150,7 @@ class CopyCheckpoints(TrainerCallback):
         if state.global_step >= state.max_steps:
             return  # the end of the run: the model itself is saved next
         name = f"checkpoint-{state.global_step}"
-        shutil.copytree(Path(args.output_dir) / name, self.folder / name, dirs_exist_ok=True)
+        copy_files(Path(args.output_dir) / name, self.folder / name)
         (self.folder / "latest").write_text(name)
         for old in self.folder.glob("checkpoint-*"):
             if old.name != name:
