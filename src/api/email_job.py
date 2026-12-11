@@ -34,13 +34,17 @@ EMBED_URL = "https://embed-924630456969.us-east4.run.app"
 SCHEDULE = "*/15 * * * *"
 # One attempt's limit: 50 readers (weekly_email.PER_RUN) at ~1 s each, with room for embed waking.
 MINUTES = 10
+# One statement's limit, in place of the api's 10 s (search.py): an edition that is not in the
+# database's memory is read from disk, and on 12/11 that passed 10 s for 3 readers, run after run.
+STATEMENT_TIMEOUT = "30s"
 
 
 def commands(tag: str, schedule: bool, schedule_exists: bool) -> list[list[str]]:
     """gcloud's commands: the job on this image, then (schedule) its schedule."""
     where = ["--project", PROJECT, "--region", REGION]
     env = (f"SEARCH_MODE=live;APP_URL={APP_URL};EMBED_URL={EMBED_URL};"
-           f"DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/{DB}")  # fmt: skip
+           f"DATABASE_URL=postgresql://rumi@/rumi?host=/cloudsql/{DB};"
+           f"STATEMENT_TIMEOUT={STATEMENT_TIMEOUT}")  # fmt: skip
     result = [[
         "gcloud", "run", "jobs", "deploy", JOB, *where, "--image", f"{REPO}/api:{tag}",
         "--command", "python", "--args", "weekly_email.py", "--service-account", ACCOUNT,

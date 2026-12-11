@@ -32,9 +32,9 @@ APP_URL = app_routes.APP_URL  # where links point
 # Resend's free plan sends 100 emails a day: a run takes half at most, so one run can't spend the
 # whole day's.
 PER_RUN = 50
-# Seconds: no new reader after this. A reader's email takes up to ~1.8 min more (a search per
-# edition, up to 8 at 10 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).
-STOP_AFTER = 7 * 60
+# Seconds: no new reader after this. A reader's email takes up to 4.5 min more (a search per
+# edition, up to 8 at 30 s each when cold, then Resend's 30 s), inside the job's 10 (email_job.py).
+STOP_AFTER = 5 * 60
 # A reader sent this recently already had this send day's email. A reader who changes time zone
 # can meet the same calendar day again for up to 50 hours (Kiritimati is UTC+14, Pago Pago UTC-11);
 # Monday's and Friday's emails are 3 days apart: a new time of day delays one by 2.5 hours at most.
