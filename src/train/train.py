@@ -139,7 +139,14 @@ class CopyCheckpoints(TrainerCallback):
         if state.global_step >= state.max_steps:
             return  # the end of the run: the model itself is saved next
         name = f"checkpoint-{state.global_step}"
-        shutil.copytree(Path(args.output_dir) / name, self.folder / name, dirs_exist_ok=True)
+        source = Path(args.output_dir) / name
+        # File contents only: the bucket mount refuses the permission and time changes that
+        # shutil.copytree also copies ("Operation not permitted"), even after the bytes arrive.
+        for file in source.rglob("*"):
+            if file.is_file():
+                target = self.folder / name / file.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, target)
         (self.folder / "latest").write_text(name)
         for old in self.folder.glob("checkpoint-*"):
             if old.name != name:
