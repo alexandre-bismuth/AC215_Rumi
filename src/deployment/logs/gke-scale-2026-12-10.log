@@ -1,0 +1,61 @@
+# Rumi on GKE: scaling the API by hand, 2026-12-11
+
+$ kubectl --context gke_rumi-ac215_us-east4-a_rumi get nodes   # 00:56:15Z
+NAME                                STATUS   ROLES    AGE   VERSION
+gke-rumi-rumi-nodes-cc010a11-pb5s   Ready    <none>   55m   v1.36.4-gke.2377003
+gke-rumi-rumi-nodes-cc010a11-rs3m   Ready    <none>   55m   v1.36.4-gke.2377003
+
+$ k get hpa api   # 00:56:16Z
+NAME   REFERENCE        TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+api    Deployment/api   cpu: 1%/70%   2         6         2          52m
+
+$ k get deployment api   # 00:56:16Z
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    2/2     2            2           52m
+
+$ k get pods -l app=api -o wide   # 00:56:16Z
+NAME                   READY   STATUS    RESTARTS   AGE   IP            NODE                                NOMINATED NODE   READINESS GATES
+api-5bbdd9655b-52tvj   2/2     Running   0          18m   10.168.0.19   gke-rumi-rumi-nodes-cc010a11-rs3m   <none>           <none>
+api-5bbdd9655b-g5vsx   2/2     Running   0          18m   10.168.1.10   gke-rumi-rumi-nodes-cc010a11-pb5s   <none>           <none>
+
+$ k delete hpa api   # 00:56:16Z
+horizontalpodautoscaler.autoscaling "api" deleted from rumi namespace
+
+$ k scale deployment/api --replicas=6   # 00:56:16Z
+deployment.apps/api scaled
+
+$ k rollout status deployment/api --timeout=300s   # 00:56:17Z
+Waiting for deployment "api" rollout to finish: 2 out of 6 new replicas have been updated...
+Waiting for deployment "api" rollout to finish: 2 of 6 updated replicas are available...
+Waiting for deployment "api" rollout to finish: 3 of 6 updated replicas are available...
+Waiting for deployment "api" rollout to finish: 4 of 6 updated replicas are available...
+Waiting for deployment "api" rollout to finish: 5 of 6 updated replicas are available...
+deployment "api" successfully rolled out
+
+$ k get deployment api   # 00:56:30Z
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    6/6     6            6           52m
+
+$ k get pods -l app=api -o wide   # 00:56:31Z
+NAME                   READY   STATUS    RESTARTS   AGE   IP            NODE                                NOMINATED NODE   READINESS GATES
+api-5bbdd9655b-45f29   2/2     Running   0          14s   10.168.0.21   gke-rumi-rumi-nodes-cc010a11-rs3m   <none>           <none>
+api-5bbdd9655b-52tvj   2/2     Running   0          18m   10.168.0.19   gke-rumi-rumi-nodes-cc010a11-rs3m   <none>           <none>
+api-5bbdd9655b-9rh56   2/2     Running   0          14s   10.168.1.11   gke-rumi-rumi-nodes-cc010a11-pb5s   <none>           <none>
+api-5bbdd9655b-d926l   2/2     Running   0          14s   10.168.1.12   gke-rumi-rumi-nodes-cc010a11-pb5s   <none>           <none>
+api-5bbdd9655b-g5vsx   2/2     Running   0          18m   10.168.1.10   gke-rumi-rumi-nodes-cc010a11-pb5s   <none>           <none>
+api-5bbdd9655b-zvhbn   2/2     Running   0          14s   10.168.0.20   gke-rumi-rumi-nodes-cc010a11-rs3m   <none>           <none>
+
+$ curl -s -o /dev/null -w https://getrumi.me/welcome -> %{http_code} in %{time_total}s\n https://getrumi.me/welcome   # 00:56:31Z
+https://getrumi.me/welcome -> 200 in 0.150132s
+
+$ k scale deployment/api --replicas=2   # 00:56:31Z
+deployment.apps/api scaled
+
+$ k get deployment api   # 00:57:16Z
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    2/2     2            2           53m
+
+$ k get pods -l app=api -o wide   # 00:57:16Z
+NAME                   READY   STATUS    RESTARTS   AGE   IP            NODE                                NOMINATED NODE   READINESS GATES
+api-5bbdd9655b-52tvj   2/2     Running   0          19m   10.168.0.19   gke-rumi-rumi-nodes-cc010a11-rs3m   <none>           <none>
+api-5bbdd9655b-g5vsx   2/2     Running   0          19m   10.168.1.10   gke-rumi-rumi-nodes-cc010a11-pb5s   <none>           <none>

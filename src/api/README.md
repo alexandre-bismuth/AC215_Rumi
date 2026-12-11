@@ -160,7 +160,7 @@ DATABASE_URL=postgresql://rumi@localhost:5432/rumi \
 
 ## How `/context-search` works (`context_search.py`)
 
-An LLM, not a similarity search, picks and reads the papers, the way an agent loads skills. The comparison with `/search`, an example and costs are in the [main README](../../README.md#in-context-retrieval-like-skills).
+An LLM, not a similarity search, picks and reads the papers, the way an agent loads skills. The comparison with `/search`, an example and costs are in the [main README](../../docs/milestones-2-4.md#in-context-retrieval-like-skills).
 
 1. **Level 1:** the system instruction lists today's papers (the newest edition that has papers; id, title, abstract), sorted by id so it is identical on every call and Gemini can reuse it from its cache.
 2. **The loop:** each turn calls Gemini with the conversation so far and three tools, and must call at least one (function calling mode `ANY`, as in the course's agent):

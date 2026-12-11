@@ -46,7 +46,7 @@ The manifests record the code version: `96d6bbb` for the first run, `728c707` fo
 
 ## One paper, from arXiv to search results
 
-We traced *Vision Transformers Learn Word Meaning from Images Alone*, by Anders Gjølbye, Sebastian Ray Mason, Stella Frank and Lars Kai Hansen ([arXiv:2610.13252v1](https://arxiv.org/abs/2610.13252v1), CC BY 4.0), the paper of the [retrieval example](../../README.md#retrieval-example).
+We traced *Vision Transformers Learn Word Meaning from Images Alone*, by Anders Gjølbye, Sebastian Ray Mason, Stella Frank and Lars Kai Hansen ([arXiv:2610.13252v1](https://arxiv.org/abs/2610.13252v1), CC BY 4.0), the paper of the [retrieval example](../milestones-2-4.md#retrieval-example).
 
 | Stage | File | What it holds |
 |---|---|---|

@@ -123,7 +123,7 @@ The watch loop in a later run: during the load, 6 API pods with the CPU at 82% o
 
 The app on a Google Kubernetes Engine cluster in us-east4, at https://getrumi.me, beside the Cloud Run services (which stay as the fallback). It runs exactly what Cloud Run runs: `deploy-gke.sh` reads the images and the API's settings from the live Cloud Run services, so the two can't drift apart.
 
-**Status (2026-12-10): written, not yet run on Google Cloud** (waiting for access to create the cluster). Checked so far: `kubectl kustomize` renders the overlay; `deploy-gke.sh --print` runs against a stand-in for `gcloud` and refuses an image without a tag or a frontend without its Firebase key; the Pulumi programs' tests pass against Pulumi's mocks (`make test`; 3 planted mistakes each failed a test); shellcheck, ruff and actionlint pass.
+**Status: live since 2026-12-10.** Both Pulumi stacks are applied, the certificate is active, and https://getrumi.me serves the app from 2 API pods and 2 frontend pods over the 2 nodes. Sign-in, the three account connections and the front page work there. `deploy-gke.yml` has deployed to it from `main`.
 
 | What | File | What it is |
 |---|---|---|
@@ -178,6 +178,29 @@ kubectl -n rumi scale deployment/api --replicas=2
 src/deployment/scripts/deploy-gke.sh    # the autoscaler again (k8s/base/hpa.yaml)
 ```
 
+Run on the cluster on 2026-12-10 ([the whole log](logs/gke-scale-2026-12-10.log), each command with its time and output):
+
+| | |
+|---|---|
+| Before | 2 API pods, one on each node; the autoscaler at 1% of its 70% target |
+| `scale --replicas=6` | 6 of 6 ready 14 s later, 3 on each node, no restarts |
+| With 6 pods | `https://getrumi.me/welcome` answered 200 in 0.15 s |
+| `scale --replicas=2` | back to the 2 first pods within 45 s |
+| After | `deploy-gke.sh` put the autoscaler back (2 to 6 pods) |
+
+```
+$ kubectl -n rumi scale deployment/api --replicas=6
+deployment.apps/api scaled
+$ kubectl -n rumi get deployment api
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    6/6     6            6           52m
+$ kubectl -n rumi scale deployment/api --replicas=2
+deployment.apps/api scaled
+$ kubectl -n rumi get deployment api
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    2/2     2            2           53m
+```
+
 ### Take it down
 
 ```bash
@@ -185,8 +208,9 @@ src/deployment/scripts/destroy-gke.sh                                # the app, 
 cd src/deployment/deploy_base && pulumi destroy --stack prod         # then the address and certificate
 ```
 
-### Not yet checked on the cluster
+### Checked on the cluster, and not yet
 
-- That the API's pods get `rumi-api`'s identity with `automountServiceAccountToken: false` (Google's documentation doesn't say), and so reach `embed`, Gemini and Cloud SQL.
+- **Checked (12/10):** the API's pods reach Cloud SQL through the proxy and mount their 4 secrets (`/health` answers 200, and the front page loads for a signed-in user), with `automountServiceAccountToken: false`. 6 API pods fit on the 2 nodes beside GKE's own pods.
+- **Not yet:** a call to `embed` or to Gemini from a pod (a new profile, a chat answer).
 - The proxy's small requests (50m CPU, 64 MiB), against Google's example of 1 CPU and 2 GiB for a busy proxy.
 - Connections: Cloud SQL's `db-g1-small` allows 50; 6 API pods here (24) plus one during a rolling update (4), the Cloud Run API (4, 8 during its deploys) and the daily run's jobs share them.
