@@ -10,6 +10,8 @@ def test_the_job_runs_the_sender_once_on_the_api_image():
     assert job[job.index("--args") + 1] == "weekly_email.py"
     assert job[job.index("--max-retries") + 1] == "0"  # the next run is the retry
     assert "RESEND_API_KEY=rumi-resend-api-key:latest" in job[job.index("--set-secrets") + 1]
+    # Its own statement limit, longer than the api's: nobody waits on it (12/11's failed runs).
+    assert job[job.index("--set-env-vars") + 1].endswith(";STATEMENT_TIMEOUT=30s")
 
 
 def test_the_schedule_starts_it_every_15_minutes_and_is_updated_once_made():

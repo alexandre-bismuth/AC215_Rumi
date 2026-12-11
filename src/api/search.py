@@ -45,6 +45,9 @@ CANDIDATES = 50  # the most chunks one request can ask for
 # Connections kept open per API copy. Cloud SQL's db-f1-micro allows 25 in all, and a deploy runs
 # two copies for a moment, beside index and teammates.
 POOL_SIZE = 4
+# The longest one statement may run: a request has a person waiting. The weekly email's job sets
+# its own (email_job.py): it has nobody waiting, and searches editions that are not in memory.
+STATEMENT_TIMEOUT = os.environ.get("STATEMENT_TIMEOUT", "10s")
 # The embedding model embed serves, as "model@revision", from the same settings as embed and
 # index (empty means unset). A profile's stored vector is reused only while this is unchanged
 # (search_client.py).
@@ -162,7 +165,7 @@ def connect():
 
     The pool is made by the first call, which reads the password. Its connections are autocommit:
     each statement ends on its own unless the caller opens a transaction (accounts.py does, for
-    writes). Each statement may run 10 s at most.
+    writes). Each statement may run STATEMENT_TIMEOUT at most.
     """
     global _pool
     with _pool_lock:
@@ -175,7 +178,7 @@ def connect():
                 DATABASE_URL, min_size=1, max_size=POOL_SIZE, timeout=5, open=True,
                 kwargs={"password": password, "row_factory": dict_row, "autocommit": True,
                         "connect_timeout": 5},
-                configure=lambda conn: conn.execute("SET statement_timeout = '10s'"),
+                configure=lambda conn: conn.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'"),
                 check=ConnectionPool.check_connection,  # one dropped while idle is replaced
             )  # fmt: skip
     return _pool.connection()
