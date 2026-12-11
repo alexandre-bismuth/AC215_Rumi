@@ -32,7 +32,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu.
 
 **Run it locally:** `make app` ([Setup](#setup)), then open http://localhost:3000. The API runs on http://localhost:9000, with every route at http://localhost:9000/docs.
 
-**Testing:** pytest for unit, integration and system tests, Playwright for the browser, Ruff and ESLint for lint. CI runs them all; every service stays above 50% coverage (the API at 94%). How to run them by hand: [`docs/testing.md`](docs/testing.md).
+**Testing:** pytest for unit, integration and system tests, Playwright for the browser, Ruff and ESLint for lint. CI runs them all; every service stays above 70% coverage (the API at 94%). How to run them by hand: [`docs/testing.md`](docs/testing.md).
 
 ### Next steps for Milestone 5
 
@@ -577,4 +577,4 @@ Then add it to `docker-compose.yml` (copy the `index` block), to the table in [P
 
 **Every service** uses Python 3.12 with uv, runs as a non-root user, imports only `rumi_common` and its own code, takes its data paths from `rumi_common.paths`, writes a manifest per run, and reads secrets only from `/secrets`.
 
-**Checks:** `make test` runs the tests (add a line for each new service) and fails if a service's tests cover under 50% of its code; `make lint` checks style with ruff. On every pull request and push to `main`, CI runs both, lints and builds the frontend, and runs the system tests against the app started with Docker Compose ([`docs/testing.md`](docs/testing.md#ci)).
+**Checks:** `make test` runs the tests (add a line for each new service) and fails if a service's tests cover under 70% of its code; `make lint` checks style with ruff. On every pull request and push to `main`, CI runs both, lints and builds the frontend, and runs the system tests against the app started with Docker Compose ([`docs/testing.md`](docs/testing.md#ci)).
