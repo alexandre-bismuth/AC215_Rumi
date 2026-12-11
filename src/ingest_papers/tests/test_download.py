@@ -58,6 +58,35 @@ def test_html_that_keeps_failing_falls_back_to_the_pdf(tmp_path):
     assert client.urls[-1] == "https://export.arxiv.org/pdf/2610.00001v1"
 
 
+class HtmlArxiv(NoHtmlArxiv):
+    """Answers like arXiv for a paper with an HTML version (most papers)."""
+
+    def get(self, url, params=None):
+        self.urls.append(url)
+        return httpx.Response(200, content=(FIXTURES / "page.html").read_bytes())
+
+
+def test_a_paper_with_html_is_saved_as_html_and_its_pdf_never_asked(tmp_path):
+    client = HtmlArxiv()
+    paper = {"id": "2610.00001", "version": 3}
+    assert download_fulltext(client, paper, tmp_path) == "html"
+    assert client.urls == ["https://export.arxiv.org/html/2610.00001v3"]
+    assert (tmp_path / "html" / "2610.00001.html").read_bytes() == (
+        FIXTURES / "page.html"
+    ).read_bytes()
+    assert download_fulltext(client, paper, tmp_path) == "html"  # a re-run reuses the file
+    assert len(client.urls) == 1
+
+
+def test_a_saved_pdf_is_reused_without_asking_arxiv(tmp_path):
+    client = NoHtmlArxiv()
+    paper = {"id": "2610.00001", "version": 1}
+    download_fulltext(client, paper, tmp_path)
+    asked = len(client.urls)
+    assert download_fulltext(client, paper, tmp_path) == "pdf"
+    assert len(client.urls) == asked
+
+
 def test_is_arxiv_html():
     assert is_arxiv_html((FIXTURES / "page.html").read_bytes())
     assert not is_arxiv_html(b"<html><body>Conversion failed</body></html>")
