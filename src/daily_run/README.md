@@ -22,9 +22,11 @@ The rules:
 
 ## When it runs
 
-**Once, at 8:03 am Eastern:** three minutes after the edition closes. Scheduler reads the time zone, so the hour holds in winter and summer. It follows `RUN_TIME`; there is no second place to change.
+**At 8:03 am Eastern:** three minutes after the edition closes. Scheduler reads the time zone, so the hour holds in winter and summer. It follows `RUN_TIME`; there is no second place to change.
 
-**A failed morning is recovered by hand,** after the alert: most failures need a fix first, and the steps that call other sites already retry once. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
+**Once more at 12:03 pm Eastern, if the morning failed.** A GitHub schedule in [`daily-run.yml`](../../.github/workflows/daily-run.yml) presses **Run** with no inputs: today's edition, resumed at the first step it hasn't finished, and nothing after a good morning. arXiv's API refused the 8:03 start on 12/10 and 12/11 and answered again later both days. GitHub's schedules are in UTC (1:03 pm in summer) and can start late. Only while `DAILY_RUN` is `on`.
+
+**Any other failure is recovered by hand,** after the alert: most need a fix first. Press **Run** (Actions → Daily run → Run workflow). It starts in GCP and returns at once. Its inputs:
 - **the edition** (empty: today, Eastern);
 - **every step**, even those done (by default it resumes where the edition stopped);
 - **a number of papers, for a test:** only `ingest-papers`, `process-papers` and its merge run, on that many papers of today's edition (8 or more: with fewer a task holds one paper, and one paper that fails then stops its task), in the bucket's own folder `test/`, so a test never replaces an edition's files (a 1-paper test of 12/03 replaced its converted papers). The folder starts empty, so it lists from arXiv's live feed: a past edition can't be tested. Nothing reaches the database, and resuming ignores it;
@@ -40,7 +42,7 @@ The rules:
 
 **Once on,** a push to `main` that changes a step's code builds the images, waits for a running edition to end, and updates the jobs, the workflow and the schedule; a Run button's deploy does too, and creates the schedule if it is missing. A push that changes only docs or tests does nothing.
 
-**To stop the mornings,** setting `DAILY_RUN` back is not enough: the schedule stays. Pause it:
+**To stop the mornings,** setting `DAILY_RUN` back is not enough (it stops only the midday start): the schedule stays. Pause it:
 
 ```bash
 gcloud scheduler jobs pause daily-run --location us-east4 --project rumi-ac215   # resume: ... resume

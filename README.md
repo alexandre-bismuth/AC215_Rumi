@@ -158,7 +158,7 @@ make lint
 - **Training waits for a GPU.** Runs queue for a free one for up to a day; two test runs waited the full day and got none.
 - **The first front page after the morning's load can fail.** The database reads the new edition from disk the first time, which can exceed the API's 10-second limit. Loading the page again works.
 - **The first search after a quiet spell is slow.** The embedding service scales to zero and takes about 45 seconds to start its GPU.
-- **A refusal from arXiv can lose a morning.** On 12/10 arXiv refused the listing request and the edition failed; it was loaded by starting the run again by hand.
+- **A refusal from arXiv can delay an edition.** arXiv's API refused the 8:03 am start on 12/10 and 12/11. The run waits up to 8 minutes, and a second start at 12:03 pm Eastern resumes a failed morning. If arXiv still refuses then, the edition is started by hand.
 - **Only arXiv and Hacker News are in the daily run.** The labs' announcements and Bluesky comments are built but not scheduled.
 - **The front page's cutoff is a fixed score** (0.55), set on a few test profiles and not yet calibrated on real votes.
 - **More API pods did not serve more requests** in the load test (6 pods against 2), so the limit is elsewhere: the database or the test itself. Not measured further.
