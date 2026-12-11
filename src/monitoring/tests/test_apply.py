@@ -92,3 +92,42 @@ def test_an_email_channel_is_created_only_once():
     session = FakeSession({("GET", url): (200, listed), ("POST", url): (200, {"name": "c2"})})
     assert apply.channels(session, ["a@x.org", "b@x.org"]) == ["c1", "c2"]
     assert [c[0] for c in session.calls] == ["GET", "POST"]
+
+
+def test_a_missing_dashboard_is_created_under_its_fixed_name():
+    url = f"https://monitoring.googleapis.com/v1/{apply.DASHBOARD}"
+    session = FakeSession({("GET", url): (404, {})})
+    apply.dashboard(session)
+    method, posted_to, body = session.calls[-1]
+    assert (method, posted_to) == ("POST", f"{apply.API}/dashboards")
+    assert body["name"] == apply.DASHBOARD and "etag" not in body
+
+
+def test_a_run_emails_every_alert_to_the_whole_list(tmp_path, monkeypatch):
+    """main() end to end on a fake API: channels first, then the dashboard, the uptime check and
+    the alerts, each alert sent to every address in the file."""
+    emails = tmp_path / "emails.txt"
+    emails.write_text("a@x.org\nb@x.org\n")
+    channels_url = f"{apply.API3}/notificationChannels"
+    session = FakeSession(
+        {
+            ("POST", channels_url): (200, {"name": "projects/p/notificationChannels/new"}),
+            ("GET", f"https://monitoring.googleapis.com/v1/{apply.DASHBOARD}"): (404, {}),
+        }
+    )
+    monkeypatch.setattr(apply.google.auth, "default", lambda: ("credentials", "project"))
+    monkeypatch.setattr(apply, "AuthorizedSession", lambda credentials: session)
+    monkeypatch.setattr("sys.argv", ["apply.py", "--emails", str(emails)])
+
+    apply.main()
+
+    posts = [(url, body) for method, url, body in session.calls if method == "POST"]
+    assert [url for url, _ in posts[:2]] == [channels_url, channels_url]
+    assert posts[2][0] == f"{apply.API}/dashboards"
+    uptime = [body for url, body in posts if url.endswith("/uptimeCheckConfigs")]
+    alerts = [body for url, body in posts if url.endswith("/alertPolicies")]
+    assert len(uptime) == len(json.loads((apply.HERE / "uptime.json").read_text()))
+    assert len(alerts) == len(json.loads((apply.HERE / "alerts.json").read_text()))
+    assert all(
+        a["notificationChannels"] == ["projects/p/notificationChannels/new"] * 2 for a in alerts
+    )
