@@ -1,13 +1,19 @@
 # The daily run (src/daily_run/README.md) runs in GCP: Cloud Scheduler starts the Cloud Workflow
 # each morning, and the workflow runs the edition's Cloud Run jobs in order. This workflow only
 # builds the jobs' images and updates the jobs, the workflow and the schedule when their code
-# changes on main; its Run button starts one edition in GCP and returns at once.
+# changes on main; its Run button starts one edition in GCP and returns at once. Its schedule
+# presses that button once more at midday, for a morning that failed.
 #
 # Off until the repository variable DAILY_RUN is "on": until then a push changes nothing in the
 # cloud. The Run button always works.
 name: Daily run
 
 on:
+  # The second start: 12:03 pm Eastern in winter (GitHub's schedules are in UTC: 1:03 pm in
+  # summer). It starts only what the edition hasn't finished, so nothing after a good morning.
+  # arXiv's API refused the 8:03 start on 12/10 and 12/11 and answered again later both days.
+  schedule:
+    - cron: "3 17 * * *"
   workflow_dispatch: # the Run button
     inputs:
       day:
@@ -116,12 +122,14 @@ jobs:
           SCHEDULE: ${{ vars.DAILY_RUN == 'on' && 'yes' || '' }}
         run: uv run --no-dev python run.py --deploy ${SCHEDULE:+--schedule}
 
-  # The Run button: starts one edition in GCP and returns; by default only the steps the edition
-  # hasn't finished, read from the jobs' execution records (run.py).
+  # The Run button, and the midday start while DAILY_RUN is on: starts one edition in GCP and
+  # returns; by default only the steps the edition hasn't finished, read from the jobs' execution
+  # records (run.py). The midday start has no inputs: today's edition, resumed.
   start:
     needs: [ci, deploy]
     if: >-
-      always() && github.event_name == 'workflow_dispatch' &&
+      always() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && vars.DAILY_RUN == 'on')) &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
