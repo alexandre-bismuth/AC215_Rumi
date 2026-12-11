@@ -63,13 +63,13 @@ The deploys run the same jobs first, and deploy only if they pass.
 
 ## Coverage
 
-`make test` fails if any service's tests cover less than 70% of its lines, the course's minimum. New services copy the gate from `templates/python-service/`. Measured by CI on `main` on 12/10 (150eb99), the API and `index` with Postgres; `monitoring` after its two new tests:
+`make test` fails if any service's tests cover less than 70% of its lines, the course's minimum. New services copy the gate from `templates/python-service/`. Measured by CI on `main` on 12/10 (150eb99), the API and `index` with Postgres; `monitoring` and `ingest_papers` after two new tests each:
 
 | Service | Coverage | Service | Coverage |
 |---|---|---|---|
 | `api` | 94% | `index` | 99% |
 | `common` | 99% | `embed` | 84% |
-| `ingest_papers` | 95% | `pipeline` | 94% |
+| `ingest_papers` | 96% | `pipeline` | 94% |
 | `ingest_hn` | 93% | `train` | 89% |
 | `ingest_bluesky` | 97% | `prepare_data` | 86% |
 | `ingest_announcements` | 98% | `monitoring` | 98% |
