@@ -75,6 +75,9 @@ The deploys run the same jobs first, and deploy only if they pass.
 | `ingest_announcements` | 98% | `monitoring` | 98% |
 | `load_posts` | 97% | `loadtest` | 98% |
 | `daily_run` | 98% | `process_papers` | 84% |
+| `deployment` | 100% | | |
+
+`deployment` is the cluster's Pulumi programs, run against Pulumi's mocks, with the names its manifests and deploy script use.
 
 Without a test Postgres, the API and `index` skip their database tests and read lower (68% and 76%): run them as in [Run the tests by hand](#run-the-tests-by-hand).
 

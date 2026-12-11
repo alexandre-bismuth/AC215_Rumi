@@ -1,0 +1,9 @@
+config:
+  gcp:project: rumi-ac215
+  gcp:region: us-east4
+  cluster:zone: us-east4-a # also in scripts/deploy-gke.sh
+  # Enough for 6 API pods and 2 frontend pods with their requests, plus GKE's own pods (README.md)
+  cluster:nodes: "2"
+  cluster:machine: e2-standard-2
+  cluster:nodeServiceAccount: rumi-gke-nodes@rumi-ac215.iam.gserviceaccount.com
+encryptionsalt: v1:Wm7hJNYIcFg=:v1:s5KmcuG3nYNmXi4S:q6hgoJVooaqLBevLL/M+lnfdiZdrTw==

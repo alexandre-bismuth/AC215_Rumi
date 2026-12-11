@@ -1,0 +1,2 @@
+# scripts/deploy-gke.sh's overlay for one deploy (deleted when it ends; left only if it was killed)
+.local/

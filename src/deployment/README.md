@@ -1,6 +1,6 @@
-# deployment: Rumi on Kubernetes, on your laptop
+# deployment: Rumi on Kubernetes
 
-Runs the app (`frontend`, `api` and Postgres) on a local Kubernetes cluster made with [kind](https://kind.sigs.k8s.io/) ("Kubernetes in Docker"), with an autoscaler that adds API pods under load. The pipeline steps don't run in the cluster: the database starts with the example day that `make app` uses (the 112 papers of 2026-10-09, already embedded).
+Runs the app (`frontend`, `api` and Postgres) on a local Kubernetes cluster made with [kind](https://kind.sigs.k8s.io/) ("Kubernetes in Docker"), with an autoscaler that adds API pods under load. The pipeline steps don't run in the cluster: the database starts with the example day that `make app` uses (the 112 papers of 2026-10-09, already embedded). The same app also runs on a GKE cluster at https://getrumi.me, beside Cloud Run: see [On GKE](#on-gke).
 
 ## What you need
 
@@ -57,11 +57,11 @@ kubectl exec -it db-0 -- psql -U rumi   # the database
 | Deployment `frontend` + Service | `k8s/base/frontend.yaml` | The web app on port 3000, 2 pods. On kind, NodePort 30080 |
 | Secret `rumi-secrets`, ConfigMap `api-mode` | made by `deploy.sh` | The database password and the embedding key, from `../secrets`; `SEARCH_MODE` |
 
-**Two layers ([kustomize](https://kubectl.docs.kubernetes.io/references/kustomize/) overlays):** `k8s/base` holds what any Rumi cluster runs; `k8s/kind` adds what only this laptop's cluster has (its own Postgres, no sign-in, `localhost` addresses, node ports). `kubectl kustomize src/deployment/k8s/kind` prints the result without applying it.
+**Two layers ([kustomize](https://kubectl.docs.kubernetes.io/references/kustomize/) overlays):** `k8s/base` holds what any Rumi cluster runs; `k8s/kind` adds what only this laptop's cluster has (its own Postgres, no sign-in, `localhost` addresses, node ports), and `k8s/gke` what only the cloud cluster has ([On GKE](#on-gke)). `kubectl kustomize src/deployment/k8s/kind` prints the result without applying it.
 
 ## Design choices
 
-- **kind with two workers**, so the scheduler spreads pods across nodes (in the demo below, 3 API pods on each worker). A cloud cluster would run the same `k8s/base` with a registry and a load balancer instead of `kind load` and NodePorts.
+- **kind with two workers**, so the scheduler spreads pods across nodes (in the demo below, 3 API pods on each worker). The GKE cluster runs the same `k8s/base` with a registry and a load balancer instead of `kind load` and NodePorts ([On GKE](#on-gke)).
 - **No image registry:** `deploy.sh` builds each image on the laptop and copies it into every node with `kind load docker-image`.
 - **The database is a StatefulSet with one copy:** it is the only piece with data on a disk, and a disk that attaches to one node at a time (`ReadWriteOnce`). A Deployment's rolling update would start a second Postgres on the same files. The data survives a pod restart; `delete-cluster.sh` removes it.
 - **The API's Deployment has no `replicas`:** the autoscaler sets it. Writing it there would reset a scaled-out API on every `kubectl apply`.
@@ -118,3 +118,75 @@ The watch loop in a later run: during the load, 6 API pods with the CPU at 82% o
 - **Example day only:** the cluster runs no pipeline, so no new papers arrive.
 - **Figures:** the example day has them since v2. A cluster made before keeps its old database (Postgres loads the example day only into an empty volume): run `delete-cluster.sh`, then create and deploy again.
 - **The load goes straight to the API** (port 9090), not through the frontend, whose 2 pods don't scale.
+
+## On GKE
+
+The app on a Google Kubernetes Engine cluster in us-east4, at https://getrumi.me, beside the Cloud Run services (which stay as the fallback). It runs exactly what Cloud Run runs: `deploy-gke.sh` reads the images and the API's settings from the live Cloud Run services, so the two can't drift apart.
+
+**Status (2026-12-10): written, not yet run on Google Cloud** (waiting for access to create the cluster). Checked so far: `kubectl kustomize` renders the overlay; `deploy-gke.sh --print` runs against a stand-in for `gcloud` and refuses an image without a tag or a frontend without its Firebase key; the Pulumi programs' tests pass against Pulumi's mocks (`make test`; 3 planted mistakes each failed a test); shellcheck, ruff and actionlint pass.
+
+| What | File | What it is |
+|---|---|---|
+| Address and certificate | `deploy_base/` (Pulumi) | A global static IP (`rumi-gateway-ip`), and a Google-managed certificate for `getrumi.me` in Certificate Manager (map `rumi-certmap`). A stack of its own, so the cluster can be destroyed while the DNS records stay right |
+| Cluster | `deploy_k8s/` (Pulumi) | A Standard zonal cluster `rumi` in us-east4-a with 2 `e2-standard-2` nodes; nodes without public addresses, going out through Cloud NAT; Workload Identity, the Gateway API and the Secret Manager add-on |
+| The app | `k8s/gke/` on top of `k8s/base` | The API's pods run as the Google service account `rumi-api` (`api.yaml`), reach Cloud SQL `rumi-db` through a Cloud SQL Auth Proxy beside each API container and mount their secrets from Secret Manager (`api-pod.yaml`); sign-in is on; a Gateway gives the frontend a Google load balancer with HTTPS, HTTP redirected to HTTPS (`gateway.yaml`). The API stays inside the cluster, as it is private on Cloud Run |
+| Deploy | `scripts/deploy-gke.sh`, `.github/workflows/deploy-gke.yml` | Copies the images and the API's settings from Cloud Run, applies `k8s/gke`, waits for the pods and the load balancer, then loads `https://getrumi.me/`. The workflow runs it after each successful Deploy app on `main`, when the cluster's files change on `main`, or by hand |
+| Take down | `scripts/destroy-gke.sh` | Deletes the app first, so GKE removes the load balancer, then the cluster |
+
+**Cost** (list prices read on 2026-12-10): about **$4.63 a day**: the 2 nodes $3.62, their disks $0.22, the load balancer's forwarding rules $0.60, Cloud NAT $0.19. GKE's free tier covers one zonal cluster's $2.40-a-day fee, if no other cluster on the billing account uses it; the address is free while the load balancer uses it, and the certificate is free (the first 100 are). Traffic is extra (the load balancer $0.009 per GB, Cloud NAT $0.045 per GB).
+
+### Set it up once
+
+Needs `gcloud` (signed in, and `gcloud auth application-default login` for Pulumi), the [Pulumi CLI](https://www.pulumi.com/docs/iac/download-install/), `gcloud components install gke-gcloud-auth-plugin`, `uv`, `jq` and `kubectl`. Pulumi keeps its state in `gs://rumi-ac215-pulumi`. The stacks hold no secrets, so their passphrase is empty:
+
+```bash
+export PULUMI_CONFIG_PASSPHRASE=
+cd src/deployment/deploy_base && pulumi stack select --create prod && pulumi up
+pulumi stack output dns_records   # add both at getrumi.me's DNS: the A record and the certificate's CNAME
+cd ../deploy_k8s && pulumi stack select --create prod && pulumi up
+```
+
+Then, once, by a project admin: let the API's Kubernetes account act as `rumi-api` (it calls `embed` on Cloud Run, which needs the account itself), and read the 4 secrets `k8s/gke/api.yaml` lists:
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding rumi-api@rumi-ac215.iam.gserviceaccount.com \
+  --role roles/iam.workloadIdentityUser --member "serviceAccount:rumi-ac215.svc.id.goog[rumi/api]"
+for secret in rumi-db-password rumi-github-oauth rumi-notion-oauth rumi-slack-oauth; do
+  gcloud secrets add-iam-policy-binding $secret --project rumi-ac215 --role roles/secretmanager.secretAccessor \
+    --member principal://iam.googleapis.com/projects/924630456969/locations/global/workloadIdentityPools/rumi-ac215.svc.id.goog/subject/ns/rumi/sa/api
+done
+```
+
+The new address also needs Firebase's authorized domains, the web key's referrers, and the GitHub, Notion and Slack apps' callback addresses (`https://getrumi.me/connect/<provider>/callback`).
+
+### Deploy
+
+```bash
+src/deployment/scripts/deploy-gke.sh           # by hand; the workflow runs the same after each deploy
+src/deployment/scripts/deploy-gke.sh --print   # the manifests it would apply; changes nothing
+```
+
+### Scale by hand
+
+The autoscaler would undo a manual scale, so remove it for the demo; the next deploy puts it back:
+
+```bash
+kubectl -n rumi delete hpa api
+kubectl -n rumi scale deployment/api --replicas=6
+kubectl -n rumi get pods -o wide        # 6 API pods, spread over the 2 nodes
+kubectl -n rumi scale deployment/api --replicas=2
+src/deployment/scripts/deploy-gke.sh    # the autoscaler again (k8s/base/hpa.yaml)
+```
+
+### Take it down
+
+```bash
+src/deployment/scripts/destroy-gke.sh                                # the app, then the cluster
+cd src/deployment/deploy_base && pulumi destroy --stack prod         # then the address and certificate
+```
+
+### Not yet checked on the cluster
+
+- That the API's pods get `rumi-api`'s identity with `automountServiceAccountToken: false` (Google's documentation doesn't say), and so reach `embed`, Gemini and Cloud SQL.
+- The proxy's small requests (50m CPU, 64 MiB), against Google's example of 1 CPU and 2 GiB for a busy proxy.
+- Connections: Cloud SQL's `db-g1-small` allows 50; 6 API pods here (24) plus one during a rolling update (4), the Cloud Run API (4, 8 during its deploys) and the daily run's jobs share them.

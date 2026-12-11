@@ -1,0 +1,17 @@
+# Rumi on the GKE cluster (../../deploy_k8s), at https://getrumi.me. Applied by scripts/deploy-gke.sh,
+# which adds the images and settings the live Cloud Run services run, so both serve the same app.
+# Everything in ../base, plus what only this cluster has: the API's Google identity, its database
+# connection and secrets, sign-in, and the public HTTPS entrance.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rumi
+labels: # also here, so this folder's objects get the label too (../base's only reach its own files)
+  - pairs:
+      app.kubernetes.io/part-of: rumi
+resources:
+  - ../base
+  - api.yaml
+  - gateway.yaml
+patches:
+  - path: settings.yaml
+  - path: api-pod.yaml

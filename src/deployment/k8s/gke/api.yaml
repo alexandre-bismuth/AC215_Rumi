@@ -1,0 +1,39 @@
+# What the API needs on GKE besides ../base: a Google identity, its secrets, and its search mode.
+
+# The API's pods run as this Kubernetes account, which acts as the Google service account rumi-api
+# (Workload Identity): the same account as the API on Cloud Run, with its roles (Cloud SQL Client,
+# Vertex AI User, Invoker on embed, and access to the secrets below), and no key file anywhere.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api
+  annotations:
+    iam.gke.io/gcp-service-account: rumi-api@rumi-ac215.iam.gserviceaccount.com
+---
+# The API's secrets, read from Secret Manager as rumi-api by GKE's Secret Manager add-on and mounted
+# as files under /secrets (api-pod.yaml): never a Kubernetes Secret, never through a laptop or GitHub.
+# The same secrets Cloud Run mounts; the API reads the OAuth apps from /secrets/<provider>-oauth.json.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: api-secrets
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: projects/rumi-ac215/secrets/rumi-db-password/versions/latest
+        path: postgres_password
+      - resourceName: projects/rumi-ac215/secrets/rumi-github-oauth/versions/latest
+        path: github-oauth.json
+      - resourceName: projects/rumi-ac215/secrets/rumi-notion-oauth/versions/latest
+        path: notion-oauth.json
+      - resourceName: projects/rumi-ac215/secrets/rumi-slack-oauth/versions/latest
+        path: slack-oauth.json
+---
+# On kind, deploy.sh makes this (live or mock search); here it is always live.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-mode
+data:
+  SEARCH_MODE: live

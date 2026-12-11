@@ -1,0 +1,8 @@
+name: rumi-base
+description: What outlives the GKE cluster - its address and the HTTPS certificate for getrumi.me
+runtime:
+  name: python
+  options:
+    toolchain: uv # uv finds ../pyproject.toml and its .venv, shared by both programs
+backend:
+  url: gs://rumi-ac215-pulumi # what Pulumi has created, so the next run changes only the difference

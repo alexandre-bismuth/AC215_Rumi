@@ -1,0 +1,4 @@
+config:
+  gcp:project: rumi-ac215
+  gcp:region: us-east4 # every resource in us-east4; the address and the certificate are global
+encryptionsalt: v1:4jTynSicKn8=:v1:1GFgYnwj1gBUeF+T:X2Nnirj1sfI0Ww0TRvMilQ/ZAFLtMw==
