@@ -157,11 +157,11 @@ def texts(conn, user_id: str) -> list[dict]:
     ).fetchall()
 
 
-def for_chat(user_id: str) -> list[dict]:
+def for_chat(conn, user_id: str) -> list[dict]:
     """Everything the user shared, as (kind, title, text), the description first: for the paper
-    chat's "For my research" mode, which only sends it to Gemini for this user."""
-    with search.connect() as conn:
-        return [{k: row[k] for k in ("kind", "title", "text")} for row in texts(conn, user_id)]
+    chat's "For my research" mode, which only sends it to Gemini for this user. On the chat's own
+    connection: a second one while it holds the first can stall the pool (audit 12/09, row 1)."""
+    return [{k: row[k] for k in ("kind", "title", "text")} for row in texts(conn, user_id)]
 
 
 def description(conn, user_id: str) -> str:
