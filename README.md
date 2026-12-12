@@ -19,7 +19,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu. AC215, Harvard, fall 20
 | Deploy to the cluster on a merge to `main` | [`deploy-gke.yml`](.github/workflows/deploy-gke.yml) | Done; first run 12/10 |
 | At least 70% line coverage, and what is untested | [`docs/testing.md`](docs/testing.md#coverage): every service is at 83% or more | Done |
 | Preprocessing, training and evaluation in one pipeline | [`src/pipeline/`](src/pipeline/README.md) on Vertex AI | Done |
-| Retraining started by new data or code | [`ml-pipeline.yml`](.github/workflows/ml-pipeline.yml) | Done; first automatic run 12/10 |
+| Retraining started by new data or code | [`ml-pipeline.yml`](.github/workflows/ml-pipeline.yml) | Done; the first automatic run (12/10) is still waiting for a GPU |
 | Only models past a threshold are deployed | [The model gate](#the-model-gate) | The gate decides; serving its choice is not automatic yet ([Known issues](#known-issues-and-limitations)) |
 
 **New since Milestone 4:**
