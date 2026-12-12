@@ -120,11 +120,23 @@ export function signInFirst(page) {
 
 // Ask the API whether it is up. Returns true or false and never throws,
 // so a missing API shows a message instead of crashing the page.
+// An answer that it was up is kept 30 s: the footer asks on every page, and each ask is a database
+// query. A "down" is never kept, so the line goes as soon as the API is back.
+const UP_FOR_MS = 30_000;
+let upAt = 0;
+
 export async function isApiUp() {
+  if (Date.now() - upAt < UP_FOR_MS) {
+    return true;
+  }
   try {
     // 10 s: the footer waits for it on its own (app/layout.js), and an API that has scaled to zero
     // takes a few seconds to start.
-    return (await call("/health", { signal: AbortSignal.timeout(10_000) })).ok;
+    const up = (await call("/health", { signal: AbortSignal.timeout(10_000) })).ok;
+    if (up) {
+      upAt = Date.now();
+    }
+    return up;
   } catch (error) {
     logFailure("GET", "/health", error);
     return false;

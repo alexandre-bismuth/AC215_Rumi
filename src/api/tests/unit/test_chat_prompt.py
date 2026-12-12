@@ -77,7 +77,7 @@ def test_research_mode_adds_sources_and_votes_and_names_them(monkeypatch):
         {"kind": "description", "title": "Description", "text": "My own words."},
         {"kind": "pdf", "title": "cv.pdf", "text": "I build recommenders."},
     ]
-    monkeypatch.setattr(sources, "for_chat", lambda user_id: shared)
+    monkeypatch.setattr(sources, "for_chat", lambda conn, user_id: shared)
     conn = FakeConn(
         feedback=[{"vote": "up", "title": "Liked"}, {"vote": "down", "title": "Disliked"}]
     )
@@ -98,8 +98,8 @@ def test_sources_are_cut_in_all_at_the_cap(monkeypatch):
         {"kind": "github", "title": "b", "text": "89abcdef"},
         {"kind": "link", "title": "c", "text": "z"},
     ]
-    monkeypatch.setattr(sources, "for_chat", lambda user_id: shared)
-    assert chat.user_sources("u1") == [
+    monkeypatch.setattr(sources, "for_chat", lambda conn, user_id: shared)
+    assert chat.user_sources(None, "u1") == [
         {"title": "a", "text": "1234567"}, {"title": "b", "text": "89a"},
     ]  # fmt: skip
 

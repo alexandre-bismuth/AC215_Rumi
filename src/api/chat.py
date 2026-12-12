@@ -295,11 +295,11 @@ def paper_text(conn: psycopg.Connection, item: Item) -> tuple[str, list[Section]
     return head + "\n\nFull text:\n" + "\n".join(parts), sections, True
 
 
-def user_sources(user_id: str) -> list[dict]:
+def user_sources(conn: psycopg.Connection, user_id: str) -> list[dict]:
     """The user's sources, from lane A's sources.for_chat: [{title, text}], cut at SOURCES_CHARS in
     all. Not their description, which their profile text already holds."""
     kept, size = [], 0
-    for source in sources.for_chat(user_id):
+    for source in sources.for_chat(conn, user_id):
         text = source["text"][: SOURCES_CHARS - size]
         if source["kind"] != "description" and text:
             kept.append({"title": source["title"], "text": text})
@@ -326,7 +326,7 @@ def about_user(conn, user_id: str, mode: Mode, interests: str | None) -> tuple[s
         parts.append(f"Their description of their research:\n{interests}")
         using.append("Your description")
     if mode == "research":
-        for source in user_sources(user_id):
+        for source in user_sources(conn, user_id):
             parts.append(f"Their source {source['title']}:\n{source['text']}")
             using.append(source["title"])
         votes = user_votes(conn, user_id)
@@ -457,7 +457,7 @@ def chat_state(item_id: str, user: CurrentUser) -> ChatState:
         }
         return ChatState(
             available=llm.available("chat"),
-            access=invites.access(user.id),
+            access=invites.access(user.id, conn),
             level=get_level(conn, user.id),
             used=answers_today(conn, user.id),
             limit=DAILY_LIMIT,
@@ -472,6 +472,7 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
     Cheap: from the abstract, the user's description and their sources' titles, not the texts.
     Made once, then kept."""
     item = find_paper(item_id, user)
+    profile = accounts.get_profile(user.id)  # its own connection, so not inside the one below
     with search.connect() as conn:
         conversation = conversation_id(conn, user.id, item.id, mode)
         saved = conn.execute(
@@ -479,8 +480,7 @@ def suggestions(item_id: str, mode: Mode, user: CurrentUser) -> list[str]:
         ).fetchone()["suggestions"]
         if saved:
             return saved
-        profile = accounts.get_profile(user.id)
-        titles = [s["title"] for s in user_sources(user.id)] if mode == "research" else []
+        titles = [s["title"] for s in user_sources(conn, user.id)] if mode == "research" else []
         level = get_level(conn, user.id)
     user_text = profile.interests if profile else "They haven't told Rumi about their research yet."
     if titles:

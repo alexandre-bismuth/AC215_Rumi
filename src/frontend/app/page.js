@@ -7,12 +7,13 @@ import Home from "@/components/home/Home";
 import Landing from "@/components/landing/Landing";
 import { apiGet } from "@/lib/api";
 
+// One call: /profile answers 401 when signed out, 404 before onboarding (no /me first, so a
+// visitor at the booth waits on one API call, not two).
 export default async function RootPage({ searchParams }) {
-  const me = await apiGet("/me");
-  if (me.status === 401) {
+  const profile = await apiGet("/profile");
+  if (profile.status === 401) {
     return <Landing />;
   }
-  const profile = await apiGet("/profile");
   if (profile.status === 404) {
     redirect("/welcome");
   }

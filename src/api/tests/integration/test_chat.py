@@ -6,6 +6,7 @@ API's startup in their own schema, dropped at the end. Papers come from the mock
 """
 
 import asyncio
+import contextlib
 import json
 import os
 
@@ -175,6 +176,32 @@ def test_the_full_text_is_read_with_numbered_sections(db, gemini):
     assert state["paper"]["using"][0] == "This paper, full text"
     ask()
     assert "[S2] 2 Data\nSynthetic pairs." in gemini.streams[0]["system"]
+
+
+def test_a_chat_request_holds_one_connection_at_a_time(db, gemini, monkeypatch):
+    # The pool has 4 connections. A request that takes a second one while holding the first could
+    # stall: 4 paper pages opened at once each hold one and wait for another (audit 12/09, row 1).
+    held, most = 0, 0
+
+    @contextlib.contextmanager
+    def counted():
+        nonlocal held, most
+        held += 1
+        most = max(most, held)
+        try:
+            with connect() as conn:
+                yield conn
+        finally:
+            held -= 1
+
+    monkeypatch.setattr(search, "connect", counted)
+    db.execute("INSERT INTO users (user_id, email) VALUES ('dev-user', 'dev@rumi.local')")
+    db.execute("INSERT INTO sources (user_id, kind, title, text) VALUES "
+               "('dev-user', 'pdf', 'cv-2026.pdf', 'I work on rerankers.')")  # fmt: skip
+    assert client.get(f"/chat/{PAPER}").is_success
+    client.get(f"/chat/{PAPER}/suggestions", params={"mode": "research"})
+    ask(mode="research")
+    assert gemini.streams and most == 1
 
 
 def test_research_mode_reads_the_users_sources(db, gemini):
