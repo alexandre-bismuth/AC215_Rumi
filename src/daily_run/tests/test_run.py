@@ -307,3 +307,41 @@ def test_a_test_needs_at_least_one_paper(monkeypatch):
     with pytest.raises(SystemExit) as end:
         run.main(["--max-papers", "0"])
     assert end.value.code == 2  # argparse's usage error
+
+
+@pytest.mark.parametrize("hour", [3, 11])
+def test_midday_start_before_noon_starts_nothing(monkeypatch, capsys, hour):
+    # 12/12: the 12:03 pm start of 12/11 ran at 3:37 am, before the 12/12 edition's morning start.
+    monkeypatch.setattr(run, "now", lambda: datetime(2026, 12, 12, hour, 37, tzinfo=EASTERN))
+    monkeypatch.setattr(run.subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    run.main(["--midday"])
+    assert "before noon: nothing started" in capsys.readouterr().out
+
+
+def test_midday_start_waits_for_a_running_edition(monkeypatch, capsys):
+    monkeypatch.setattr(run, "now", lambda: datetime(2026, 12, 11, 12, 3, tzinfo=EASTERN))
+    monkeypatch.setattr(run, "running", lambda: True)
+    monkeypatch.setattr(run, "list_executions", lambda: pytest.fail("read the records"))
+    run.main(["--midday"])
+    assert "An edition is running" in capsys.readouterr().out
+
+
+def test_midday_start_after_noon_resumes_the_edition(monkeypatch, capsys):
+    monkeypatch.setattr(run, "now", lambda: datetime(2026, 12, 11, 12, 3, tzinfo=EASTERN))
+    monkeypatch.setattr(run, "running", lambda: False)
+    monkeypatch.setattr(run, "list_executions", list)
+    monkeypatch.setattr(run, "unfinished", lambda *a: [])
+    run.main(["--midday"])
+    assert "Edition 2026-12-11: nothing left to run" in capsys.readouterr().out
+
+
+def test_running_reads_the_active_executions(monkeypatch):
+    ran = []
+
+    def fake(command, **kwargs):
+        ran.append(command)
+        return type("R", (), {"stdout": "projects/x/executions/abc\n"})()
+
+    monkeypatch.setattr(run.subprocess, "run", fake)
+    assert run.running() is True
+    assert "state=ACTIVE" in ran[0]

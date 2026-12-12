@@ -10,7 +10,8 @@ name: Daily run
 
 on:
   # The second start: 12:03 pm Eastern in winter (GitHub's schedules are in UTC: 1:03 pm in
-  # summer). It starts only what the edition hasn't finished, so nothing after a good morning.
+  # summer). It starts only what the edition hasn't finished, so nothing after a good morning;
+  # and nothing before noon Eastern or while an edition runs, as GitHub can run it hours late.
   # arXiv's API refused the 8:03 start on 12/10 and 12/11 and answered again later both days.
   schedule:
     - cron: "3 17 * * *"
@@ -152,4 +153,5 @@ jobs:
           DAY: ${{ inputs.day }}
           ALL: ${{ inputs.all && 'yes' || '' }}
           MAX_PAPERS: ${{ inputs.max_papers }}
-        run: uv run --no-dev python run.py ${DAY:+--day "$DAY"} ${ALL:+--all} ${MAX_PAPERS:+--max-papers "$MAX_PAPERS"}
+          MIDDAY: ${{ github.event_name == 'schedule' && 'yes' || '' }} # nothing before noon (run.py)
+        run: uv run --no-dev python run.py ${DAY:+--day "$DAY"} ${ALL:+--all} ${MAX_PAPERS:+--max-papers "$MAX_PAPERS"} ${MIDDAY:+--midday}

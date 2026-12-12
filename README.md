@@ -19,7 +19,7 @@ Alexandre Bismuth, Jackson Isidor, Rachel Wang, Iris Wu. AC215, Harvard, fall 20
 | Deploy to the cluster on a merge to `main` | [`deploy-gke.yml`](.github/workflows/deploy-gke.yml) | Done; first run 12/10 |
 | At least 70% line coverage, and what is untested | [`docs/testing.md`](docs/testing.md#coverage): every service is at 83% or more | Done |
 | Preprocessing, training and evaluation in one pipeline | [`src/pipeline/`](src/pipeline/README.md) on Vertex AI | Done |
-| Retraining started by new data or code | [`ml-pipeline.yml`](.github/workflows/ml-pipeline.yml) | Done; first automatic run 12/10 |
+| Retraining started by new data or code | [`ml-pipeline.yml`](.github/workflows/ml-pipeline.yml) | Done; the first automatic run (12/10) is still waiting for a GPU |
 | Only models past a threshold are deployed | [The model gate](#the-model-gate) | The gate decides; serving its choice is not automatic yet ([Known issues](#known-issues-and-limitations)) |
 
 **New since Milestone 4:**
@@ -158,7 +158,7 @@ make lint
 - **Training waits for a GPU.** Runs queue for a free one for up to a day; two test runs waited the full day and got none.
 - **The first front page after the morning's load can fail.** The database reads the new edition from disk the first time, which can exceed the API's 10-second limit. Loading the page again works.
 - **The first search after a quiet spell is slow.** The embedding service scales to zero and takes about 45 seconds to start its GPU.
-- **A refusal from arXiv can delay an edition.** arXiv's API refused the 8:03 am start on 12/10 and 12/11. The run waits up to 8 minutes, and a second start at 12:03 pm Eastern resumes a failed morning. If arXiv still refuses then, the edition is started by hand.
+- **A refusal from arXiv can delay an edition.** arXiv's API refused the 8:03 am start on 12/10 and 12/11. The run waits up to 8 minutes, and a second start at 12:03 pm Eastern resumes a failed morning. GitHub's schedule can run that start hours late, and then it starts nothing (before noon, or while an edition runs). If arXiv still refuses then, the edition is started by hand.
 - **Only arXiv and Hacker News are in the daily run.** The labs' announcements and Bluesky comments are built but not scheduled.
 - **The front page's cutoff is a fixed score** (0.55), set on a few test profiles and not yet calibrated on real votes.
 - **More API pods did not serve more requests** in the load test (6 pods against 2), so the limit is elsewhere: the database or the test itself. Not measured further.

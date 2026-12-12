@@ -12,6 +12,7 @@ Cloud Scheduler starts it each morning; the Cloud Workflow in workflow.yaml carr
     uv run python run.py --day 2026-12-03                 # start what the edition still needs
     uv run python run.py --day 2026-12-03 --all           # start every step, even those done
     uv run python run.py --day 2026-12-03 --max-papers 5  # a test: 5 papers, no database
+    uv run python run.py --midday                         # the midday start (see MIDDAY)
     uv run python run.py --deploy [--schedule]            # update the workflow (and the schedule)
 
 A start returns at once: the workflow runs for an hour or two in GCP, and a failure raises an
@@ -26,7 +27,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from jobs import PAPER_TASKS, PROJECT, REGION, jobs
@@ -49,6 +50,10 @@ PRUNE_MINUTES = 10
 # files. 19 s on a laptop for 4 parts the size of 12/08's edition (110,876 chunks, 0.9 GB of
 # memory), most of it Python starting; the rest is for the image and the bucket.
 MERGE_MINUTES = 15
+# The midday start (daily-run.yml's schedule) starts nothing before noon Eastern: GitHub can run a
+# schedule hours late, and on 12/12 the 12:03 pm start of 12/11 ran at 3:37 am, so it started the
+# 12/12 edition before its morning start. Nor while an edition runs, so two never overlap.
+MIDDAY = time(12)
 
 
 @dataclass(frozen=True)
@@ -175,6 +180,17 @@ def list_executions() -> list[Execution]:
     return [execution(record) for record in json.loads(result.stdout or "[]")]
 
 
+def now() -> datetime:
+    return datetime.now(EASTERN)
+
+
+def running() -> bool:
+    """Whether an execution of the workflow is running."""
+    command = ["gcloud", "workflows", "executions", "list", WORKFLOW, "--project", PROJECT,
+               "--location", REGION, "--filter", "state=ACTIVE", "--format", "value(name)"]  # fmt: skip
+    return bool(subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip())
+
+
 def start_command(argument: dict) -> list[str]:
     """Starts one execution of the workflow and returns at once (`run` would wait)."""
     return ["gcloud", "workflows", "execute", WORKFLOW, "--project", PROJECT,
@@ -215,6 +231,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--day", type=date.fromisoformat, help="the edition (default: today, Eastern)")
     p.add_argument("--all", action="store_true", help="every step, even those already done")
     p.add_argument("--max-papers", type=int, help="a test: this many papers, no database")
+    p.add_argument(
+        "--midday",
+        action="store_true",
+        help="the midday start: nothing before noon Eastern or while an edition runs",
+    )
     p.add_argument("--dry-run", action="store_true", help="print what would run, start nothing")
     p.add_argument("--deploy", action="store_true", help="update the workflow")
     p.add_argument("--schedule", action="store_true", help="with --deploy: create the schedule")
@@ -230,7 +251,15 @@ def main(argv: list[str] | None = None) -> None:
                 subprocess.run(command, check=True)
         return
 
-    day = args.day or datetime.now(EASTERN).date()
+    if args.midday:
+        if now().time() < MIDDAY:
+            print(f"Midday start at {now():%H:%M} Eastern, before noon: nothing started")
+            return
+        if running():
+            print("An edition is running: nothing started")
+            return
+
+    day = args.day or now().date()
     if args.max_papers:
         steps = TEST_STEPS
     elif args.all:
