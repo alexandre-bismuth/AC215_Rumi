@@ -1,8 +1,10 @@
 // What a signed-out visitor sees at / (app/page.js), and anyone at /about: what Rumi is, one button
 // to start, and a real front page Rumi made from the example day. The example is a file
 // (example-day.json, made by src/api/example_front_page.py), so this page never calls the API: it
-// shows even when the API is down, and a visitor can only ever see the example day.
+// shows even when the API is down, and a visitor can only ever see the example day. A paper's
+// figure loads from arXiv, as on the signed-in front page; a paper without one is a text story.
 import { Button, Page } from "@/components/ui";
+import PaperFigure from "@/components/home/PaperFigure";
 import MathText from "@/components/MathText";
 import example from "./example-day.json";
 import PixelHeadline from "./PixelHeadline";
@@ -11,14 +13,6 @@ import PixelHeadline from "./PixelHeadline";
 function meta(item) {
   const others = item.other_authors === 1 ? "1 other" : `${item.other_authors} others`;
   return `arXiv ${item.category}, ${item.first_author}${item.other_authors ? ` and ${others}` : ""}`;
-}
-
-// The space for the paper's first figure. The example day has no figures yet (ADR 0049): a plain
-// placeholder, never a stock image.
-function Figure({ className }) {
-  return (
-    <div aria-hidden="true" className={`rounded-sm bg-raised bg-[repeating-linear-gradient(135deg,rgb(255_255_255/0.035)_0_2px,transparent_2px_12px)] ${className}`} />
-  );
 }
 
 // Each title opens the paper on arXiv: Rumi's own paper pages need a sign-in.
@@ -30,16 +24,24 @@ function Title({ item, className }) {
   );
 }
 
+// As the signed-in front page's lead story (components/home/LeadStory.js): the paper's figure on
+// the left, or, for a paper without one, its headline there.
 function Lead({ item }) {
+  const hasFigure = Boolean(item.figures[0]?.url);
+  const headline = (
+    <div className="flex flex-col gap-3">
+      <p className="text-meta text-grey">Top pick. {meta(item)}</p>
+      {/* 32 px from a tablet up; on a phone a paper's long title would fill the screen. */}
+      <h3 className="font-serif text-title font-semibold leading-snug sm:text-headline sm:leading-tight">
+        <Title item={item} />
+      </h3>
+    </div>
+  );
   return (
-    <article className="grid min-w-0 flex-[999_1_640px] gap-5 rounded border border-line p-4 sm:gap-7 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <Figure className="h-36 sm:h-auto sm:min-h-48 lg:min-h-72" />
+    <article className="grid min-w-0 flex-[999_1_640px] gap-5 rounded border border-line p-4 sm:gap-7 sm:p-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      {hasFigure ? <PaperFigure item={item} className="h-64 sm:h-80 lg:h-auto lg:min-h-72" /> : headline}
       <div className="flex flex-col gap-3">
-        <p className="text-meta text-grey">Top pick. {meta(item)}</p>
-        {/* 32 px from a tablet up; on a phone a paper's long title would fill the screen. */}
-        <h3 className="font-serif text-title font-semibold leading-snug sm:text-headline sm:leading-tight">
-          <Title item={item} />
-        </h3>
+        {hasFigure && headline}
         <p className="text-body text-ink"><MathText text={item.summary} /></p>
         <p className="rounded bg-raised px-3 py-2.5 text-body text-ink">You follow {item.topic}.</p>
       </div>
@@ -50,7 +52,7 @@ function Lead({ item }) {
 function Card({ item }) {
   return (
     <article className="flex flex-col gap-2.5 border-r border-b border-line p-5">
-      <Figure className="h-36" />
+      <PaperFigure item={item} className="h-36" />
       <p className="text-meta text-grey">{meta(item)}</p>
       <h4 className="text-title font-semibold leading-snug">
         <Title item={item} />

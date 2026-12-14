@@ -80,7 +80,7 @@ npm run lint    # ESLint with Next.js's recommended rules
 
 ## Styling
 
-[Tailwind CSS](https://tailwindcss.com/), through its PostCSS plugin (`postcss.config.mjs`). Its theme, in `app/globals.css`, holds only the design tokens from ADR 0049 (direction B): eight colours, five type sizes and three typefaces: the two `next/font` loads in `app/layout.js`, and the pixel font of the landing headline, which `components/landing/PixelHeadline.js` loads for that page only. The rules from before Tailwind sit in the same file, in the `legacy` layer, until each screen is rebuilt.
+[Tailwind CSS](https://tailwindcss.com/), through its PostCSS plugin (`postcss.config.mjs`). Its theme, in `app/globals.css`, holds only the design tokens from ADR 0049 (direction B): eight colours, five type sizes and three typefaces: the two `next/font` loads in `app/layout.js`, and the pixel font of the landing headline and of "Your digest is being built", which `components/landing/PixelHeadline.js` loads for the pages that show it. The rules from before Tailwind sit in the same file, in the `legacy` layer, until each screen is rebuilt.
 
 ## Deployment
 

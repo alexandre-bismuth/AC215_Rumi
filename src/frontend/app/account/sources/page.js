@@ -22,9 +22,7 @@ export default async function AccountSourcesPage({ searchParams }) {
     <Page narrow>
       <div className="flex flex-col gap-8">
         <BackLink />
-        <PageTitle lead="Changes count from your next front page.">
-          Your sources
-        </PageTitle>
+        <PageTitle>Your sources</PageTitle>
         <SourcesEditor initial={sources.data} connect={connect} mode="account" />
       </div>
     </Page>

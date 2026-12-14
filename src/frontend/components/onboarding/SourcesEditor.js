@@ -29,11 +29,11 @@ const REPLACED = ["scholar", "github", "notion", "slack"];
 
 // The accounts and notes. "connect": through the provider's sign-in, if the API has its app.
 const ACCOUNTS = [
-  { kind: "github", name: "GitHub", connect: true, about: "Pick repositories, private ones too. Rumi reads their READMEs and docs." },
-  { kind: "scholar", name: "Semantic Scholar", about: "Find yourself by name. Rumi reads your papers’ titles and abstracts." },
-  { kind: "notion", name: "Notion", connect: true, about: "Pick pages on Notion. Rumi reads their text." },
-  { kind: "slack", name: "Slack", connect: true, about: "Pick channels. Rumi reads only your own messages in them." },
-  { kind: "obsidian", name: "Obsidian", about: "Choose your vault’s folder. Rumi reads its Markdown notes." },
+  { kind: "github", name: "GitHub", connect: true },
+  { kind: "scholar", name: "Semantic Scholar" },
+  { kind: "notion", name: "Notion", connect: true },
+  { kind: "slack", name: "Slack", connect: true },
+  { kind: "obsidian", name: "Obsidian" },
 ];
 
 // What a connection that just came back says (lib/connect.js, ?connect=…&result=…). "declined":
@@ -273,7 +273,6 @@ export default function SourcesEditor({ initial, connect, mode }) {
       <section className="flex flex-col gap-3">
         <Field
           label="In your own words"
-          hint="What you work on, and what you'd like to follow."
           multiline
           rows={4}
           maxLength={DESCRIPTION_MAX}
@@ -349,7 +348,7 @@ function DropZone({ onFiles, disabled }) {
   );
 }
 
-// One account or notes app: what it reads, what was added from it (with Remove), and how to add
+// One account or notes app: what was added from it (with Remove), and how to add
 // it: Connect (a link to app/connect/, which leaves for the provider's sign-in) or, as children,
 // Semantic Scholar's search, Obsidian's folder button and Slack's channel picker.
 function AccountTile({ account, added, disabled, mode, canConnect, onRemove, children }) {
@@ -362,7 +361,6 @@ function AccountTile({ account, added, disabled, mode, canConnect, onRemove, chi
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold">{account.name}</h3>
-          <p className="text-meta text-grey">{account.about}</p>
         </div>
         {/* A plain link, not next/link: prefetching it would start a sign-in. */}
         {canConnect && !(disabled && !connected) && (

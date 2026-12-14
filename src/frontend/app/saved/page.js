@@ -11,7 +11,7 @@ export const metadata = { title: "Saved" };
 export default function SavedPage() {
   return (
     <Page>
-      <PageTitle lead="The items you saved, last saved first.">Saved</PageTitle>
+      <PageTitle>Saved</PageTitle>
       <div className="mt-8">
         <Suspense fallback={<GridSkeleton />}>
           <SavedPapers />
