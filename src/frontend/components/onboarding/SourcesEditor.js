@@ -273,7 +273,6 @@ export default function SourcesEditor({ initial, connect, mode }) {
       <section className="flex flex-col gap-3">
         <Field
           label="In your own words"
-          hint="What you work on, and what you'd like to follow."
           multiline
           rows={4}
           maxLength={DESCRIPTION_MAX}

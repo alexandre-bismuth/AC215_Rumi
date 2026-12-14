@@ -24,7 +24,8 @@
       "category": "cs.CL",
       "summary": "LLM judges are increasingly deployed as panels, and disagreement among panel members is often read as a symptom of an unclear rubric.",
       "topic": "LLM evaluation",
-      "url": "https://arxiv.org/abs/2610.13303"
+      "url": "https://arxiv.org/abs/2610.13303",
+      "figures": []
     },
     {
       "id": "arxiv:2610.13744",
@@ -34,7 +35,12 @@
       "category": "cs.AI",
       "summary": "On-policy self-distillation promises to replace the sparse outcome signal of verifiable-reward RL with dense token-level credit: a teacher conditioned on the reference solution scores the student's own rollout, and the resulting distributional shift is distilled back into the policy.",
       "topic": "Reasoning and RL",
-      "url": "https://arxiv.org/abs/2610.13744"
+      "url": "https://arxiv.org/abs/2610.13744",
+      "figures": [
+        {
+          "url": "https://arxiv.org/html/2610.13744v1/fig_loc_twin4_17b_scaleup_v2.svg"
+        }
+      ]
     },
     {
       "id": "arxiv:2610.13277",
@@ -44,7 +50,12 @@
       "category": "cs.IR",
       "summary": "Memory-augmented assistants retrieve evidence from stored conversations and documents to answer queries.",
       "topic": "Retrieval and embeddings",
-      "url": "https://arxiv.org/abs/2610.13277"
+      "url": "https://arxiv.org/abs/2610.13277",
+      "figures": [
+        {
+          "url": "https://arxiv.org/html/2610.13277v1/motivation_joanna.svg"
+        }
+      ]
     },
     {
       "id": "arxiv:2610.13627",
@@ -54,7 +65,12 @@
       "category": "cs.CL",
       "summary": "Evaluating large language models (LLMs) on AMLworld's smallest test splits is costly because each of over a million targets requires a separate graph prompt.",
       "topic": "LLM evaluation",
-      "url": "https://arxiv.org/abs/2610.13627"
+      "url": "https://arxiv.org/abs/2610.13627",
+      "figures": [
+        {
+          "url": "https://arxiv.org/html/2610.13627v1/evaluation_overview.svg"
+        }
+      ]
     },
     {
       "id": "arxiv:2610.13672",
@@ -64,7 +80,12 @@
       "category": "cs.CL",
       "summary": "Large language models struggle to reliably identify and correct errors in their own reasoning.",
       "topic": "Reasoning and RL",
-      "url": "https://arxiv.org/abs/2610.13672"
+      "url": "https://arxiv.org/abs/2610.13672",
+      "figures": [
+        {
+          "url": "https://arxiv.org/html/2610.13672v1/intro_left.png"
+        }
+      ]
     },
     {
       "id": "arxiv:2610.13128",
@@ -74,7 +95,8 @@
       "category": "cs.AI",
       "summary": "Question answering over large heterogeneous document collections requires first finding the right passages and then reading them, yet current retrieval-augmented agents give one model both kinds of tools and let it schedule itself.",
       "topic": "Retrieval and embeddings",
-      "url": "https://arxiv.org/abs/2610.13128"
+      "url": "https://arxiv.org/abs/2610.13128",
+      "figures": []
     },
     {
       "id": "arxiv:2610.13057",
@@ -84,7 +106,12 @@
       "category": "cs.CL",
       "summary": "Counterfactual text editing is the ability to revise a given text in light of a hypothetical change while preserving facts not causally affected by that change.",
       "topic": "LLM evaluation",
-      "url": "https://arxiv.org/abs/2610.13057"
+      "url": "https://arxiv.org/abs/2610.13057",
+      "figures": [
+        {
+          "url": "https://arxiv.org/html/2610.13057v1/pch_2_largerfont.png"
+        }
+      ]
     }
   ]
 }

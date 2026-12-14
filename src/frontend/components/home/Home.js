@@ -2,11 +2,13 @@
 // (GET /digest), a lead story then a grid, with the sources and the user's topics as filters.
 // Older picks, kept while people still talk about them, say which day they are from.
 // Filters are links (/?topic=…, /?source=…), so they work before any script loads and can be
-// shared. The picks load inside a <Suspense>: the page's frame shows at once, a skeleton until then.
+// shared. The picks load inside a <Suspense>: the page's frame shows at once, a skeleton until
+// then, and "Your digest is being built" when that takes more than a second (DigestLoading.js).
 import Link from "next/link";
 import { Suspense } from "react";
 import { Button, EmptyState, Notice, Page, PageTitle, Skeleton } from "@/components/ui";
 import { apiGet, signInFirst } from "@/lib/api";
+import DigestLoading from "./DigestLoading";
 import LeadStory from "./LeadStory";
 import { PaperGrid } from "./PaperCard";
 import WriteTexts from "./WriteTexts";
@@ -19,7 +21,7 @@ export default async function Home({ searchParams }) {
   const { source, topic } = (await searchParams) ?? {};
   return (
     <Page>
-      <Suspense fallback={<HomeSkeleton />}>
+      <Suspense fallback={<DigestLoading><HomeSkeleton /></DigestLoading>}>
         <FrontPage source={source} topic={topic} />
       </Suspense>
     </Page>
@@ -194,7 +196,7 @@ function NoPicks({ filtered }) {
 }
 
 // The front page's shape while the picks load: title, lead story, topics, grid.
-export function HomeSkeleton() {
+function HomeSkeleton() {
   return (
     <div role="status">
       <span className="sr-only">Loading your front page</span>

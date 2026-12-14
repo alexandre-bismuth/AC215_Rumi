@@ -1,5 +1,6 @@
-// The landing page's headline, in a pixel font (Geist Pixel). Its letters flicker through other
-// letters, then settle:
+// A headline in a pixel font (Geist Pixel): the landing page's, and the front page's while a
+// digest is built (components/home/DigestLoading.js). Its letters flicker through other letters,
+// then settle:
 // - once as the page opens, left to right;
 // - under the pointer: the letters under it and their neighbours flicker for as long as it stays,
 //   and settle again, one by one, once it moves away.
@@ -12,8 +13,8 @@
 import { Geist_Pixel } from "next/font/google";
 import { useEffect, useRef, useState } from "react";
 
-// Loaded here, not in the layout, so only the pages that can show the landing (/ and /about)
-// preload it (17 kB). block: until it arrives, the headline waits rather than showing another font
+// Loaded here, not in the layout, so only the pages that can show it (/ and /about) preload it
+// (17 kB). block: until it arrives, the headline waits rather than showing another font
 // first; so no fallback font is sized to match it.
 const pixel = Geist_Pixel({
   weight: "400",
@@ -49,7 +50,8 @@ function letterAt(x, y) {
   return -1;
 }
 
-export default function PixelHeadline({ text, className = "" }) {
+// as: the element, "h1" unless the page already has its title.
+export default function PixelHeadline({ text, as: Tag = "h1", className = "" }) {
   const ref = useRef(null);
   const [copy, setCopy] = useState(null); // the flickering copy, or null once all settled
   const hover = useRef(null); // the pointer's letter while it is on the headline: (pointer) => void
@@ -120,7 +122,7 @@ export default function PixelHeadline({ text, className = "" }) {
 
   return (
     // No kerning or ligatures: each letter keeps its own width, in the text and in the copy.
-    <h1
+    <Tag
       ref={ref}
       onPointerMove={(e) => hover.current?.(letterAt(e.clientX, e.clientY))}
       onPointerLeave={() => hover.current?.(-1)}
@@ -128,6 +130,6 @@ export default function PixelHeadline({ text, className = "" }) {
     >
       <span className={copy ? "text-transparent" : undefined}>{text}</span>
       {copy && <span aria-hidden="true" className="absolute inset-0">{copy}</span>}
-    </h1>
+    </Tag>
   );
 }

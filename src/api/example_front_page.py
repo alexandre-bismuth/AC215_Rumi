@@ -4,7 +4,9 @@ day (ADR 0037) with the real search.
 An example researcher follows three topics. Each topic is searched in the day's papers; each
 paper goes to the topic it matches best, and the best papers fill the page, taking each topic in
 turn. Only arXiv's metadata is kept (CC0): title, authors, category, the abstract's first
-sentence. The page is fixed: the frontend reads the file, so the landing never calls the API.
+sentence. A paper's figure is only its address on arXiv (FIGURES): the visitor's browser loads
+it from there, as on the signed-in front page. The page is fixed: the frontend reads the file,
+so the landing never calls the API.
 
 Needs the database with the example day, and the embed service (README, Setup). Run again when
 the example day or the topics change:
@@ -28,6 +30,18 @@ TOPICS = {
     " measuring agreement with people.",
     "Reasoning and RL": "Reinforcement learning to improve the reasoning of language models:"
     " verifiable rewards, on-policy distillation and self-correction.",
+}
+
+# Each picked paper's Figure 1 on arXiv, as process_papers reads it (arxiv_html.figures): the
+# example day's database has no figures table. A paper not here has no figure with an address
+# (none in its HTML, or one drawn inline), and its card is a text story.
+ARXIV = "https://arxiv.org/html"
+FIGURES = {
+    "arxiv:2610.13744": f"{ARXIV}/2610.13744v1/fig_loc_twin4_17b_scaleup_v2.svg",
+    "arxiv:2610.13277": f"{ARXIV}/2610.13277v1/motivation_joanna.svg",
+    "arxiv:2610.13627": f"{ARXIV}/2610.13627v1/evaluation_overview.svg",
+    "arxiv:2610.13672": f"{ARXIV}/2610.13672v1/intro_left.png",
+    "arxiv:2610.13057": f"{ARXIV}/2610.13057v1/pch_2_largerfont.png",
 }
 
 PAPERS = """
@@ -84,6 +98,7 @@ def main() -> None:
             "summary": first_sentence(row["abstract"]),
             "topic": topic,
             "url": row["url"],
+            "figures": [{"url": FIGURES[paper]}] if paper in FIGURES else [],
         })  # fmt: skip
     topics = [{"name": t, "count": sum(i["topic"] == t for i in items)} for t in TOPICS]
     page = {"day": DAY.isoformat(), "papers": papers["count"], "topics": topics, "items": items}
